@@ -8,7 +8,7 @@ namespace Forge.Core.Providers;
 /// A payload of a few megabytes kept in chunks below the large object heap's threshold: a provider request body (written by
 /// the adapter, sent with its length) and the model catalog download (read off the response, parsed as a sequence). Both used
 /// to live in one growing array copied out at the end, which cost several times the payload per use, all of it on the large
-/// object heap, where it stays until a full collection (<c>tools/Forge.Bench -- provider.request</c>, <c>catalog.fetch</c>).
+/// object heap, where it stays until a full collection.
 /// Chunks are written once, read in order and left to the young generation; nothing is pooled, so a request body still being
 /// sent after its response arrived can never be overwritten by another.
 /// <para>Not thread-safe: one buffer is written on one thread, then only read.</para>

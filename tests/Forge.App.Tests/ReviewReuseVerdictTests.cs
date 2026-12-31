@@ -39,7 +39,7 @@ public sealed class ReviewReuseVerdictTests
         using (AgentScope.Enter(NoOpAgentEventSink.Instance, "main", permit!))
         {
             var context = new ToolContext("session", "wd") { AgentId = "main", AgentName = "main" };
-            var arguments = """{"kind":"Reviewer","task":"Check the badge fix in SubAgentView.axaml."}""";
+            var arguments = """{"kind":"Reviewer","task":"Check the badge fix in ForgeTranscript.cs."}""";
             Assert.False((await tool.InvokeAsync(new ToolCall("1", SpawnAgentTool.Name, arguments), context, ct)).IsError);
             await reports.NextAsync(ct);
             Assert.False((await tool.InvokeAsync(new ToolCall("2", SpawnAgentTool.Name, arguments), context, ct)).IsError);
@@ -61,7 +61,7 @@ public sealed class ReviewReuseVerdictTests
         var replies = new Queue<string>([
             "```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```",
             "Read the new diff again; no verdict emitted.",
-            "```json\n{\"verdict\":\"request_changes\",\"findings\":[{\"severity\":\"major\",\"path\":\"src/Forge.App/Views/SubAgentView.axaml\",\"body\":\"Fix this.\"}]}\n```",
+            "```json\n{\"verdict\":\"request_changes\",\"findings\":[{\"severity\":\"major\",\"path\":\"src/Forge.App/UI/Controls/ForgeTranscript.cs\",\"body\":\"Fix this.\"}]}\n```",
         ]);
         var scheduler = Scheduler(replies);
         var conclusions = new Conclusions();
@@ -93,7 +93,7 @@ public sealed class ReviewReuseVerdictTests
             var context = new ToolContext("session", "wd") { AgentId = "main", AgentName = "main", MessageSeq = 1 };
 
             var first = await tool.InvokeAsync(
-                new ToolCall("1", SpawnAgentTool.Name, """{"kind":"Reviewer","task":"Check SubAgentView.axaml.","model":"m-1","thinking":"high"}"""),
+                new ToolCall("1", SpawnAgentTool.Name, """{"kind":"Reviewer","task":"Check ForgeTranscript.cs.","model":"m-1","thinking":"high"}"""),
                 context,
                 ct);
             Assert.False(first.IsError, first.Content);
@@ -101,7 +101,7 @@ public sealed class ReviewReuseVerdictTests
             await reports.NextAsync(ct);
 
             var second = await tool.InvokeAsync(
-                new ToolCall("2", SpawnAgentTool.Name, """{"kind":"Reviewer","task":"Re-check SubAgentView.axaml.","model":"m-1","thinking":"high"}"""),
+                new ToolCall("2", SpawnAgentTool.Name, """{"kind":"Reviewer","task":"Re-check ForgeTranscript.cs.","model":"m-1","thinking":"high"}"""),
                 context,
                 ct);
             Assert.False(second.IsError, second.Content);
@@ -110,7 +110,7 @@ public sealed class ReviewReuseVerdictTests
             await reports.NextAsync(ct);
 
             var third = await tool.InvokeAsync(
-                new ToolCall("3", SpawnAgentTool.Name, """{"kind":"Reviewer","task":"Check SubAgentView.axaml at low effort.","model":"m-1","thinking":"low"}"""),
+                new ToolCall("3", SpawnAgentTool.Name, """{"kind":"Reviewer","task":"Check ForgeTranscript.cs at low effort.","model":"m-1","thinking":"low"}"""),
                 context,
                 ct);
             Assert.False(third.IsError, third.Content);
@@ -160,7 +160,7 @@ public sealed class ReviewReuseVerdictTests
             var context = new ToolContext("session", "wd") { AgentId = "main", AgentName = "main", MessageSeq = 2 };
 
             var first = await tool.InvokeAsync(
-                new ToolCall("1", SpawnAgentTool.Name, """{"kind":"Reviewer","task":"Check SubAgentView.axaml."}"""),
+                new ToolCall("1", SpawnAgentTool.Name, """{"kind":"Reviewer","task":"Check ForgeTranscript.cs."}"""),
                 context,
                 ct);
             Assert.False(first.IsError, first.Content);
@@ -190,7 +190,7 @@ public sealed class ReviewReuseVerdictTests
 
             // `fresh: true` starts a new Reviewer instead of auto-reusing Reviewer-1.
             var fresh = await tool.InvokeAsync(
-                new ToolCall("3", SpawnAgentTool.Name, """{"kind":"Reviewer","task":"Check SubAgentView.axaml.","fresh":true}"""),
+                new ToolCall("3", SpawnAgentTool.Name, """{"kind":"Reviewer","task":"Check ForgeTranscript.cs.","fresh":true}"""),
                 context,
                 ct);
             Assert.False(fresh.IsError, fresh.Content);
@@ -277,7 +277,7 @@ public sealed class ReviewReuseVerdictTests
                 Branch = "main",
                 HeadCommit = "1111111111111111111111111111111111111111",
                 Base = "2222222222222222222222222222222222222222",
-                Files = ["src/Forge.App/Views/SubAgentView.axaml"],
+                Files = ["src/Forge.App/UI/Controls/ForgeTranscript.cs"],
             }));
         }
     }

@@ -65,6 +65,8 @@ internal sealed class LanguageInfo
     /// <summary>The texts by <c>LocTable.Keys</c> index, loaded and kept for the life of the process on first use.</summary>
     public string[] Texts => loadTexts();
 
+    internal void ClearFormatCache() => Volatile.Write(ref formats, null);
+
     /// <summary>The lazily parsed <see cref="CompositeFormat"/> for <paramref name="id"/>, cached per language.</summary>
     internal CompositeFormat GetFormat(int id)
     {

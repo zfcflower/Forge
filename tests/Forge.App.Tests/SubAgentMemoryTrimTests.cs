@@ -16,7 +16,7 @@ namespace Forge.App.Tests;
 public sealed class SubAgentMemoryTrimTests
 {
     private const string BadgeTask =
-        "Fix the run count in src/Forge.App/Views/SubAgentView.axaml so the digit is centred in its badge.";
+        "Fix the run count in src/Forge.App/UI/Controls/ForgeTranscript.cs so the digit is centred in its badge.";
 
     [Fact]
     public async Task Trimming_idle_model_subagents_drops_their_instances_and_keeps_finished_control_semantics()

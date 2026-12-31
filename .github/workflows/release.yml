@@ -17,7 +17,6 @@ on:
         default: true
 
 env:
-  AVALONIA_TELEMETRY_OPTOUT: 1
   DOTNET_NOLOGO: "true"
   DOTNET_CLI_TELEMETRY_OPTOUT: "true"
 
@@ -64,7 +63,7 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           name: deps-snapshot
-          path: src/Forge.App/Prerequisites
+          path: src/Forge.App/Backend/Prerequisites
       # The version itself lives in Directory.Build.props; this step only makes the act that publishes (a tag) name the same
       # version, and stamps a development build when the run was dispatched by hand instead.
       - name: Stamp the version

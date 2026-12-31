@@ -1,0 +1,389 @@
+using System.Text;
+using CushtyUI;
+using CushtyUI.Hosting;
+using CushtyUI.Platform;
+using Forge.Abstractions;
+using Forge.App.Backend;
+using Forge.App.Models;
+using Forge.App.UI.Prototype;
+using Forge.Core.Storage;
+using Forge.UI;
+
+namespace Forge.App;
+
+internal static partial class Program
+{
+    private static async Task<int> RunHeadlessTranscriptInteractionsVerification(string? reportPath)
+    {
+        var sb = new StringBuilder();
+        var exitCode = 0;
+        var tempRoot = Path.Combine(Path.GetTempPath(), "forge_transcript_verify_" + Guid.NewGuid().ToString("N")[..8]);
+        var dataDir = Path.Combine(tempRoot, "data");
+        var workspaceDir = Path.Combine(tempRoot, "workspace");
+        Directory.CreateDirectory(dataDir);
+        Directory.CreateDirectory(workspaceDir);
+
+        void CheckState(HeadlessHost host, string label)
+        {
+            var issues = host.Check();
+            sb.AppendLine($"[{label}] problems={issues.Count}");
+            foreach (var issue in issues)
+            {
+                sb.AppendLine($"  - {issue}");
+                exitCode = 1;
+            }
+        }
+
+        void Expect(bool condition, string failure)
+        {
+            if (!condition)
+            {
+                sb.AppendLine("  - " + failure);
+                exitCode = 1;
+            }
+        }
+
+        try
+        {
+            using var app = new ForgeWorkbenchPrototypeApp(dataDir, workspaceDir);
+            using var host = new HeadlessHost(app, new HeadlessOptions
+            {
+                Title = "Forge Transcript Interactions Verify",
+                Width = 1440,
+                Height = 900,
+                MinWidth = 900,
+                MinHeight = 560,
+                Frame = WindowFrame.Custom,
+                Language = "zh-CN",
+            });
+            var backendDeadline = DateTime.UtcNow.AddSeconds(5);
+            while ((!app.IsBackendLoadedForTest || app.HasPendingBackgroundLoadsForTest) && DateTime.UtcNow < backendDeadline)
+            {
+                host.Advance(0.016);
+                host.Pump();
+                await Task.Delay(10).ConfigureAwait(false);
+            }
+
+            app.SeedTranscriptInteractionFixtureForTest();
+            host.Settle();
+            app.ApplyLanguageForTest("zh-Hans");
+            host.Settle();
+            CheckState(host, "Transcript Initial");
+
+            // Context menu: Select all on the first selectable user row.
+            var firstPrompt = app.FirstUserPromptForTest;
+            Expect(firstPrompt.Length > 0, "Expected a demo user prompt to exist");
+            app.ShowTranscriptRowAtTopForTest(0);
+            host.Settle();
+            app.OpenRowContextMenuForTest(0);
+            host.Settle();
+            CheckState(host, "Row ContextMenu Open");
+            host.Click("全选", Role.MenuItem);
+            host.Settle();
+            Expect(app.HasTextSelectionForTest, "Expected Select all to create a text selection");
+            CheckState(host, "Row ContextMenu SelectAll");
+
+            // Drawer grip: open a TurnProcess drawer, drag its bottom grip and verify the stored height changes.
+            app.OpenFirstTurnDrawerForTest();
+            host.Settle();
+            CheckState(host, "Turn Drawer Open");
+            app.ScrollFirstExpandedDrawerToBottomForTest();
+            host.Settle();
+            var initialDrawerScroll = app.FirstExpandedDrawerScrollOffsetForTest;
+            Expect(initialDrawerScroll > 0f,
+                $"Expected the fixture drawer to scroll to the bottom before dragging [scroll={initialDrawerScroll}]");
+            var grip = host.Find("调整详情抽屉高度", Role.Separator);
+            Expect(grip.Bounds.Height > 0f, "Expected the drawer bottom grip to be visible");
+            var drawerContentMax = app.FirstExpandedDrawerContentMaxHeightForTest;
+            Expect(drawerContentMax > 120f,
+                $"Expected the fixture drawer content to exceed the minimum height [contentMax={drawerContentMax}]");
+            var dragX = grip.Bounds.X + (grip.Bounds.Width * 0.5f);
+            var dragY = grip.Bounds.Y + (grip.Bounds.Height * 0.5f);
+            host.DragTo(dragX, dragY, dragX, dragY + 400f);
+            host.Settle();
+            var draggedHeight = app.FirstExpandedDrawerHeightForTest;
+            Expect(draggedHeight > 120f && Math.Abs(draggedHeight - drawerContentMax) < 1f,
+                $"Expected dragging the drawer grip down to stop at the drawer content max height [height={draggedHeight}, contentMax={drawerContentMax}]");
+            var finalDrawerScroll = app.FirstExpandedDrawerScrollOffsetForTest;
+            var finalDrawerRange = app.FirstExpandedDrawerScrollRangeForTest;
+            Expect(finalDrawerScroll <= finalDrawerRange + 0.5f,
+                $"Expected dragging a bottom-scrolled drawer to clamp its scroll offset [scroll={finalDrawerScroll}, range={finalDrawerRange}]");
+            CheckState(host, "Turn Drawer Grip Drag");
+
+            // Mermaid failure block: invalid Mermaid renders a failure card with a Fix button that hands
+            // the fixed-English repair prompt to the composer.
+            app.InjectInvalidMermaidRowForTest();
+            host.Settle();
+            CheckState(host, "Mermaid Failure Card");
+            var fix = host.Find("让模型修正", Role.Button);
+            host.Click(fix.Bounds.X + (fix.Bounds.Width * 0.5f), fix.Bounds.Y + (fix.Bounds.Height * 0.5f));
+            host.Settle();
+            Expect(app.ComposerTextForTest.Contains("This Mermaid diagram failed to render locally", StringComparison.Ordinal),
+                "Expected Mermaid Fix to place the repair prompt in the composer");
+            CheckState(host, "Mermaid Failure Fix");
+
+            // Docked question keyboard: arrows move the option cursor, Enter picks, D toggles discuss,
+            // Space picks and opens the option note editor, Ctrl+Enter submits.
+            Expect(app.SeedDockedQuestionForTest(), "Expected docked question seeding to succeed");
+            host.Settle();
+            CheckState(host, "Docked Question Open");
+            Expect(app.SeededQuestionActiveOptionForTest == 0, "Expected initial active option 0");
+            host.Key((int)Keys.Down, KeyModifiers.None);
+            host.Settle();
+            Expect(app.SeededQuestionActiveOptionForTest == 1, "Expected Down to move the active option to 1");
+            host.Key((int)Keys.Enter, KeyModifiers.None);
+            host.Settle();
+            Expect(app.SeededQuestionSelectedOptionForTest == 1, "Expected Enter to select the active option 1");
+            host.Key((int)Keys.D, KeyModifiers.None);
+            host.Settle();
+            Expect(app.SeededQuestionDiscussingForTest, "Expected D to start discussing the question");
+            host.Key((int)Keys.D, KeyModifiers.None);
+            host.Settle();
+            Expect(!app.SeededQuestionDiscussingForTest, "Expected D to stop discussing the question");
+            host.Key((int)Keys.Up, KeyModifiers.None);
+            host.Settle();
+            Expect(app.SeededQuestionActiveOptionForTest == 0, "Expected Up to move the active option to 0");
+            host.Key((int)Keys.Space, KeyModifiers.None);
+            host.Settle();
+            Expect(app.SeededQuestionSelectedOptionForTest == 0, "Expected Space to select the active option 0");
+            Expect(app.SeededQuestionNoteEditorExistsForTest, "Expected Space to open the option note editor");
+            host.Key((int)Keys.Enter, KeyModifiers.Ctrl);
+            host.Settle();
+            Expect(app.SeededQuestionStateForTest == ForgeQuestionState.Answered,
+                "Expected Ctrl+Enter to submit the docked question");
+            CheckState(host, "Docked Question Submitted");
+
+            // Historical mapper rows keep the same wording in the newly selected language.
+            app.AppendHistoricalProbeRowsForTest();
+            host.Settle();
+            var probeMetaChinese = app.HistoricalProbeMetaForTest;
+            var probeDividerChinese = app.HistoricalProbeDividerForTest;
+            var usageProbeDividerChinese = app.HistoricalUsageProbeDividerForTest;
+            var probeCompactionChinese = app.HistoricalProbeCompactionForTest;
+            Expect(probeMetaChinese.Contains("第 1 轮", StringComparison.Ordinal) &&
+                   probeMetaChinese.Contains("失败", StringComparison.Ordinal) &&
+                   probeDividerChinese.StartsWith("失败 · ↑1,234 ↓567", StringComparison.Ordinal) &&
+                   usageProbeDividerChinese.StartsWith("↑3,322 ↓222 · 22.2 tok/s| · $0.0123 · R 3,222 · RC 97.0%|", StringComparison.Ordinal) &&
+                   usageProbeDividerChinese.Contains("缓存命中率: 97.0%", StringComparison.Ordinal) &&
+                   !usageProbeDividerChinese.Contains("51.5%", StringComparison.Ordinal) &&
+                   probeCompactionChinese.Contains("上下文压缩已中断 · 未压缩", StringComparison.Ordinal) &&
+                   probeCompactionChinese.Contains("压缩已中断", StringComparison.Ordinal),
+                "Expected historical mapper rows to start in Chinese" +
+                $" [usageDivider={usageProbeDividerChinese}]");
+
+            var spendDividerRow = app.SpendDividerRowIndexForTest;
+            Expect(spendDividerRow >= 0, "Expected a historical divider row carrying spend text");
+            app.ShowTranscriptRowAtTopForTest(spendDividerRow);
+            host.Settle();
+            Expect(host.FindAll("↑3,322 ↓222 · 22.2 tok/s · $0.0123 · R 3,222 · RC 97.0%", Role.Text).Count > 0,
+                "Expected the rendered divider row to append the spend text to its line");
+
+            // Runtime language switch updates rendered composer and transcript labels without restarting.
+            var englishTag = app.ApplyLanguageForTest("en");
+            host.Settle();
+            var usageProbeDividerEnglish = app.HistoricalUsageProbeDividerForTest;
+            Expect(string.Equals(englishTag, "en", StringComparison.Ordinal) &&
+                   string.Equals(app.ComposerPlaceholderForTest, "Describe the task…", StringComparison.Ordinal) &&
+                   string.Equals(app.OrchestrationAutoLabelForTest, "Auto", StringComparison.Ordinal) &&
+                   string.Equals(app.FixtureStageSummaryForTest, "Stage 1 · edit · 8 steps · 6 tools · 17.7s", StringComparison.Ordinal) &&
+                   string.Equals(app.FixtureNarrationBadgeForTest, "Narration · +22.1s", StringComparison.Ordinal) &&
+                   app.HistoricalProbeMetaForTest.Contains("Turn 1", StringComparison.Ordinal) &&
+                   app.HistoricalProbeMetaForTest.Contains("Failed", StringComparison.Ordinal) &&
+                   app.HistoricalProbeMetaForTest.Contains("0 steps · 0 segments · 0 tools", StringComparison.Ordinal) &&
+                   app.HistoricalProbeDividerForTest.StartsWith("Failed · ↑1,234 ↓567", StringComparison.Ordinal) &&
+                   app.HistoricalProbeDividerForTest.Contains("Status: Failed · probe failure", StringComparison.Ordinal) &&
+                   usageProbeDividerEnglish.StartsWith("↑3,322 ↓222 · 22.2 tok/s| · $0.0123 · R 3,222 · RC 97.0%|", StringComparison.Ordinal) &&
+                   usageProbeDividerEnglish.Contains("Cache hit rate: 97.0%", StringComparison.Ordinal) &&
+                   !usageProbeDividerEnglish.Contains("51.5%", StringComparison.Ordinal) &&
+                   app.HistoricalProbeCompactionForTest.Contains("Compaction interrupted · not compacted", StringComparison.Ordinal) &&
+                   app.HistoricalProbeCompactionForTest.Contains("Compaction was interrupted", StringComparison.Ordinal),
+                "Expected switching to English to update the composer, orchestration and stored transcript row labels" +
+                $" [meta={app.HistoricalProbeMetaForTest}; divider={app.HistoricalProbeDividerForTest}; usageDivider={usageProbeDividerEnglish}; comp={app.HistoricalProbeCompactionForTest}]");
+            app.ShowTranscriptRowAtTopForTest(app.SpendDividerRowIndexForTest);
+            host.Settle();
+            Expect(host.FindAll("↑3,322 ↓222 · 22.2 tok/s · $0.0123 · R 3,222 · RC 97.0%", Role.Text).Count > 0,
+                "Expected the rendered divider row to keep spend text after switching to English");
+            app.OpenRowContextMenuForTest(0);
+            host.Settle();
+            var copyEnglish = host.Find("Copy", Role.MenuItem);
+            var selectAllEnglish = host.Find("Select all", Role.MenuItem);
+            Expect(copyEnglish.Bounds.Width > 0f && selectAllEnglish.Bounds.Width > 0f,
+                "Expected switching to English to update transcript context menu labels");
+            CheckState(host, "Language Switch English");
+
+            var chineseTag = app.ApplyLanguageForTest("zh-Hans");
+            host.Settle();
+            Expect(string.Equals(chineseTag, "zh-Hans", StringComparison.Ordinal) &&
+                   string.Equals(app.ComposerPlaceholderForTest, "描述要完成的任务…", StringComparison.Ordinal) &&
+                   string.Equals(app.OrchestrationAutoLabelForTest, "自动", StringComparison.Ordinal) &&
+                   string.Equals(app.FixtureStageSummaryForTest, "阶段 1 · edit · 8 步 · 工具 6 · 17.7s", StringComparison.Ordinal) &&
+                   string.Equals(app.FixtureNarrationBadgeForTest, "过程旁白 · +22.1s", StringComparison.Ordinal) &&
+                   app.HistoricalProbeMetaForTest.Contains("第 1 轮", StringComparison.Ordinal) &&
+                   app.HistoricalProbeMetaForTest.Contains("0 步 · 0 段执行 · 工具 0", StringComparison.Ordinal) &&
+                   app.HistoricalProbeDividerForTest.StartsWith("失败 · ↑1,234 ↓567", StringComparison.Ordinal) &&
+                   app.HistoricalProbeDividerForTest.Contains("状态: 失败 · probe failure", StringComparison.Ordinal) &&
+                   app.HistoricalUsageProbeDividerForTest.StartsWith("↑3,322 ↓222 · 22.2 tok/s| · $0.0123 · R 3,222 · RC 97.0%|", StringComparison.Ordinal) &&
+                   app.HistoricalUsageProbeDividerForTest.Contains("缓存命中率: 97.0%", StringComparison.Ordinal) &&
+                   app.HistoricalProbeCompactionForTest.Contains("上下文压缩已中断 · 未压缩", StringComparison.Ordinal),
+                "Expected switching back to Chinese to update the composer, orchestration and stored transcript row labels" +
+                $" [meta={app.HistoricalProbeMetaForTest}; divider={app.HistoricalProbeDividerForTest}; usageDivider={app.HistoricalUsageProbeDividerForTest}; comp={app.HistoricalProbeCompactionForTest}]");
+            app.ShowTranscriptRowAtTopForTest(app.SpendDividerRowIndexForTest);
+            host.Settle();
+            Expect(host.FindAll("↑3,322 ↓222 · 22.2 tok/s · $0.0123 · R 3,222 · RC 97.0%", Role.Text).Count > 0,
+                "Expected the rendered divider row to restore spend text after switching back to Chinese");
+            app.OpenRowContextMenuForTest(0);
+            host.Settle();
+            var copyChinese = host.Find("复制", Role.MenuItem);
+            var selectAllChinese = host.Find("全选", Role.MenuItem);
+            Expect(copyChinese.Bounds.Width > 0f && selectAllChinese.Bounds.Width > 0f,
+                "Expected switching back to Chinese to update transcript context menu labels");
+            CheckState(host, "Language Switch Chinese");
+
+            // Replay/aggregation parity checks: stored step records rebuild stages/status, round shift follows metrics,
+            // compaction usage is counted, and the retain boundary tracks the newest completed compaction.
+            var replayAt = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
+            var replayMessages = new List<StoredMessage>
+            {
+                new(1, ChatMessage.User("replay question"), null, replayAt),
+                new(
+                    2,
+                    new ChatMessage(
+                        MessageRole.Assistant,
+                        [
+                            new ThinkingBlock("replay thinking"),
+                            new ToolCallBlock("call_replay_1", "write", "{\"path\":\"a.txt\"}"),
+                        ]),
+                    new TokenUsage(100, 20, 0, 0, 0),
+                    replayAt.AddSeconds(1)),
+                new(
+                    3,
+                    new ChatMessage(
+                        MessageRole.Tool,
+                        [new ToolResultBlock("call_replay_1", [new TextBlock("ok")], IsError: false)]),
+                    null,
+                    replayAt.AddSeconds(2)),
+            };
+            var replaySteps = new List<TurnStepRecord>
+            {
+                new(TurnStepKind.Thinking, string.Empty, string.Empty, 0, 120, TurnStepStatus.Ok, 1),
+                new(TurnStepKind.Tool, "write", "call_replay_1", 120, 520, TurnStepStatus.Ok, 1),
+            };
+            var replayMetrics = new List<TurnMetric>
+            {
+                new(
+                    "replay-session",
+                    3,
+                    replayAt,
+                    replayAt.AddSeconds(2),
+                    TurnMetricStatus.Completed,
+                    Provider: "openai",
+                    Model: "gpt-5.4",
+                    InputTokens: 100,
+                    OutputTokens: 20,
+                    ToolCalls: 1,
+                    StreamElapsed: TimeSpan.FromSeconds(1),
+                    LastSeq: 3,
+                    StepsJson: TurnStepsJson.Encode(replaySteps)),
+            };
+            var replayCompactions = new List<CompactionRecord>
+            {
+                new(
+                    "replay-session",
+                    2,
+                    CompactionStatus.Completed,
+                    CompactionReason.Auto,
+                    "old compaction",
+                    KeepSeq: 2,
+                    Usage: new TokenUsage(10, 2, 0, 0, 0),
+                    At: replayAt.AddSeconds(3)),
+                new(
+                    "replay-session",
+                    4,
+                    CompactionStatus.Completed,
+                    CompactionReason.Manual,
+                    "latest compaction",
+                    KeepSeq: 3,
+                    Usage: new TokenUsage(30, 5, 0, 0, 0),
+                    At: replayAt.AddSeconds(4)),
+            };
+            var replayRows = ForgeTranscriptMapper.MapMessages(
+                replayMessages,
+                replayCompactions,
+                latestCompletedCompactionSeq: 4,
+                turnMetrics: replayMetrics);
+            var replayUser = replayRows.FirstOrDefault(static row => row.Kind == ForgeTranscriptRowKind.UserMessage);
+            var replayMeta = replayRows.FirstOrDefault(static row => row.Kind == ForgeTranscriptRowKind.TurnMeta);
+            var replayStage = replayRows.FirstOrDefault(static row => row.Kind == ForgeTranscriptRowKind.TurnProcess);
+            var replayToolStep = replayStage?.Steps?.FirstOrDefault(static step => step.Id == "call_replay_1");
+            var replayCompactionRows = replayRows.Where(static row => row.Kind == ForgeTranscriptRowKind.CompactionDivider).ToList();
+            var replayKeepRows = replayRows.Where(static row => row.Kind == ForgeTranscriptRowKind.KeepBoundary).ToList();
+            Expect(replayMeta?.Round == 3 && replayUser?.Round == 3 &&
+                   replayUser.RoundLabel.Contains('3'),
+                $"Expected metrics round 3 to shift the replayed round [meta={replayMeta?.Round}; user={replayUser?.Round}; label={replayUser?.RoundLabel}]");
+            Expect(replayStage is not null && replayStage.Steps?.Count == 2 && replayToolStep is not null &&
+                   Math.Abs(replayToolStep.DurationMs - 400.0) < 1.0 && replayStage.ElapsedText.Length > 0 &&
+                   replayStage.StepSummaryText.Contains("520", StringComparison.Ordinal),
+                $"Expected stored steps to rebuild the stage with its durations [steps={replayStage?.Steps?.Count}; toolMs={replayToolStep?.DurationMs}; header={replayStage?.StepSummaryText}]");
+            Expect(ForgeTranscriptLocalization.StageHeaderText(1, "edit", 1, 1, 0.01).Contains("ms", StringComparison.OrdinalIgnoreCase),
+                "Expected stage headers to keep sub-50ms durations");
+            Expect(replayCompactionRows.Count == 2 &&
+                   replayCompactionRows.Count(static row => row.CompactionKind == ForgeCompactionKind.Divider) == 1 &&
+                   replayCompactionRows.First(static row => row.Seq == 2).CompactionKind == ForgeCompactionKind.Superseded &&
+                   replayCompactionRows.First(static row => row.Seq == 4).CompactionKind == ForgeCompactionKind.Divider &&
+                   replayKeepRows.Count == 1 && replayKeepRows[0].Seq == 3,
+                $"Expected only the newest completed compaction to be the divider with its retain boundary [rows={string.Join(",", replayCompactionRows.Select(static row => row.Seq + ":" + row.CompactionKind))}; keeps={replayKeepRows.Count}]");
+
+            var olderRows = ForgeTranscriptMapper.MapMessages(
+                replayMessages,
+                [replayCompactions[0]],
+                latestCompletedCompactionSeq: 4,
+                turnMetrics: replayMetrics);
+            Expect(olderRows.All(static row => row.Kind != ForgeTranscriptRowKind.KeepBoundary) &&
+                   olderRows.First(static row => row.Kind == ForgeTranscriptRowKind.CompactionDivider).CompactionKind == ForgeCompactionKind.Superseded,
+                "Expected an older page without the latest compaction to draw no divider or guessed retain boundary");
+
+            sb.AppendLine($"[ReplayStats] Round={replayMeta?.Round}, Steps={replayStage?.Steps?.Count}, KeepSeq={replayKeepRows.FirstOrDefault()?.Seq}");
+
+            var liveSelfCheck = app.RunLiveTranscriptSelfChecksForTest();
+            sb.AppendLine($"[LiveStatsSelfCheck] Ok={liveSelfCheck.Length == 0}");
+            if (liveSelfCheck.Length > 0)
+            {
+                sb.AppendLine("  - " + liveSelfCheck);
+                exitCode = 1;
+            }
+        }
+        catch (Exception ex)
+        {
+            exitCode = 2;
+            sb.AppendLine($"[Exception] {ex}");
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(tempRoot))
+                {
+                    Directory.Delete(tempRoot, recursive: true);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                sb.AppendLine("[Cleanup] " + ex.Message);
+                exitCode = 2;
+            }
+        }
+
+        sb.AppendLine($"[Result] ExitCode={exitCode}");
+        var output = sb.ToString();
+        if (!string.IsNullOrWhiteSpace(reportPath))
+        {
+            File.WriteAllText(reportPath, output, Encoding.UTF8);
+        }
+        else
+        {
+            Console.WriteLine(output);
+        }
+
+        return exitCode;
+    }
+}

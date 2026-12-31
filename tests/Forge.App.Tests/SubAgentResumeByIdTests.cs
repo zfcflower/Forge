@@ -15,7 +15,7 @@ namespace Forge.App.Tests;
 public sealed class SubAgentResumeByIdTests : IDisposable
 {
     private const string BadgeTask =
-        "Fix the run count in src/Forge.App/Views/SubAgentView.axaml so the digit is centred in its badge.";
+        "Fix the run count in src/Forge.App/UI/Controls/ForgeTranscript.cs so the digit is centred in its badge.";
 
     private readonly string directory = TempDirectories.Create("forge-subagent-resume-id-");
 

@@ -256,7 +256,7 @@ internal sealed class WireDump : IDisposable
     {
         // Only the desktop apps themselves: a test host and a benchmark also build Debug and also send requests, and their
         // traffic is not what anyone opens .log/ to read.
-        if (Assembly.GetEntryAssembly()?.GetName().Name is not ("Forge.App" or "Forge.App.Cushty"))
+        if (Assembly.GetEntryAssembly()?.GetName().Name is not "Forge.App")
         {
             return null;
         }

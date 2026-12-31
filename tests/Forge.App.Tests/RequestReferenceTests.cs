@@ -1,6 +1,6 @@
 using System.Reflection;
 using Forge.Abstractions;
-using Forge.App.Skills;
+using Forge.App.Backend;
 using Forge.Scripting.Tools;
 using Microsoft.CodeAnalysis.CSharp;
 using Xunit;
@@ -18,7 +18,7 @@ public sealed class RequestReferenceTests
     [Fact]
     public void The_codemode_request_table_lists_every_compiled_request_struct_with_its_exact_constructor()
     {
-        var skill = BuiltInSkills.All.Single(static entry => entry.Name == "codemode");
+        var skill = ForgeBuiltInSkills.All.Single(static entry => entry.Name == "codemode");
 
         var listed = TableRows(skill.Text);
         var compiled = CompiledRows();
@@ -166,7 +166,7 @@ public sealed class RequestReferenceTests
     [Fact]
     public void The_request_table_says_patch_and_edit_write_are_model_alternative()
     {
-        var skill = BuiltInSkills.All.Single(static entry => entry.Name == "codemode");
+        var skill = ForgeBuiltInSkills.All.Single(static entry => entry.Name == "codemode");
 
         Assert.Contains("`patch` and `edit`/`write` are model-alternative", skill.Text, StringComparison.Ordinal);
     }

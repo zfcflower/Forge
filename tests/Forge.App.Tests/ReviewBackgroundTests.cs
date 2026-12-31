@@ -434,7 +434,7 @@ public sealed class ReviewBackgroundTests : IDisposable
         await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
         var step = await AddReviewableStepAsync(todos, ct);
         using var reviews = new Forge.Workspace.ReviewStore(Path.Combine(dir, "reviews"));
-        var seam = new Forge.App.Git.ReviewFindingSeam(reviews, todos, new Forge.Workspace.GitCli());
+        var seam = new Forge.App.Backend.ForgeReviewFindingSeam(reviews, todos, new Forge.Workspace.GitCli());
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var scheduler = Scheduler(reply);
         var ledger = new StepReviewLedger();
@@ -753,7 +753,7 @@ public sealed class ReviewBackgroundTests : IDisposable
                 Branch = "main",
                 HeadCommit = "1111111111111111111111111111111111111111",
                 Base = "2222222222222222222222222222222222222222",
-                Files = ["src/Forge.App/Views/SubAgentView.axaml"],
+                Files = ["src/Forge.App/UI/Controls/ForgeTranscript.cs"],
             }));
     }
 }

@@ -7,7 +7,7 @@ namespace Forge.Core.Providers;
 /// The forward-only reading both catalog readers share (<see cref="ModelCatalogParser"/> for the upstream payload,
 /// <see cref="ModelCatalogJson"/> for the cache). Both read straight off a <see cref="Utf8JsonReader"/>: a document tree of
 /// the 6 MB upstream payload cost several times its size in metadata tables, all of it garbage the moment the models were
-/// copied out (<c>tools/Forge.Bench -- catalog.</c>). Every helper leaves the reader on the last token of the value it read.
+/// copied out. Every helper leaves the reader on the last token of the value it read.
 /// </summary>
 internal static class CatalogReader
 {

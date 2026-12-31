@@ -15,7 +15,7 @@ namespace Forge.App.Tests;
 public sealed class SubAgentRestartTests : IDisposable
 {
     private const string Task1 =
-        "Fix the run count in src/Forge.App/Views/SubAgentView.axaml so the digit is centred in its badge.";
+        "Fix the run count in src/Forge.App/UI/Controls/ForgeTranscript.cs so the digit is centred in its badge.";
 
     private readonly string directory = TempDirectories.Create("forge-subagent-restart-");
 

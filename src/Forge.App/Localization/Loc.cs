@@ -1,8 +1,7 @@
 using System.ComponentModel;
 using System.Globalization;
 using System.Text;
-using Forge.App.Logging;
-using ZLogger;
+using Forge.Logging;
 
 namespace Forge.App.Localization;
 
@@ -32,7 +31,7 @@ internal sealed class Loc : INotifyPropertyChanged
     private static readonly object MissingGate = new();
     private static readonly HashSet<string> ReportedMissing = new(StringComparer.Ordinal);
 
-    private string[] texts;
+    private string[]? texts;
     private LanguageInfo language;
     private int languageIndex;
 
@@ -40,7 +39,19 @@ internal sealed class Loc : INotifyPropertyChanged
     {
         languageIndex = 0;
         language = LocTable.Languages[0];
-        texts = language.Texts;
+    }
+
+    private string[] CurrentTexts()
+    {
+        var current = Volatile.Read(ref texts);
+        if (current is not null)
+        {
+            return current;
+        }
+
+        var loaded = Volatile.Read(ref language).Texts;
+        Volatile.Write(ref texts, loaded);
+        return loaded;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -53,7 +64,7 @@ internal sealed class Loc : INotifyPropertyChanged
     public LanguageInfo Language => Volatile.Read(ref language);
 
     /// <summary>Every language this build ships, the neutral one first.</summary>
-    public IReadOnlyList<LanguageInfo> Languages => LocTable.Languages;
+    public static IReadOnlyList<LanguageInfo> Languages => LocTable.Languages;
 
     /// <summary>This language's grouping, decimal separator and read-only everything else.</summary>
     public NumberFormatInfo NumberFormat => Volatile.Read(ref language).NumberFormat;
@@ -65,7 +76,7 @@ internal sealed class Loc : INotifyPropertyChanged
         {
             if (!string.IsNullOrEmpty(key) && KeyIndex.TryGet(key, out var id))
             {
-                return Volatile.Read(ref texts)[id];
+                return CurrentTexts()[id];
             }
 
             ReportMissing(key);
@@ -100,7 +111,7 @@ internal sealed class Loc : INotifyPropertyChanged
     }
 
     /// <summary>The text of a text id; the generated accessors are the only callers.</summary>
-    internal string Text(int id) => Volatile.Read(ref texts)[id];
+    internal string Text(int id) => CurrentTexts()[id];
 
     /// <summary>The formatted text of a text id.</summary>
     internal string Format(int id, params ReadOnlySpan<object?> args)
@@ -207,16 +218,22 @@ internal sealed class Loc : INotifyPropertyChanged
     private void SetLanguage(string tag)
     {
         var index = IndexOf(tag);
-        if (index < 0 || index == languageIndex)
+        if (index < 0 || (index == languageIndex && Volatile.Read(ref texts) is not null))
         {
             return;
         }
 
+        var previous = Volatile.Read(ref language);
         var next = LocTable.Languages[index];
         var nextTexts = next.Texts;
         Volatile.Write(ref texts, nextTexts);
         Volatile.Write(ref language, next);
         languageIndex = index;
+        if (!ReferenceEquals(previous, next))
+        {
+            previous.ClearFormatCache();
+        }
+
         Raise();
         RaiseLanguageChanged();
     }
@@ -244,11 +261,11 @@ internal sealed class Loc : INotifyPropertyChanged
             }
         }
 
-        AppLogs.Loc.ZLogWarning($"missing key: {key}");
+        ForgeLog.Warn("loc", $"missing key: {key}");
     }
 
     /// <summary>
-    /// Raises both indexer notifications: <c>Item[]</c> is the documented INPC convention, and Avalonia's compiled
+    /// Raises both indexer notifications: <c>Item[]</c> is the documented INPC convention, and the UI framework's compiled
     /// indexer binding — the <c>{Binding [Key], Source=...}</c> pattern this table is bound with — only refreshes on the
     /// indexer property name itself, so one name alone would leave every bound text stale.
     /// </summary>
@@ -285,7 +302,7 @@ internal sealed class Loc : INotifyPropertyChanged
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
-                AppLogs.Loc.ZLogWarning($"a language notification subscriber failed: {exception.Message}");
+                ForgeLog.Warn("loc", $"a language notification subscriber failed: {exception.Message}", exception);
             }
         }
     }

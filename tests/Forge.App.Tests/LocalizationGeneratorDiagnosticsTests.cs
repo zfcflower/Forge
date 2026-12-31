@@ -34,7 +34,7 @@ internal static class LocGen
 
     /// <summary>An .axaml whose body starts on line 2; every attribute in it reports the line it starts on.</summary>
     internal static string Axaml(string body) =>
-        "<UserControl xmlns='https://github.com/avaloniaui'>\n" + body + "\n</UserControl>";
+        "<UserControl xmlns='https://example.com/xaml'>\n" + body + "\n</UserControl>";
 
     internal static AdditionalText Source(string path, string text) => new InMemoryAdditionalText(path, text);
 

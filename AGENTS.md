@@ -1,5 +1,5 @@
 # Forge 开发约定
- FORGE项目是基于 .NET 和 AvaloniaUI 开发的agent harness 编程助手。
+ FORGE项目是基于 .NET 和 CushtyUI 开发的agent harness 编程助手。
 
 ## 1. 规则约束
   - **以下情形必须事先征得用户同意**：变更业务行为或架构决策（含破坏公共协议、IPC/Schema、插件 SDK 契约）、新增三方 NuGet 包。
@@ -93,7 +93,7 @@ dotnet run --project src/Forge.App
 ## 5. 性能要求
 
 - 性能和内存使用效率优先，但必须保证正确性、并发安全及资源生命周期。
-- 统一使用仓内 `tools/Forge.Bench`。
+- 当前仓库不内置基准工具；需要进行性能基准时按实际需求重新创建。
 - 热路径改动必须提供改动前后的耗时和内存分配实测数据。
 - 没有实测数据不得宣称性能提升。
 - 优化应关注不必要的分配、重复计算、阻塞、锁竞争及进程启动开销。
@@ -103,7 +103,7 @@ dotnet run --project src/Forge.App
 
 - 实现、测试、构建排错或性能工作前，读取对应 Skill。
 - 测试执行按 §4 的命令与过滤口径；新增或修改测试前先按 `.github/skills/test-anti-patterns/SKILL.md` 自审。
-- 涉及 UI 或 Avalonia 控件行为的测试使用 Avalonia.Headless 宿主（`tests/Forge.App.Tests` 的 `SharedUi`）。
+- UI 行为由新实现内置的 `--verify-*` 无头验收入口验证；`tests/Forge.App.Tests` 保留共享核心逻辑测试。
 - 涉及性能或内存分配时，同时遵循 `.github/skills/blazing-fast-dotnet/SKILL.md`。
 
 ## 7. 最终验收

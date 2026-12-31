@@ -48,7 +48,7 @@ public sealed class SpawnReviewerRoutingTests
         Assert.NotNull(permit);
         using var scope = AgentScope.Enter(NoOpAgentEventSink.Instance, "main", permit!);
         var result = await tool.InvokeAsync(
-            new ToolCall("spawn", SpawnAgentTool.Name, """{"kind":"Reviewer","task":"Check the badge fix in SubAgentView.axaml."}"""),
+            new ToolCall("spawn", SpawnAgentTool.Name, """{"kind":"Reviewer","task":"Check the badge fix in ForgeTranscript.cs."}"""),
             new ToolContext(Session, "wd") { AgentId = "main", AgentName = "main" },
             ct);
 
@@ -307,7 +307,7 @@ public sealed class SpawnReviewerRoutingTests
         Assert.NotNull(permit);
         using var scope = AgentScope.Enter(NoOpAgentEventSink.Instance, "main", permit!);
         var result = await tool.InvokeAsync(
-            new ToolCall("spawn", SpawnAgentTool.Name, """{"kind":"Reviewer","task":"Check the badge fix in SubAgentView.axaml."}"""),
+            new ToolCall("spawn", SpawnAgentTool.Name, """{"kind":"Reviewer","task":"Check the badge fix in ForgeTranscript.cs."}"""),
             new ToolContext(Session, "wd") { AgentId = "main", AgentName = "main" },
             ct);
         Assert.False(result.IsError, result.Content);
@@ -823,7 +823,7 @@ public sealed class SpawnReviewerRoutingTests
                 Branch = "main",
                 HeadCommit = "1111111111111111111111111111111111111111",
                 Base = "2222222222222222222222222222222222222222",
-                Files = ["src/Forge.App/Views/SubAgentView.axaml"],
+                Files = ["src/Forge.App/UI/Controls/ForgeTranscript.cs"],
             }));
     }
 

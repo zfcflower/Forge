@@ -13,7 +13,24 @@ namespace Forge.App.Tests;
 public sealed class ModelCatalogViewTests
 {
     private static ModelCatalogView View(params (string Provider, string Id, int? MaxOutput)[] entries) =>
-        ModelCatalogView.Create(ProviderCatalogFixture.Snapshot(entries));
+        ModelCatalogView.Create(Snapshot(entries));
+
+    private static ModelCatalogSnapshot Snapshot(params (string Provider, string Id, int? MaxOutput)[] entries)
+    {
+        var providers = new Dictionary<string, IReadOnlyDictionary<string, ModelCatalogModel>>(StringComparer.Ordinal);
+        foreach (var group in entries.GroupBy(static entry => entry.Provider, StringComparer.Ordinal))
+        {
+            var models = new Dictionary<string, ModelCatalogModel>(StringComparer.Ordinal);
+            foreach (var entry in group)
+            {
+                models[entry.Id] = new ModelCatalogModel(1_000_000, entry.MaxOutput, null, null, null);
+            }
+
+            providers[group.Key] = models;
+        }
+
+        return new ModelCatalogSnapshot("https://catalog.example", null, DateTimeOffset.UtcNow, providers);
+    }
 
     [Fact]
     public void A_provider_name_opens_its_own_drawer_even_when_the_global_fallback_would_pick_another()

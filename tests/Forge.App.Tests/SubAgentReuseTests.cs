@@ -16,7 +16,7 @@ namespace Forge.App.Tests;
 public sealed class SubAgentReuseTests
 {
     private const string BadgeTask =
-        "Fix the run count in src/Forge.App/Views/SubAgentView.axaml so the digit is centred in its badge.";
+        "Fix the run count in src/Forge.App/UI/Controls/ForgeTranscript.cs so the digit is centred in its badge.";
 
     private sealed class Sink : IAgentEventSink
     {
@@ -526,7 +526,7 @@ public sealed class SubAgentReuseTests
 
         // A plain second spawn auto-reuses the idle child and announces Resumed in the opening sentence, with no trailing agentId fact.
         var start2 = await tool.InvokeAsync(
-            new ToolCall("c2", SpawnAgentTool.Name, """{"kind":"Worker","task":"Verify src/Forge.App/Views/SubAgentView.axaml alignment."}"""),
+            new ToolCall("c2", SpawnAgentTool.Name, """{"kind":"Worker","task":"Verify src/Forge.App/UI/Controls/ForgeTranscript.cs alignment."}"""),
             context,
             TestContext.Current.CancellationToken);
         Assert.False(start2.IsError, start2.Content);
@@ -536,7 +536,7 @@ public sealed class SubAgentReuseTests
 
         // `fresh: true` bypasses auto-reuse and allocates a fresh child.
         var start3 = await tool.InvokeAsync(
-            new ToolCall("c3", SpawnAgentTool.Name, """{"kind":"Worker","task":"Fresh check of SubAgentView.axaml.","fresh":true}"""),
+            new ToolCall("c3", SpawnAgentTool.Name, """{"kind":"Worker","task":"Fresh check of ForgeTranscript.cs.","fresh":true}"""),
             context,
             TestContext.Current.CancellationToken);
         Assert.False(start3.IsError, start3.Content);

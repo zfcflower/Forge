@@ -5,6 +5,12 @@ using Xunit;
 
 namespace Forge.App.Tests;
 
+/// <summary>A commit scope fixed per test; every session resolves to the same scope.</summary>
+internal sealed class FixedCommitScopes(SessionCommitScope scope) : ISessionCommitScopeSource
+{
+    public Task<SessionCommitScope> ResolveAsync(string sessionId, CancellationToken ct) => Task.FromResult(scope);
+}
+
 public sealed class GitCommitToolTests : IDisposable
 {
     private readonly string repo = TempDirectories.Create("forge-commit-tool-");

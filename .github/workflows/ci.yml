@@ -30,12 +30,6 @@ on:
         default: all
         options: [all, test, aot]
 
-# Avalonia's build task reports one telemetry record per Avalonia build and prints a licence notice on every build. A
-# runner carries no Avalonia licence, which is the case where the opt-out is honoured; a Trial/Community ticket on a
-# developer machine overrides it, so the notice still shows locally.
-env:
-  AVALONIA_TELEMETRY_OPTOUT: 1
-
 jobs:
   # Stage 1: build once per OS, cache what stage 2 needs. The tests never build again, so the 12 shard legs of stage 2
   # all run against the bits this job proved, and a changed project/dependency set forces a fresh build instead of
@@ -62,7 +56,7 @@ jobs:
       - name: Report SDK
         run: dotnet --info
       # Warm NuGet cache keyed by the committed lock files: packages are OS-independent, so the three matrix legs share
-      # one entry, and a fresh restore downloads Avalonia + Roslyn once per lock-file change instead of once per run.
+      # one entry, and a fresh restore downloads CushtyUI + Roslyn once per lock-file change instead of once per run.
       - name: NuGet package cache
         uses: actions/cache@v5
         with:

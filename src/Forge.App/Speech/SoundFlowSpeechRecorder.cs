@@ -1,13 +1,12 @@
 using System.Buffers;
 using System.Buffers.Binary;
-using Forge.App.Logging;
 using Forge.Core.Speech;
+using Forge.Logging;
 using SoundFlow.Abstracts;
 using SoundFlow.Abstracts.Devices;
 using SoundFlow.Backends.MiniAudio;
 using SoundFlow.Enums;
 using SoundFlow.Structs;
-using ZLogger;
 
 namespace Forge.App.Speech;
 
@@ -20,7 +19,7 @@ namespace Forge.App.Speech;
 /// those samples rather than from a clock.
 /// </para>
 /// </summary>
-internal sealed class SoundFlowSpeechRecorder : ISpeechRecorder
+internal sealed class SoundFlowSpeechRecorder : IDisposable
 {
     /// <summary>
     /// What the capture device is asked for. miniaudio converts whatever the hardware really runs at into this format,
@@ -49,32 +48,29 @@ internal sealed class SoundFlowSpeechRecorder : ISpeechRecorder
     private bool _recording;
     private bool _disposed;
 
-    /// <inheritdoc />
     public event Action<float>? LevelChanged;
 
-    /// <inheritdoc />
     public event Action? SilenceDetected;
 
     /// <summary>
     /// The microphones this machine exposes. Empty when the platform offers none; a failure to ask is logged and also
     /// reads as empty, so the settings list can always be drawn.
     /// </summary>
-    public static IReadOnlyList<SpeechInputDevice> Devices()
+    public static IReadOnlyList<string> DeviceNames()
     {
         try
         {
             using var engine = new MiniAudioEngine();
-            return [.. engine.CaptureDevices.Select(static device => new SpeechInputDevice(device.Name, device.Name))];
+            return [.. engine.CaptureDevices.Select(static device => device.Name)];
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            AppLogs.Speech.ZLogWarning($"could not enumerate capture devices: {exception.Message}");
+            ForgeLog.Warn("speech", "could not enumerate capture devices: " + exception.Message, exception);
             return [];
         }
     }
 
-    /// <inheritdoc />
-    public Task StartAsync(string? deviceId)
+    public void Start(string? deviceName)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
@@ -88,19 +84,19 @@ internal sealed class SoundFlowSpeechRecorder : ISpeechRecorder
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            throw new SpeechRecordingException("The audio engine could not be started.", exception);
+            throw new InvalidOperationException("The audio engine could not be started.", exception);
         }
 
         AudioCaptureDevice device;
         try
         {
-            device = engine.InitializeCaptureDevice(SelectDevice(engine, deviceId), CaptureFormat);
+            device = engine.InitializeCaptureDevice(SelectDevice(engine, deviceName), CaptureFormat);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             Release(engine);
-            throw new SpeechRecordingException(
-                deviceId is null ? "The microphone could not be opened." : $"The microphone '{deviceId}' could not be opened.",
+            throw new InvalidOperationException(
+                deviceName is null ? "The microphone could not be opened." : $"The microphone '{deviceName}' could not be opened.",
                 exception);
         }
 
@@ -129,24 +125,19 @@ internal sealed class SoundFlowSpeechRecorder : ISpeechRecorder
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             EndSession(collect: false);
-            throw new SpeechRecordingException("The microphone could not be started.", exception);
+            throw new InvalidOperationException("The microphone could not be started.", exception);
         }
-
-        return Task.CompletedTask;
     }
 
-    /// <inheritdoc />
-    public Task<SpeechAudio> StopAsync()
+    public SpeechAudio Stop()
     {
         var pcm = EndSession();
-        var wav = WavEncoder.Encode(pcm, PcmConverter.TargetSampleRate);
-        return Task.FromResult(new SpeechAudio(wav, PcmConverter.TargetSampleRate, 1));
+        var wav = ForgeWavEncoder.Encode(pcm, PcmConverter.TargetSampleRate);
+        return new SpeechAudio(wav, PcmConverter.TargetSampleRate, 1);
     }
 
-    /// <inheritdoc />
     public void Abort() => EndSession(collect: false);
 
-    /// <inheritdoc />
     public void Dispose()
     {
         if (_disposed)
@@ -196,7 +187,7 @@ internal sealed class SoundFlowSpeechRecorder : ISpeechRecorder
         {
             // An exception escaping into miniaudio's callback would take the audio thread down; the frame is dropped and
             // logged, and the take keeps the frames around it.
-            AppLogs.Speech.ZLogError($"dropped a captured audio frame: {exception.Message}");
+            ForgeLog.Error("speech", "dropped a captured audio frame: " + exception.Message, exception);
             return;
         }
 
@@ -283,7 +274,7 @@ internal sealed class SoundFlowSpeechRecorder : ISpeechRecorder
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
-                AppLogs.Speech.ZLogWarning($"a speech level subscriber failed: {exception.Message}");
+                ForgeLog.Warn("speech", "a speech level subscriber failed: " + exception.Message, exception);
             }
         }
 
@@ -295,25 +286,25 @@ internal sealed class SoundFlowSpeechRecorder : ISpeechRecorder
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
-                AppLogs.Speech.ZLogWarning($"a speech silence subscriber failed: {exception.Message}");
+                ForgeLog.Warn("speech", "a speech silence subscriber failed: " + exception.Message, exception);
             }
         }
     }
 
     /// <summary>
-    /// The device <paramref name="deviceId"/> names, or null for the system default. An id the machine no longer
+    /// The device <paramref name="deviceName"/> names, or null for the system default. An id the machine no longer
     /// offers - the microphone was unplugged after the list was drawn - records from the default instead of failing.
     /// </summary>
-    private static SoundFlow.Structs.DeviceInfo? SelectDevice(MiniAudioEngine engine, string? deviceId)
+    private static SoundFlow.Structs.DeviceInfo? SelectDevice(MiniAudioEngine engine, string? deviceName)
     {
-        if (string.IsNullOrEmpty(deviceId))
+        if (string.IsNullOrEmpty(deviceName))
         {
             return null;
         }
 
         foreach (var device in engine.CaptureDevices)
         {
-            if (string.Equals(device.Name, deviceId, StringComparison.Ordinal))
+            if (string.Equals(device.Name, deviceName, StringComparison.Ordinal))
             {
                 return device;
             }
@@ -330,7 +321,7 @@ internal sealed class SoundFlowSpeechRecorder : ISpeechRecorder
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            AppLogs.Speech.ZLogWarning($"releasing the audio engine failed: {exception.Message}");
+            ForgeLog.Warn("speech", "releasing the audio engine failed: " + exception.Message, exception);
         }
     }
 

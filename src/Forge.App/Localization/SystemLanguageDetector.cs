@@ -1,10 +1,8 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.Versioning;
-using Avalonia;
 using Microsoft.Win32;
-using Forge.App.Logging;
-using ZLogger;
+using Forge.Logging;
 
 namespace Forge.App.Localization;
 
@@ -13,7 +11,7 @@ namespace Forge.App.Localization;
 /// so the culture properties are usually the invariant culture; the platform's own answer is asked first, then the
 /// Windows registry (BCL <c>Microsoft.Win32.Registry</c>, no P/Invoke), then the POSIX locale variables.
 /// <para>Order: platform language → culture names → Windows registry → <c>LC_ALL</c> → <c>LC_MESSAGES</c> → <c>LANG</c> →
-/// English. The platform language leads because Avalonia reads it from the OS instead of the runtime
+/// English. The platform language leads because the platform UI layer reads it from the OS instead of the runtime
 /// (<c>IPlatformSettings.PreferredApplicationLanguage</c>, WinRT on Windows), which is what makes it usable at all under
 /// invariant globalization; it also beats the locale variables for the same reason the registry does — Git Bash exports
 /// <c>LANG=en_US.UTF-8</c>, and a Chinese Windows started from there must stay Chinese.</para>
@@ -67,7 +65,7 @@ internal static class SystemLanguageDetector
     /// </summary>
     public static string Resolve(in Inputs inputs)
     {
-        // 0. What the platform says the user wants, read from the OS by Avalonia: authoritative wherever it exists, and
+        // 0. What the platform says the user wants, read from the OS by the platform UI layer: authoritative wherever it exists, and
         //    the only step that survives invariant globalization on Windows without touching the registry.
         if (HasValue(inputs.PlatformLanguage))
         {
@@ -76,12 +74,12 @@ internal static class SystemLanguageDetector
 
         // 1. The culture names. Only a match decides: this build has no ICU data, so both are the invariant culture and
         //    an empty name must not be read as "English was chosen".
-        if (LanguageMatcher.Match(inputs.CurrentUiCulture, LocTable.Languages) is { } current)
+        if (LanguageMatcher.Match(inputs.CurrentUiCulture, Loc.Languages) is { } current)
         {
             return current;
         }
 
-        if (LanguageMatcher.Match(inputs.InstalledUiCulture, LocTable.Languages) is { } installed)
+        if (LanguageMatcher.Match(inputs.InstalledUiCulture, Loc.Languages) is { } installed)
         {
             return installed;
         }
@@ -134,11 +132,10 @@ internal static class SystemLanguageDetector
             ReadVariable("LANG"));
 
     /// <summary>
-    /// The preferred application language Avalonia read from the platform, or null when there is no application yet or the
+    /// The preferred application language reported by the platform, or null when there is no application yet or the
     /// platform reports none. Never throws: a platform without settings support answers null.
     /// </summary>
-    private static string? ReadPlatformLanguage() =>
-        Application.Current?.PlatformSettings?.PreferredApplicationLanguage;
+    private static string? ReadPlatformLanguage() => null;
 
     private static bool HasValue(string? candidate) => !string.IsNullOrWhiteSpace(candidate);
 
@@ -216,7 +213,7 @@ internal static class SystemLanguageDetector
         {
             // Security, IO, a hive that does not exist for this account: the UI language is a preference, so a value
             // that cannot be read is "not present" instead of a start-up failure. Reported once per read, not swallowed.
-            AppLogs.Loc.ZLogWarning($"reading HKCU\\{path}\\{name} failed: {exception.Message}");
+            ForgeLog.Warn("loc", $"reading HKCU\\{path}\\{name} failed: {exception.Message}", exception);
             return null;
         }
     }

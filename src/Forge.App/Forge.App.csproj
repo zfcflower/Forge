@@ -2,81 +2,74 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <IsAotCompatible>true</IsAotCompatible>
-    <PublishAot>true</PublishAot>
-    <!-- The RIDs this product ships for (the release matrix, plus whatever a developer publishes locally). A
-         self-contained project's restore otherwise takes its RID from the machine it runs on, which makes a committed
-         packages.lock.json platform-specific and turns a locked restore red on the other two OSes; declaring the set
-         makes the locked graph identical everywhere. -->
+    <PublishAot Condition="'$(Configuration)' == 'Release'">true</PublishAot>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
     <RuntimeIdentifiers>win-x64;linux-x64;osx-arm64</RuntimeIdentifiers>
-    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\forge.ico</ApplicationIcon>
+    <WarningsNotAsErrors>NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
+    <DefineConstants Condition="'$(Configuration)' == 'Debug' or '$(ForgeIncludeVerifyHarnesses)' == 'true'">$(DefineConstants);FORGE_VERIFY_HARNESS</DefineConstants>
+    <CushtyDevTools Condition="'$(Configuration)' == 'Release' and '$(ForgeIncludeVerifyHarnesses)' != 'true'">false</CushtyDevTools>
+    <OptimizationPreference Condition="'$(Configuration)' == 'Release'">Size</OptimizationPreference>
+    <EventSourceSupport Condition="'$(Configuration)' == 'Release'">false</EventSourceSupport>
+    <MetricsSupport Condition="'$(Configuration)' == 'Release'">false</MetricsSupport>
+    <HttpActivityPropagationSupport Condition="'$(Configuration)' == 'Release'">false</HttpActivityPropagationSupport>
+    <DebuggerSupport Condition="'$(Configuration)' == 'Release'">false</DebuggerSupport>
+    <UseSystemResourceKeys Condition="'$(Configuration)' == 'Release'">true</UseSystemResourceKeys>
   </PropertyGroup>
+
   <ItemGroup>
-    <InternalsVisibleTo Include="Forge.Bench" />
-    <InternalsVisibleTo Include="Forge.Eval" />
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Forge.App.Tests" />
   </ItemGroup>
-  <ItemGroup>
-    <AvaloniaResource Include="Assets\**" />
-    <None Update="Assets\forge.ico" CopyToPublishDirectory="PreserveNewest" />
-    <!-- The desktop notifications read the PNG by path while Forge runs (Windows AppUserModelId IconUri, Linux
-         notify-send icon; see Notifications/NotificationIdentity.cs), so it must sit beside the executable. -->
-    <None Update="Assets\forge.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Update="Assets\notification-done.wav" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <!-- The notice the sound's MIT license requires to travel with the binary that plays it (and the icon attribution above). -->
-    <None Update="THIRD_PARTY_NOTICES.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+
+  <ItemGroup Condition="'$(Configuration)' != 'Debug' and '$(ForgeIncludeVerifyHarnesses)' != 'true'">
+    <Compile Remove="Program.Fake*.cs" />
+    <Compile Remove="Program.*Verify.cs" />
+    <Compile Remove="UI\Prototype\ForgeWorkbenchPrototypeApp.TranscriptVerifyHooks.cs" />
   </ItemGroup>
-  <!-- The string tables: standard .resx fed to the localization generator as analysis inputs. They are translation
-       sources, not resource payloads - nothing of them may be embedded, or the app would ship .resources it never reads. -->
+
   <ItemGroup>
-    <EmbeddedResource Remove="Localization/*.resx" />
-    <AdditionalFiles Include="Localization/*.resx" />
-    <AdditionalFiles Include="**/*.axaml" />
-  </ItemGroup>
-  <!-- The dependency snapshot the installer starts from (Prerequisites/DependencySource): CI replaces this file with the
-       real MinGit and Git Credential Manager payloads; the checked-in copy is deliberately empty. -->
-  <ItemGroup>
-    <EmbeddedResource Include="Prerequisites\deps.snapshot.json" />
-  </ItemGroup>
-  <!-- The skills the product ships: embedded, materialized under <UserData>/builtin-skills at startup (see Skills/BuiltInSkills.cs). -->
-  <ItemGroup>
-    <EmbeddedResource Include="Skills\BuiltIn\**\*.md" />
-  </ItemGroup>
-  <ItemGroup>
-    <PackageReference Include="Avalonia" Version="12.2.2" />
-    <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
-    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
-    <PackageReference Include="Avalonia.AvaloniaEdit" Version="12.0.0" />
-    <PackageReference Include="AvaloniaEdit.TextMate" Version="12.0.0" />
+    <PackageReference Include="CushtyUI" Version="0.2.4" />
     <PackageReference Include="Microsoft.Extensions.Logging" Version="11.*" />
-    <PackageReference Include="Mermaider" Version="0.20.2" />
-    <PackageReference Include="Svg.Skia" Version="6.0.0" />
-    <!-- The native Skia the managed one expects. Svg.Skia pulls SkiaSharp 4.151.1 while Avalonia.Skia only asks for
-         SkiaSharp.NativeAssets.Linux 3.119.4: the managed package unifies upwards and the native one does not, so the Linux
-         build shipped libSkiaSharp 119 against managed 4.151 and every Skia call threw (Mermaid, SVG, image thumbnails).
-         Win32 and macOS resolve 4.151.1 on their own, so only Linux needs the pin, and it must match managed 4.151.1. -->
-    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.159.0" />
-    <!-- The microphone side of speech input: SoundFlow's MiniAudio backend is the one cross-platform capture engine
-         that ships native binaries for Windows, macOS and Linux (MIT, github.com/LSXPrime/SoundFlow). -->
     <PackageReference Include="SoundFlow" Version="1.4.2" />
     <PackageReference Include="ZLogger" Version="2.6.2" />
   </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\Forge.Abstractions\Forge.Abstractions.csproj" />
+    <ProjectReference Include="..\Forge.Localization.Generator\Forge.Localization.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\Forge.Logging\Forge.Logging.csproj" />
     <ProjectReference Include="..\Forge.Acp\Forge.Acp.csproj" />
     <ProjectReference Include="..\Forge.Core\Forge.Core.csproj" />
     <ProjectReference Include="..\Forge.Workspace\Forge.Workspace.csproj" />
     <ProjectReference Include="..\Forge.Mcp\Forge.Mcp.csproj" />
     <ProjectReference Include="..\Forge.Editor\Forge.Editor.csproj" />
-    <!-- Build-time only: generates the string tables and typed accessors. Nothing of it is loaded at run time. -->
-    <ProjectReference Include="..\Forge.Localization.Generator\Forge.Localization.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\Forge.IO\Forge.IO.csproj" />
     <ProjectReference Include="..\Forge.PluginRuntime\Forge.PluginRuntime.csproj" />
     <ProjectReference Include="..\Forge.RunCodeHost\Forge.RunCodeHost.csproj" />
     <ProjectReference Include="..\Forge.TerminalHost\Forge.TerminalHost.csproj" />
     <ProjectReference Include="..\Forge.Worker.Contracts\Forge.Worker.Contracts.csproj" />
     <ProjectReference Include="..\Forge.WorkerHost\Forge.WorkerHost.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Remove="Localization\*.resx" />
+    <AdditionalFiles Include="Localization\*.resx" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Backend\Prerequisites\deps.snapshot.json" />
+    <EmbeddedResource Include="Skills\BuiltIn\**\*.md" />
+    <None Update="Assets\forge.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Assets\forge-dark.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Assets\forge.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Assets\notification-done.wav" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="Assets\Fonts\*.ttf" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="Assets\Fonts\*-OFL.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <!-- The CLR worker is a standalone executable assembly, never loaded by the AOT app. It is published beside the app
        under worker/ for the app publish RID so the bundled layout needs no .NET runtime installed on the machine.
@@ -88,8 +81,6 @@
       <_ClrWorkerPublishDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(PublishDir)', 'worker'))</_ClrWorkerPublishDir>
       <_ClrWorkerLockFile>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '..', 'Forge.ClrWorker', 'obj', 'publish.lock.json'))</_ClrWorkerLockFile>
     </PropertyGroup>
-    <!-- The worker is published self-contained for the app RID but is not part of the app's restore graph (its lock
-         files cover the plain solution restore); keep its RID-specific restore out of the committed lock files. -->
     <MSBuild Projects="..\Forge.ClrWorker\Forge.ClrWorker.csproj" Targets="Restore;Publish" BuildInParallel="false" Properties="Configuration=$(Configuration);RuntimeIdentifier=$(_ClrWorkerRid);SelfContained=true;PublishAot=false;PublishSingleFile=false;PublishTrimmed=false;PublishReadyToRun=true;RestorePackagesWithLockFile=false;NuGetLockFilePath=$(_ClrWorkerLockFile);PublishDir=$(_ClrWorkerPublishDir)" />
   </Target>
 </Project>

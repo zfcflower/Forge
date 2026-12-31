@@ -11,10 +11,10 @@
     vendor rather than from us — no mirroring, no re-distribution, and no bandwidth of our own.
 
 .PARAMETER OutputPath
-    File to write. Default: src/Forge.App/Prerequisites/deps.snapshot.json
+    File to write. Default: src/Forge.App/Backend/Prerequisites/deps.snapshot.json
 #>
 param(
-    [string]$OutputPath = "src/Forge.App/Prerequisites/deps.snapshot.json"
+    [string]$OutputPath = "src/Forge.App/Backend/Prerequisites/deps.snapshot.json"
 )
 
 $ErrorActionPreference = "Stop"

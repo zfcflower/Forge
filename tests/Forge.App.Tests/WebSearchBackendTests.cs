@@ -18,15 +18,15 @@ public sealed class WebSearchBackendTests
     public async Task ExaWithKeyReadsRestResultsAndSendsTheKey()
     {
         const string Body =
-            """{"results":[{"title":"Avalonia <b>12</b>","url":"https://example.com/a","text":"Full text A"},{"title":"B","url":"https://example.com/b","summary":"Summary B"}]}""";
+            """{"results":[{"title":"Contoso <b>12</b>","url":"https://example.com/a","text":"Full text A"},{"title":"B","url":"https://example.com/b","summary":"Summary B"}]}""";
         var handler = new Stub(HttpStatusCode.OK, Body);
         using var http = new HttpClient(handler);
         var backend = new ExaSearchBackend(http, "exa-key");
 
-        var results = await backend.SearchAsync("avalonia", 2, CancellationToken.None);
+        var results = await backend.SearchAsync("contoso", 2, CancellationToken.None);
 
         Assert.Equal(2, results.Count);
-        Assert.Equal("Avalonia 12", results[0].Title);
+        Assert.Equal("Contoso 12", results[0].Title);
         Assert.Equal("https://example.com/a", results[0].Url);
         Assert.Equal("Full text A", results[0].Snippet);
         Assert.Equal("Summary B", results[1].Snippet);
@@ -63,7 +63,7 @@ public sealed class WebSearchBackendTests
         using var http = new HttpClient(handler);
         var backend = new ExaSearchBackend(http, apiKey: null);
 
-        var results = await backend.SearchAsync("avalonia", 5, CancellationToken.None);
+        var results = await backend.SearchAsync("contoso", 5, CancellationToken.None);
 
         Assert.Equal(2, results.Count);
         Assert.Equal("First", results[0].Title);
@@ -85,7 +85,7 @@ public sealed class WebSearchBackendTests
         using var http = new HttpClient(handler);
         var backend = new DeepSeekSearchBackend(http, "sk-deepseek");
 
-        var results = await backend.SearchAsync("avalonia", 3, CancellationToken.None);
+        var results = await backend.SearchAsync("contoso", 3, CancellationToken.None);
 
         Assert.Equal(2, results.Count);
         Assert.Equal("long summary", results[0].Snippet);

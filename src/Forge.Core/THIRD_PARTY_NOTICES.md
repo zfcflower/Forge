@@ -3,8 +3,7 @@
 This file records third-party designs adapted inside `Forge.Core` and the license each one came from. It is a provenance
 note, not a license notice: no upstream source file is copied verbatim into this project, with one exception: the
 schedule engine in `src/Forge.Core/Automations/AutomationSchedule.cs` is a close adaptation of CodeAlta's (BSD-2-Clause;
-notice reproduced below). The one artifact that does carry
-copied material is `src/Forge.App/THIRD_PARTY_NOTICES.md` (Fluent System Icons geometry).
+notice reproduced below).
 
 ## Model provider layer — microsoft/agent-framework and Microsoft.Extensions.AI
 

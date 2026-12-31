@@ -9,8 +9,8 @@ namespace Forge.Core.Providers;
 /// <para>
 /// <b>Why not an immutable state record per call.</b> The obvious shape for this — publish a new immutable state object and
 /// swap it in with <see cref="Interlocked.CompareExchange{T}(ref T, T, T)"/> — allocates one object per authorized request.
-/// That is acceptable for a throughput limiter and not acceptable here: the acceptance row of the measurements in
-/// <c>tools/Forge.Bench</c> (<c>ratelimit.*</c>) is "0 bytes per acquire", and this runs on the thread that is about to
+/// That is acceptable for a throughput limiter and not acceptable here: the acceptance measurement in
+/// is "0 bytes per acquire", and this runs on the thread that is about to
 /// serialize a megabyte of prompt. So the state is two 64-bit words instead of one object: <see cref="tokens"/> (remaining
 /// budget, fixed point) and <see cref="updatedAt"/> (when it was last refilled, in the injected
 /// <see cref="TimeProvider"/>'s timestamp domain). Both are only ever written by compare-exchange, and the refill protocol

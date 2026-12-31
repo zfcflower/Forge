@@ -40,8 +40,6 @@ New-Item -ItemType Directory -Force -Path $dist | Out-Null
 # Debug symbols are 3x the payload and never ship; the installer/licences must.
 Get-ChildItem -Path $publish -Recurse -File -Filter *.pdb | Remove-Item -Force
 Copy-Item (Join-Path $repoRoot "LICENSE.txt") $publish -Force
-$notices = Join-Path $repoRoot "src/Forge.App/THIRD_PARTY_NOTICES.md"
-if (Test-Path $notices) { Copy-Item $notices $publish -Force }
 
 # The self-contained C# worker is part of the payload (plugins and run_code execute through it with no system .NET
 # runtime): a publish missing it, or missing its bundled runtime, cannot be packaged.

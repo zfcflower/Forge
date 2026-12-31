@@ -108,10 +108,6 @@
   <data name="appearance.family" feature="appearance" xml:space="preserve">
     <value>Font family</value>
   </data>
-  <data name="appearance.family.empty" feature="appearance" xml:space="preserve">
-    <comment>Placeholder of an empty font field; also says several families may be picked.</comment>
-    <value>Pick fonts (several, applied in order)</value>
-  </data>
   <data name="appearance.family.search" feature="appearance" xml:space="preserve">
     <comment>Placeholder of the picker's search box; it only filters the installed families.</comment>
     <value>Search installed fonts</value>
@@ -124,33 +120,49 @@
     <comment>Shown when the search box matches no installed family.</comment>
     <value>No matching font</value>
   </data>
-  <data name="appearance.family.order" feature="appearance" xml:space="preserve">
-    <comment>Footer of the picker: the tags are applied left to right, a missing family is skipped.</comment>
-    <value>Applied left to right · a font this system lacks is skipped</value>
-  </data>
-  <data name="appearance.family.full" feature="appearance" xml:space="preserve">
-    <comment>Footer of the picker once the chain holds its six families.</comment>
-    <value>A chain holds at most 6 fonts; remove one to add another</value>
-  </data>
   <data name="appearance.family.truncated" feature="appearance" xml:space="preserve">
     <comment>{0} = rows shown, {1} = families that match; the picker caps its list so a long scroll cannot hold it all.</comment>
     <value>Showing {0} of {1} matching fonts · type to narrow the list</value>
   </data>
   <data name="appearance.family.effective.none" feature="appearance" xml:space="preserve">
-    <comment>Under an empty font field: no family picked means the system default draws the text.</comment>
-    <value>With no font picked, the system default is used</value>
+    <comment>Under an empty font field; {0} = the bundled default family used instead.</comment>
+    <value>No font picked; using {0}</value>
   </data>
   <data name="appearance.family.effective.single" feature="appearance" xml:space="preserve">
     <comment>{0} = the single family that draws the text.</comment>
-    <value>Primary {0}</value>
-  </data>
-  <data name="appearance.family.effective.chain" feature="appearance" xml:space="preserve">
-    <comment>{0} = the primary family, {1} = the next one, which supplies the glyphs it lacks.</comment>
-    <value>Primary {0}; the glyphs it lacks come from {1}</value>
+    <value>Font: {0}</value>
   </data>
   <data name="appearance.family.effective.missing" feature="appearance" xml:space="preserve">
-    <comment>Under a chain none of whose families this system has.</comment>
-    <value>No family in the chain is installed; the system default is used</value>
+    <comment>Under a font field whose family is not installed; {0} = the bundled default family used instead.</comment>
+    <value>Font not installed; using {0}</value>
+  </data>
+  <data name="appearance.family.effective.fallbackSuffix" feature="appearance" xml:space="preserve">
+    <comment>Appended to the effective font line; {0} = the ordered fallback families.</comment>
+    <value> · fallbacks: {0}</value>
+  </data>
+  <data name="appearance.fallbacks.empty" feature="appearance" xml:space="preserve">
+    <comment>Placeholder of an empty font chain field.</comment>
+    <value>No font selected (using default)</value>
+  </data>
+  <data name="appearance.fallbacks.hint" feature="appearance" xml:space="preserve">
+    <comment>Under the font chain field.</comment>
+    <value>Pick up to 4 fonts: the first is the primary font and the rest are fallbacks in order; changes apply immediately.</value>
+  </data>
+  <data name="appearance.fallbacks.inherited" feature="appearance" xml:space="preserve">
+    <comment>Appended to the code font's effective line when it has no fallbacks of its own; {0} = inherited interface fallbacks.</comment>
+    <value> · inherits interface fallbacks: {0}</value>
+  </data>
+  <data name="appearance.fallbacks.empty.inherits" feature="appearance" xml:space="preserve">
+    <comment>Placeholder of the code font chain field while it inherits interface fallbacks.</comment>
+    <value>No font selected (default OpenMono, inherits interface fallbacks)</value>
+  </data>
+  <data name="appearance.fallbacks.order" feature="appearance" xml:space="preserve">
+    <comment>Footer of the font chain picker while more families can be added.</comment>
+    <value>First selected is primary; the rest are fallbacks in order.</value>
+  </data>
+  <data name="appearance.fallbacks.full" feature="appearance" xml:space="preserve">
+    <comment>Footer of the font chain picker when four families are selected.</comment>
+    <value>Up to 4 fonts selected.</value>
   </data>
   <data name="appearance.size" feature="appearance" xml:space="preserve">
     <value>Size</value>
@@ -1049,6 +1061,9 @@
   <data name="changes.review.undo.failed" feature="changesReview" xml:space="preserve">
     <value>Cannot undo: the file changed after the revert.</value>
   </data>
+  <data name="changes.review.undo.done" feature="changesReview" xml:space="preserve">
+    <value>Revert undone</value>
+  </data>
   <data name="changes.review.undo.title" feature="changesReview" xml:space="preserve">
     <value>Could not undo</value>
   </data>
@@ -1299,10 +1314,10 @@
     <value>Editor</value>
   </data>
   <data name="changes.diff.unmodified" feature="diff" xml:space="preserve">
-    <value>{0} unmodified lines</value>
+    <value>{0} hidden lines</value>
   </data>
   <data name="changes.diff.unmodified.tip" feature="diff" xml:space="preserve">
-    <value>Expand these unmodified lines</value>
+    <value>Expand or collapse these unmodified lines</value>
   </data>
   <data name="changes.diff.viewed" feature="diff" xml:space="preserve">
     <value>Done</value>
@@ -1344,7 +1359,7 @@
     <value>Editor</value>
   </data>
   <data name="editor.settings.hint" feature="editor" xml:space="preserve">
-    <value>Defaults apply to newly opened files; a change reaches every open editor immediately and is written to settings. To edit a column, hold Alt and drag in the editor (rectangular selection): typing and deleting then apply to the whole column, because AvaloniaEdit 12 has no multi-caret implementation.</value>
+    <value>Defaults apply to newly opened files; a change reaches every open editor immediately and is written to settings. To edit a column, hold Alt and drag in the editor (rectangular selection): typing and deleting then apply to the whole column, because the editor has no multi-caret implementation.</value>
   </data>
   <data name="editor.settings.lineNumbers" feature="editor" xml:space="preserve">
     <value>Line numbers</value>
@@ -2196,6 +2211,69 @@ Try again once it is idle.</value>
   <data name="git.ship.dialog.cancel" feature="git" xml:space="preserve">
     <value>Cancel</value>
   </data>
+  <data name="git.ship.dialog.titleRequired" feature="git" xml:space="preserve">
+    <value>Enter a title.</value>
+  </data>
+  <data name="git.ship.running.creatingPr" feature="git" xml:space="preserve">
+    <value>Creating a pull request…</value>
+  </data>
+  <data name="git.ship.running.creatingMr" feature="git" xml:space="preserve">
+    <value>Creating a merge request…</value>
+  </data>
+  <data name="git.ship.running.updatingPr" feature="git" xml:space="preserve">
+    <value>Updating pull request…</value>
+  </data>
+  <data name="git.ship.running.reopeningPr" feature="git" xml:space="preserve">
+    <value>Reopening pull request…</value>
+  </data>
+  <data name="git.ship.error.prTitleRequired" feature="git" xml:space="preserve">
+    <value>A pull request needs a title.</value>
+  </data>
+  <data name="git.ship.error.prInvalidBase" feature="git" xml:space="preserve">
+    <value>'{0}' is not a valid base branch.</value>
+  </data>
+  <data name="git.ship.error.prInvalidHead" feature="git" xml:space="preserve">
+    <value>'{0}' is not a valid head branch.</value>
+  </data>
+  <data name="git.ship.error.prCreateFailed" feature="git" xml:space="preserve">
+    <value>Could not create the pull request: {0}</value>
+  </data>
+  <data name="git.ship.error.prMissingNumber" feature="git" xml:space="preserve">
+    <value>The pull request was created, but gh printed no address for it. Open it in the browser to check.</value>
+  </data>
+  <data name="git.ship.error.mrTitleRequired" feature="git" xml:space="preserve">
+    <value>A merge request needs a title.</value>
+  </data>
+  <data name="git.ship.error.mrInvalidBranches" feature="git" xml:space="preserve">
+    <value>A merge request needs a valid base branch and head branch.</value>
+  </data>
+  <data name="git.ship.error.mrCreateFailed" feature="git" xml:space="preserve">
+    <value>Could not create the merge request: {0}</value>
+  </data>
+  <data name="git.ship.error.invalidNumber" feature="git" xml:space="preserve">
+    <value>That is not a pull request number.</value>
+  </data>
+  <data name="git.ship.error.readyFailed" feature="git" xml:space="preserve">
+    <value>Could not mark it ready: {0}</value>
+  </data>
+  <data name="git.ship.error.reopenFailed" feature="git" xml:space="preserve">
+    <value>Could not reopen the pull request: {0}</value>
+  </data>
+  <data name="git.ship.error.ghStartFailed" feature="git" xml:space="preserve">
+    <value>Could not start gh.</value>
+  </data>
+  <data name="git.ship.error.ghTimedOut" feature="git" xml:space="preserve">
+    <value>The command line tool timed out.</value>
+  </data>
+  <data name="git.ship.error.ghExitCode" feature="git" xml:space="preserve">
+    <value>gh exited with code {0}.</value>
+  </data>
+  <data name="git.ship.error.createFailed" feature="git" xml:space="preserve">
+    <value>Could not create it: {0}</value>
+  </data>
+  <data name="git.ship.error.updateFailed" feature="git" xml:space="preserve">
+    <value>Could not update the pull request: {0}</value>
+  </data>
   <data name="git.row.fetchHint" feature="git" xml:space="preserve">
     <value>Fetch: read the remote only, never touch the local branch</value>
   </data>
@@ -2589,6 +2667,9 @@ Try again once it is idle.</value>
   <data name="files.editorLsp.feature.definition" feature="inspector" xml:space="preserve">
     <value>go to definition</value>
   </data>
+  <data name="files.editorLsp.feature.implementation" feature="inspector" xml:space="preserve">
+    <value>go to implementation</value>
+  </data>
   <data name="inspector.editorProblems.open" feature="inspector" xml:space="preserve">
     <value>Open the problems panel</value>
   </data>
@@ -2627,6 +2708,15 @@ Try again once it is idle.</value>
   </data>
   <data name="files.editorLsp.definition.remote" feature="inspector" xml:space="preserve">
     <value>The definition is not in a local file: {0}</value>
+  </data>
+  <data name="files.editorLsp.implementation.none" feature="inspector" xml:space="preserve">
+    <value>No implementation found.</value>
+  </data>
+  <data name="files.editorLsp.implementation.multiple" feature="inspector" xml:space="preserve">
+    <value>Found {0} implementations; jumped to the first.</value>
+  </data>
+  <data name="files.editorLsp.implementation.remote" feature="inspector" xml:space="preserve">
+    <value>The implementation is not in a local file: {0}</value>
   </data>
   <data name="files.editorLsp.badLocation" feature="inspector" xml:space="preserve">
     <value>The language server returned an invalid location.</value>
@@ -3533,6 +3623,9 @@ Try again once it is idle.</value>
   <data name="keymap.action.editor.definition" feature="keymap" xml:space="preserve">
     <value>Go to definition</value>
   </data>
+  <data name="keymap.action.editor.implementation" feature="keymap" xml:space="preserve">
+    <value>Go to implementation</value>
+  </data>
   <data name="keymap.action.editor.signatureHelp" feature="keymap" xml:space="preserve">
     <value>Signature help</value>
   </data>
@@ -4307,6 +4400,12 @@ Try again once it is idle.</value>
   </data>
   <data name="notifications.permission.repromptHint" feature="notifications" xml:space="preserve">
     <value>When off, background notifications stop offering to fix the notification permission.</value>
+  </data>
+  <data name="notifications.permission.repromptTitle" feature="notifications" xml:space="preserve">
+    <value>Desktop notifications are blocked</value>
+  </data>
+  <data name="notifications.permission.repromptBody" feature="notifications" xml:space="preserve">
+    <value>Forge could not show a desktop notification. Open the system notification settings to allow it.</value>
   </data>
   <data name="notifications.permission.testTitle" feature="notifications" xml:space="preserve">
     <value>Notification test</value>
@@ -7225,12 +7324,6 @@ Try again once it is idle.</value>
   <data name="session.breadcrumb.backToParent" feature="session" xml:space="preserve">
     <value>Back to {0}</value>
   </data>
-  <data name="turn.collapse" feature="session" xml:space="preserve">
-    <value>Collapse this turn</value>
-  </data>
-  <data name="turn.expand" feature="session" xml:space="preserve">
-    <value>Expand this turn</value>
-  </data>
   <data name="turn.working" feature="session" xml:space="preserve">
     <value>Working on the next step…</value>
   </data>
@@ -7254,6 +7347,12 @@ Try again once it is idle.</value>
   </data>
   <data name="turn.failedRetried" feature="session" xml:space="preserve">
     <value>This turn could not run: {0} (retried {1} times, {2}s spent waiting)</value>
+  </data>
+  <data name="turn.failedUnknown" feature="session" xml:space="preserve">
+    <value>This turn failed</value>
+  </data>
+  <data name="turn.limitReached" feature="session" xml:space="preserve">
+    <value>This turn reached the output limit</value>
   </data>
   <data name="turn.retry" feature="session" xml:space="preserve">
     <value>Retry</value>
@@ -7730,13 +7829,13 @@ This folder is not a git repository. Run git init here?</value>
   </data>
   <data name="terminal.settings.fontFamily.placeholder" feature="terminal" xml:space="preserve">
     <comment>Placeholder of the terminal's own font field; the appearance page picks from a list instead.</comment>
-    <value>An installed family name, or a comma-separated fallback chain</value>
+    <value>An installed family name</value>
   </data>
   <data name="terminal.settings.fontSize" feature="terminal" xml:space="preserve">
     <value>Font size</value>
   </data>
   <data name="terminal.settings.fontsHint" feature="terminal" xml:space="preserve">
-    <value>Leave a field blank to follow the code font of the appearance section; a size of its own takes 8-32.</value>
+    <value>Leave a field blank to follow the code font of the appearance section; enter one installed family name. A size of its own takes 8-32.</value>
   </data>
   <data name="terminal.settings.shell" feature="terminal" xml:space="preserve">
     <value>Shell</value>
@@ -7859,7 +7958,7 @@ This folder is not a git repository. Run git init here?</value>
     <value>A tool result past this UTF-8 byte size or 2,000 lines has its full text saved to a retained file for seven days: the context keeps a head and tail view with the saved path in the cut note, and the model reads the rest from that file. The same caps apply to every tool result, including errors, and to read, grep, find and ls answers. Default 51200 bytes (50 KiB) and 2000 lines. The read cap applies immediately; the spill threshold applies to the next session host. A script's inner tool call result is never cut below this byte limit.</value>
   </data>
   <data name="transcript.follow" feature="transcriptScroll" xml:space="preserve">
-    <value>Follow replies</value>
+    <value>Back to bottom</value>
   </data>
   <data name="lifecycle.menu.linkWorkspace" feature="treeMenu" xml:space="preserve">
     <value>Link existing workspace…</value>
@@ -8577,6 +8676,12 @@ This folder is not a git repository. Run git init here?</value>
   <data name="turn.running" feature="turn" xml:space="preserve">
     <value>Running · {0} {1}</value>
   </data>
+  <data name="turn.waitingApproval" feature="turn" xml:space="preserve">
+    <value>Waiting for approval · {0}</value>
+  </data>
+  <data name="turn.awaitingApproval" feature="turn" xml:space="preserve">
+    <value>Awaiting approval</value>
+  </data>
   <data name="turn.donePill" feature="turn" xml:space="preserve">
     <value>Done</value>
   </data>
@@ -8625,6 +8730,9 @@ This folder is not a git repository. Run git init here?</value>
   <data name="turn.reasoning" feature="turn" xml:space="preserve">
     <value>Reasoning</value>
   </data>
+  <data name="turn.stepRecorded" feature="turn" xml:space="preserve">
+    <value>Recorded</value>
+  </data>
   <data name="turn.back" feature="turn" xml:space="preserve">
     <value>← Back to the list</value>
   </data>
@@ -8661,9 +8769,6 @@ This folder is not a git repository. Run git init here?</value>
   <data name="session.synthetic.status.running" feature="session" xml:space="preserve">
     <value>running</value>
   </data>
-  <data name="session.message.forkNotice" feature="session" xml:space="preserve">
-    <value>Forked session</value>
-  </data>
   <data name="session.synthetic.sessionReply" feature="session" xml:space="preserve">
     <value>{0} Session reply #{1} · from {2}</value>
   </data>
@@ -8687,6 +8792,9 @@ This folder is not a git repository. Run git init here?</value>
   </data>
   <data name="session.message.reverted" feature="session" xml:space="preserve">
     <value>Reverted</value>
+  </data>
+  <data name="session.message.authorUser" feature="session" xml:space="preserve">
+    <value>You</value>
   </data>
   <data name="session.message.forkFailedTitle" feature="session" xml:space="preserve">
     <value>Fork failed</value>
@@ -8948,5 +9056,1411 @@ Workspace: {1}</value>
   <data name="session.backgroundJobs.section" feature="session" xml:space="preserve">
     <value>Background job</value>
     <comment>The heading of the background job section in a transcript tool drawer.</comment>
+  </data>
+  <data name="session.empty.title" feature="session" xml:space="preserve">
+    <value>Start a new conversation</value>
+  </data>
+  <data name="session.empty.subtitle" feature="session" xml:space="preserve">
+    <value>Type in the box below; use @ to reference files or / for quick commands.</value>
+  </data>
+  <data name="session.loadingConversation" feature="session" xml:space="preserve">
+    <value>Loading session…</value>
+  </data>
+  <data name="transcript.regionName" feature="transcript" xml:space="preserve">
+    <value>Transcript</value>
+  </data>
+  <data name="session.loadOlder" feature="session" xml:space="preserve">
+    <value>Load older messages</value>
+  </data>
+  <data name="session.loadOlderRetry" feature="session" xml:space="preserve">
+    <value>Retry loading older messages</value>
+  </data>
+  <data name="session.loadOlderName" feature="session" xml:space="preserve">
+    <value>Load older messages</value>
+  </data>
+  <data name="session.loadingOlder" feature="session" xml:space="preserve">
+    <value>Loading older messages…</value>
+  </data>
+  <data name="session.message.revertToHere" feature="session" xml:space="preserve">
+    <value>Revert to this message</value>
+  </data>
+  <data name="turn.backToCluster" feature="turn" xml:space="preserve">
+    <value>Back to grouped block</value>
+  </data>
+  <data name="turn.backToClusterArrow" feature="turn" xml:space="preserve">
+    <value>← Back to grouped block</value>
+  </data>
+  <data name="turn.closeDrawerName" feature="turn" xml:space="preserve">
+    <value>Close detail drawer</value>
+  </data>
+  <data name="turn.closeDrawerTooltip" feature="turn" xml:space="preserve">
+    <value>Close details</value>
+  </data>
+  <data name="turn.thinkingLive" feature="turn" xml:space="preserve">
+    <value>Thinking…</value>
+  </data>
+  <data name="turn.loadingThinking" feature="turn" xml:space="preserve">
+    <value>Loading reasoning…</value>
+  </data>
+  <data name="turn.noThinking" feature="turn" xml:space="preserve">
+    <value>No reasoning recorded</value>
+  </data>
+  <data name="turn.toolDeniedNote" feature="turn" xml:space="preserve">
+    <value>This tool call was denied by the user and did not run.</value>
+  </data>
+  <data name="turn.toolImages" feature="turn" xml:space="preserve">
+    <value>Tool images</value>
+  </data>
+  <data name="turn.openTargetFile" feature="turn" xml:space="preserve">
+    <value>Open target file</value>
+  </data>
+  <data name="turn.targetFile" feature="turn" xml:space="preserve">
+    <value>Target file: {0}</value>
+  </data>
+  <data name="turn.footerInfo" feature="turn" xml:space="preserve">
+    <value>Additional info</value>
+  </data>
+  <data name="turn.failedCalls" feature="turn" xml:space="preserve">
+    <value>Failed calls</value>
+  </data>
+  <data name="turn.changedContent" feature="turn" xml:space="preserve">
+    <value>Changed content</value>
+  </data>
+  <data name="turn.loadingDetails" feature="turn" xml:space="preserve">
+    <value>Loading details…</value>
+  </data>
+  <data name="turn.runningDetails" feature="turn" xml:space="preserve">
+    <value>Running…</value>
+  </data>
+  <data name="turn.noDetails" feature="turn" xml:space="preserve">
+    <value>No details available</value>
+  </data>
+  <data name="turn.resizeDrawer" feature="turn" xml:space="preserve">
+    <value>Resize detail drawer</value>
+  </data>
+  <data name="turn.collapseNarration" feature="turn" xml:space="preserve">
+    <value>Collapse narration</value>
+  </data>
+  <data name="turn.expandNarration" feature="turn" xml:space="preserve">
+    <value>Expand all narration</value>
+  </data>
+  <data name="turn.clusterTooltip" feature="turn" xml:space="preserve">
+    <value>Grouped · {0} consecutive short steps (click for details)</value>
+  </data>
+  <data name="approval.approvedShort" feature="session" xml:space="preserve">
+    <value>Allowed</value>
+  </data>
+  <data name="approval.waitingShort" feature="session" xml:space="preserve">
+    <value>Waiting for confirmation</value>
+  </data>
+  <data name="questions.receipt.expand" feature="questions" xml:space="preserve">
+    <value>Expand question receipt</value>
+  </data>
+  <data name="questions.card.waitingTitle" feature="questions" xml:space="preserve">
+    <value>Needs your confirmation</value>
+  </data>
+  <data name="questions.card.waitingPill" feature="questions" xml:space="preserve">
+    <value>Waiting for answer</value>
+  </data>
+  <data name="questions.card.submitChoice" feature="questions" xml:space="preserve">
+    <value>Submit selection</value>
+  </data>
+  <data name="questions.card.openPanel" feature="questions" xml:space="preserve">
+    <value>Open question panel</value>
+  </data>
+  <data name="questions.receipt.answeredLabel" feature="questions" xml:space="preserve">
+    <value>Answered</value>
+  </data>
+  <data name="questions.receipt.toggle" feature="questions" xml:space="preserve">
+    <value>Expand or collapse question receipt</value>
+  </data>
+  <data name="session.systemNotice" feature="session" xml:space="preserve">
+    <value>System notification</value>
+  </data>
+  <data name="questions.receipt.deferredSummary" feature="questions" xml:space="preserve">
+    <value>Replied in conversation; question collapsed</value>
+  </data>
+  <data name="questions.receipt.declinedAnswer" feature="questions" xml:space="preserve">
+    <value>Declined to answer</value>
+  </data>
+  <data name="questions.receipt.unansweredCancelled" feature="questions" xml:space="preserve">
+    <value>Not answered (cancelled)</value>
+  </data>
+  <data name="questions.receipt.discussPrefix" feature="questions" xml:space="preserve">
+    <value>Discuss: </value>
+  </data>
+  <data name="turn.thinkingChars" feature="turn" xml:space="preserve">
+    <value>{0} chars</value>
+  </data>
+  <data name="session.loadingOlderStatus" feature="session" xml:space="preserve">
+    <value>Loading older messages…</value>
+  </data>
+  <data name="session.noOlder" feature="session" xml:space="preserve">
+    <value>No older messages</value>
+  </data>
+  <data name="session.loadedOlderCount" feature="session" xml:space="preserve">
+    <value>Loaded {0} older messages</value>
+  </data>
+  <data name="session.loadOlderFailedDetail" feature="session" xml:space="preserve">
+    <value>Could not load older messages: {0}</value>
+  </data>
+  <data name="turn.quotaExhausted" feature="turn" xml:space="preserve">
+    <value>Quota exhausted: {0}</value>
+  </data>
+  <data name="turn.toolDenied" feature="turn" xml:space="preserve">
+    <value>Tool call denied: {0}</value>
+  </data>
+  <data name="turn.toolDeniedOutput" feature="turn" xml:space="preserve">
+    <value>The user denied this tool call.</value>
+  </data>
+  <data name="turn.failedStatus" feature="turn" xml:space="preserve">
+    <value>Turn failed: {0}</value>
+  </data>
+  <data name="turn.stoppedStatus" feature="turn" xml:space="preserve">
+    <value>Turn stopped</value>
+  </data>
+  <data name="turn.limitTokensStatus" feature="turn" xml:space="preserve">
+    <value>Turn reached the output limit · {0} tokens</value>
+  </data>
+  <data name="turn.completedTokensStatus" feature="turn" xml:space="preserve">
+    <value>Turn completed · {0} tokens</value>
+  </data>
+  <data name="session.currentSession" feature="session" xml:space="preserve">
+    <value>Current session</value>
+  </data>
+  <data name="session.subagentStarted" feature="session" xml:space="preserve">
+    <value>Subagent started: {0}</value>
+  </data>
+  <data name="session.subagentFinishedStatus" feature="session" xml:space="preserve">
+    <value>Subagent {0} {1}</value>
+  </data>
+  <data name="session.agentWaiting" feature="session" xml:space="preserve">
+    <value>The agent is waiting for your answer</value>
+  </data>
+  <data name="session.approvalWaiting" feature="session" xml:space="preserve">
+    <value>Waiting for approval: {0}</value>
+  </data>
+  <data name="session.approvalCommandAllowed" feature="session" xml:space="preserve">
+    <value>Command allowed</value>
+  </data>
+  <data name="session.approvalCommandDenied" feature="session" xml:space="preserve">
+    <value>Command denied</value>
+  </data>
+  <data name="session.approvalToolAllowedDirs" feature="session" xml:space="preserve">
+    <value>Tool allowed with these directories</value>
+  </data>
+  <data name="session.approvalToolAllowed" feature="session" xml:space="preserve">
+    <value>Tool allowed</value>
+  </data>
+  <data name="session.approvalToolDenied" feature="session" xml:space="preserve">
+    <value>Tool denied</value>
+  </data>
+  <data name="turn.compactionCompleted" feature="turn" xml:space="preserve">
+    <value>Context compaction completed</value>
+  </data>
+  <data name="session.backgroundJobs.cancelOutcomeCancelled" feature="session" xml:space="preserve">
+    <value>Background job cancelled</value>
+  </data>
+  <data name="session.backgroundJobs.cancelOutcomeFinished" feature="session" xml:space="preserve">
+    <value>Background job finished</value>
+  </data>
+  <data name="session.backgroundJobs.cancelOutcomeNotFound" feature="session" xml:space="preserve">
+    <value>No running background job found</value>
+  </data>
+  <data name="session.message.forkNotPersisted" feature="session" xml:space="preserve">
+    <value>This message is not persisted yet, so it cannot be forked</value>
+  </data>
+  <data name="session.message.forkSubagentUnsupported" feature="session" xml:space="preserve">
+    <value>Subagent sessions cannot be forked</value>
+  </data>
+  <data name="session.message.forkCreating" feature="session" xml:space="preserve">
+    <value>Creating a forked session from this message…</value>
+  </data>
+  <data name="session.message.forkCreated" feature="session" xml:space="preserve">
+    <value>Forked session created: {0}</value>
+  </data>
+  <data name="session.message.forkCreateFailed" feature="session" xml:space="preserve">
+    <value>Could not create the forked session: {0}</value>
+  </data>
+  <data name="session.message.revertNotPersisted" feature="session" xml:space="preserve">
+    <value>This message is not persisted yet, so it cannot be reverted</value>
+  </data>
+  <data name="session.message.revertSubagentUnsupported" feature="session" xml:space="preserve">
+    <value>Subagent sessions cannot be reverted</value>
+  </data>
+  <data name="session.message.revertedStatus" feature="session" xml:space="preserve">
+    <value>Reverted to this message; sending a new message commits the revert, type /undo to restore</value>
+  </data>
+  <data name="session.message.revertFailed" feature="session" xml:space="preserve">
+    <value>Revert failed: {0}</value>
+  </data>
+  <data name="session.mermaidFix.noSession" feature="session" xml:space="preserve">
+    <value>No Mermaid repair session is available</value>
+  </data>
+  <data name="session.mermaidFix.noChart" feature="session" xml:space="preserve">
+    <value>Could not find the matching Mermaid diagram</value>
+  </data>
+  <data name="session.mermaidFix.queued" feature="session" xml:space="preserve">
+    <value>Mermaid repair request placed in the composer</value>
+  </data>
+  <data name="session.mermaidFix.queuedBusy" feature="session" xml:space="preserve">
+    <value>The session is busy; Mermaid repair request placed in the composer</value>
+  </data>
+  <data name="session.mermaidFix.sent" feature="session" xml:space="preserve">
+    <value>Mermaid repair request sent</value>
+  </data>
+  <data name="session.message.revertedBanner" feature="session" xml:space="preserve">
+    <value>Reverted to this message; send a new message to commit, type /undo or click the button on the right to restore</value>
+  </data>
+  <data name="session.message.undoRevertTooltip" feature="session" xml:space="preserve">
+    <value>Undo the revert and restore the transcript, composer and queue</value>
+  </data>
+  <data name="session.message.undoRevertDone" feature="session" xml:space="preserve">
+    <value>Revert undone; transcript restored</value>
+  </data>
+  <data name="session.message.undoRevertFailed" feature="session" xml:space="preserve">
+    <value>Could not undo the revert: {0}</value>
+  </data>
+  <data name="session.message.commitRevertFailed" feature="session" xml:space="preserve">
+    <value>Could not commit the revert: {0}</value>
+  </data>
+  <data name="session.message.noRevertToUndo" feature="session" xml:space="preserve">
+    <value>There is no revert to undo</value>
+  </data>
+  <data name="session.message.revertNotActive" feature="session" xml:space="preserve">
+    <value>Only an active main session can be reverted</value>
+  </data>
+  <data name="session.message.revertTargetInvalid" feature="session" xml:space="preserve">
+    <value>The message to revert to was not found</value>
+  </data>
+  <data name="session.message.forkNotActive" feature="session" xml:space="preserve">
+    <value>Only an active main session can be forked</value>
+  </data>
+  <data name="session.message.forkBoundaryInvalid" feature="session" xml:space="preserve">
+    <value>The message to fork from was not found</value>
+  </data>
+  <data name="session.message.forkPendingRevert" feature="session" xml:space="preserve">
+    <value>Finish or undo the pending rewind before forking this session</value>
+  </data>
+  <data name="session.message.pendingRevert" feature="session" xml:space="preserve">
+    <value>Finish or undo the pending rewind first</value>
+  </data>
+  <data name="session.message.revertInProgress" feature="session" xml:space="preserve">
+    <value>A rewind is in progress; wait for it to finish before switching sessions</value>
+  </data>
+  <data name="session.message.forkNotice" feature="session" xml:space="preserve">
+    <value>Forked session</value>
+  </data>
+  <data name="questions.status.declined" feature="questions" xml:space="preserve">
+    <value>Declined to answer the question</value>
+  </data>
+  <data name="questions.status.submitted" feature="questions" xml:space="preserve">
+    <value>Answer submitted: {0}</value>
+  </data>
+  <data name="session.link.notFound" feature="session" xml:space="preserve">
+    <value>Link address not found</value>
+  </data>
+  <data name="session.attachment.imageOpenFailed" feature="session" xml:space="preserve">
+    <value>Could not open the image attachment: {0}</value>
+  </data>
+  <data name="session.attachment.openFailed" feature="session" xml:space="preserve">
+    <value>Could not open the attachment: {0}</value>
+  </data>
+  <data name="session.attachment.opened" feature="session" xml:space="preserve">
+    <value>Opened attachment: {0}</value>
+  </data>
+  <data name="session.link.opened" feature="session" xml:space="preserve">
+    <value>Opened link: {0}</value>
+  </data>
+  <data name="session.file.opened" feature="session" xml:space="preserve">
+    <value>Opened file: {0}</value>
+  </data>
+  <data name="session.link.openFailed" feature="session" xml:space="preserve">
+    <value>Could not open the link: {0}</value>
+  </data>
+  <data name="session.link.openError" feature="session" xml:space="preserve">
+    <value>Opening the link failed: {0}</value>
+  </data>
+  <data name="turn.detailReadFailed" feature="turn" xml:space="preserve">
+    <value>Could not read step details: {0}</value>
+  </data>
+  <data name="turn.compactionNoModel" feature="turn" xml:space="preserve">
+    <value>No model is configured, so the context cannot be compacted</value>
+  </data>
+  <data name="turn.compactionRunningStatus" feature="turn" xml:space="preserve">
+    <value>Compacting context…</value>
+  </data>
+  <data name="turn.compactionUnavailable" feature="turn" xml:space="preserve">
+    <value>Context compaction is not available in this session</value>
+  </data>
+  <data name="session.attachment.readFailedStatus" feature="session" xml:space="preserve">
+    <value>Could not read attachment: {0}</value>
+  </data>
+  <data name="session.composer.queuedNoTurn" feature="session" xml:space="preserve">
+    <value>No turn is running; message added to the send queue</value>
+  </data>
+  <data name="session.composer.steeredStatus" feature="session" xml:space="preserve">
+    <value>Interjection sent; it will arrive at the next tool batch boundary</value>
+  </data>
+  <data name="questions.dock.questionNumber" feature="questions" xml:space="preserve">
+    <value>Question {0}</value>
+  </data>
+  <data name="questions.dock.recommendedReason" feature="questions" xml:space="preserve">
+    <value>Why: {0}</value>
+  </data>
+  <data name="questions.dock.noSelectionPreview" feature="questions" xml:space="preserve">
+    <value>Nothing selected (no preview)</value>
+  </data>
+  <data name="questions.dock.hint" feature="questions" xml:space="preserve">
+    <value> ↑↓ move · Enter select · Space add note · Ctrl/⌘ submit · Esc back to composer</value>
+  </data>
+  <data name="questions.dock.decline" feature="questions" xml:space="preserve">
+    <value>Decline to answer</value>
+  </data>
+  <data name="backend.defaultSessionTitle" feature="backend" xml:space="preserve">
+    <value>New session {0}</value>
+  </data>
+  <data name="backend.directoryMissing" feature="backend" xml:space="preserve">
+    <value>Directory not found: {0}</value>
+  </data>
+  <data name="backend.projectAdded" feature="backend" xml:space="preserve">
+    <value>Project added: {0}</value>
+  </data>
+  <data name="backend.addProjectFailed" feature="backend" xml:space="preserve">
+    <value>Could not add the project: {0}</value>
+  </data>
+  <data name="backend.clone.urlRequired" feature="backend" xml:space="preserve">
+    <value>Enter the remote repository URL</value>
+  </data>
+  <data name="backend.parentDirectoryInvalid" feature="backend" xml:space="preserve">
+    <value>Enter a valid absolute parent directory path</value>
+  </data>
+  <data name="backend.projectNameInvalid" feature="backend" xml:space="preserve">
+    <value>Invalid project name</value>
+  </data>
+  <data name="backend.destinationNotEmpty" feature="backend" xml:space="preserve">
+    <value>The target directory already exists and is not empty: {0}</value>
+  </data>
+  <data name="backend.projectClonedAdded" feature="backend" xml:space="preserve">
+    <value>Repository cloned and project added: {0}</value>
+  </data>
+  <data name="backend.cloneFailed" feature="backend" xml:space="preserve">
+    <value>Clone failed: {0}</value>
+  </data>
+  <data name="backend.gitInitFailed" feature="backend" xml:space="preserve">
+    <value>Could not initialize the Git repository: {0}</value>
+  </data>
+  <data name="backend.projectCreatedAdded" feature="backend" xml:space="preserve">
+    <value>Project created and added: {0}</value>
+  </data>
+  <data name="backend.createProjectFailed" feature="backend" xml:space="preserve">
+    <value>Could not create the project: {0}</value>
+  </data>
+  <data name="backend.projectRemoved" feature="backend" xml:space="preserve">
+    <value>Project removed</value>
+  </data>
+  <data name="backend.removeProjectFailed" feature="backend" xml:space="preserve">
+    <value>Could not remove the project: {0}</value>
+  </data>
+  <data name="backend.projectNameEmpty" feature="backend" xml:space="preserve">
+    <value>Project name cannot be empty</value>
+  </data>
+  <data name="backend.projectRenamed" feature="backend" xml:space="preserve">
+    <value>Project renamed: {0}</value>
+  </data>
+  <data name="backend.projectNotFound" feature="backend" xml:space="preserve">
+    <value>Project not found</value>
+  </data>
+  <data name="backend.sessionTitleEmpty" feature="backend" xml:space="preserve">
+    <value>Session title cannot be empty</value>
+  </data>
+  <data name="backend.sessionRenamed" feature="backend" xml:space="preserve">
+    <value>Session renamed: {0}</value>
+  </data>
+  <data name="backend.sessionArchived" feature="backend" xml:space="preserve">
+    <value>Session archived</value>
+  </data>
+  <data name="backend.sessionAlreadyActive" feature="backend" xml:space="preserve">
+    <value>Already the active session</value>
+  </data>
+  <data name="backend.sessionRestored" feature="backend" xml:space="preserve">
+    <value>Session restored</value>
+  </data>
+  <data name="backend.pathEmpty" feature="backend" xml:space="preserve">
+    <value>Path is empty</value>
+  </data>
+  <data name="backend.directoryOrFileMissing" feature="backend" xml:space="preserve">
+    <value>Directory or file not found: {0}</value>
+  </data>
+  <data name="backend.revealedInFileManager" feature="backend" xml:space="preserve">
+    <value>Opened in file manager: {0}</value>
+  </data>
+  <data name="backend.openFileManagerFailed" feature="backend" xml:space="preserve">
+    <value>Could not open the file manager: {0}</value>
+  </data>
+  <data name="backend.targetPathEmpty" feature="backend" xml:space="preserve">
+    <value>Target path is empty</value>
+  </data>
+  <data name="backend.vscodeNotFound" feature="backend" xml:space="preserve">
+    <value>VS Code executable not found</value>
+  </data>
+  <data name="backend.openedInVsCode" feature="backend" xml:space="preserve">
+    <value>Opened in VS Code: {0}</value>
+  </data>
+  <data name="backend.launchVsCodeFailed" feature="backend" xml:space="preserve">
+    <value>Could not launch VS Code: {0}</value>
+  </data>
+  <data name="backend.fork.sessionMissing" feature="backend" xml:space="preserve">
+    <value>Source or target session does not exist; the history cannot be copied.</value>
+  </data>
+  <data name="backend.fork.renameFailed" feature="backend" xml:space="preserve">
+    <value>Could not name the forked session.</value>
+  </data>
+  <data name="backend.todo.notFound" feature="backend" xml:space="preserve">
+    <value>The task to retry committing was not found.</value>
+  </data>
+  <data name="backend.todo.notDone" feature="backend" xml:space="preserve">
+    <value>The task is not finished yet, so it cannot be committed.</value>
+  </data>
+  <data name="backend.todo.committed" feature="backend" xml:space="preserve">
+    <value>Step committed: {0}</value>
+  </data>
+  <data name="backend.todo.noChanges" feature="backend" xml:space="preserve">
+    <value>There are no changes to commit.</value>
+  </data>
+  <data name="backend.commitFailed" feature="backend" xml:space="preserve">
+    <value>Commit failed: {0}</value>
+  </data>
+  <data name="backend.stagedAll" feature="backend" xml:space="preserve">
+    <value>All changes staged</value>
+  </data>
+  <data name="backend.stageAllFailed" feature="backend" xml:space="preserve">
+    <value>Could not stage all changes: {0}</value>
+  </data>
+  <data name="backend.workspaceMissing" feature="backend" xml:space="preserve">
+    <value>The workspace directory does not exist</value>
+  </data>
+  <data name="backend.noComparableHistory" feature="backend" xml:space="preserve">
+    <value>There is no commit history to compare.</value>
+  </data>
+  <data name="backend.commitMessageRequired" feature="backend" xml:space="preserve">
+    <value>The commit message cannot be empty.</value>
+  </data>
+  <data name="backend.stageFailed" feature="backend" xml:space="preserve">
+    <value>Staging failed: {0}</value>
+  </data>
+  <data name="backend.amendFailed" feature="backend" xml:space="preserve">
+    <value>Amend failed: {0}</value>
+  </data>
+  <data name="backend.committedAndPushed" feature="backend" xml:space="preserve">
+    <value>Committed and pushed</value>
+  </data>
+  <data name="backend.committedPushFailed" feature="backend" xml:space="preserve">
+    <value>Committed, but the push failed: {0}</value>
+  </data>
+  <data name="backend.committed" feature="backend" xml:space="preserve">
+    <value>Changes committed.</value>
+  </data>
+  <data name="backend.fetched" feature="backend" xml:space="preserve">
+    <value>Fetched remote updates</value>
+  </data>
+  <data name="backend.fetchFailed" feature="backend" xml:space="preserve">
+    <value>Fetch failed: {0}</value>
+  </data>
+  <data name="backend.pulled" feature="backend" xml:space="preserve">
+    <value>Pulled remote changes</value>
+  </data>
+  <data name="backend.pullFailed" feature="backend" xml:space="preserve">
+    <value>Pull failed: {0}</value>
+  </data>
+  <data name="backend.publishedBranch" feature="backend" xml:space="preserve">
+    <value>Branch published and pushed</value>
+  </data>
+  <data name="backend.pushed" feature="backend" xml:space="preserve">
+    <value>Pushed to remote</value>
+  </data>
+  <data name="backend.pushFailed" feature="backend" xml:space="preserve">
+    <value>Push failed: {0}</value>
+  </data>
+  <data name="backend.stashed" feature="backend" xml:space="preserve">
+    <value>Changes stashed.</value>
+  </data>
+  <data name="backend.stashFailed" feature="backend" xml:space="preserve">
+    <value>Stash failed: {0}</value>
+  </data>
+  <data name="backend.discardAllFailed" feature="backend" xml:space="preserve">
+    <value>Could not discard changes: {0}</value>
+  </data>
+  <data name="backend.merge.detached" feature="backend" xml:space="preserve">
+    <value>Cannot merge while HEAD is detached.</value>
+  </data>
+  <data name="backend.merge.alreadyOnBranch" feature="backend" xml:space="preserve">
+    <value>Already on the target branch {0}</value>
+  </data>
+  <data name="backend.merge.alreadyContains" feature="backend" xml:space="preserve">
+    <value>{0} is already in {1}.</value>
+  </data>
+  <data name="backend.merge.rootWrongBranch" feature="backend" xml:space="preserve">
+    <value>The root checkout ({0}) is on {1}, not {2}: switch the root checkout to {2} before merging.</value>
+  </data>
+  <data name="backend.merge.rootDirty" feature="backend" xml:space="preserve">
+    <value>The root checkout ({0}) has {1} uncommitted changes: commit or stash them before merging.</value>
+  </data>
+  <data name="backend.merge.failed" feature="backend" xml:space="preserve">
+    <value>Local merge failed: {0}</value>
+  </data>
+  <data name="backend.deleteRemoteBranch.invalidBranch" feature="backend" xml:space="preserve">
+    <value>The current branch is invalid or HEAD is detached.</value>
+  </data>
+  <data name="backend.remoteBranchDeleted" feature="backend" xml:space="preserve">
+    <value>Deleted remote branch: {0}</value>
+  </data>
+  <data name="backend.deleteRemoteBranchFailed" feature="backend" xml:space="preserve">
+    <value>Could not delete the remote branch: {0}</value>
+  </data>
+  <data name="backend.unknownError" feature="backend" xml:space="preserve">
+    <value>Unknown error</value>
+  </data>
+  <data name="backend.previewTruncated" feature="backend" xml:space="preserve">
+    <value>
+… (file too large; preview truncated)</value>
+  </data>
+  <data name="backend.diffReadFailed" feature="backend" xml:space="preserve">
+    <value>Could not read the diff: {0}</value>
+  </data>
+  <data name="backend.fileStaged" feature="backend" xml:space="preserve">
+    <value>Staged: {0}</value>
+  </data>
+  <data name="backend.fileUnstaged" feature="backend" xml:space="preserve">
+    <value>Unstaged: {0}</value>
+  </data>
+  <data name="backend.unstageFailed" feature="backend" xml:space="preserve">
+    <value>Could not unstage: {0}</value>
+  </data>
+  <data name="backend.rejectDeleteOutside" feature="backend" xml:space="preserve">
+    <value>Refused to delete a path outside the workspace: {0}</value>
+  </data>
+  <data name="backend.untrackedRemoved" feature="backend" xml:space="preserve">
+    <value>Removed untracked file: {0}</value>
+  </data>
+  <data name="backend.fileRestored" feature="backend" xml:space="preserve">
+    <value>Restored file to HEAD: {0}</value>
+  </data>
+  <data name="backend.restoreFailed" feature="backend" xml:space="preserve">
+    <value>Restore failed: {0}</value>
+  </data>
+  <data name="backend.paste.invalid" feature="backend" xml:space="preserve">
+    <value>The clipboard is empty or the target directory is invalid</value>
+  </data>
+  <data name="backend.paste.outside" feature="backend" xml:space="preserve">
+    <value>Refused to paste outside the workspace: {0}</value>
+  </data>
+  <data name="backend.paste.sourceMissing" feature="backend" xml:space="preserve">
+    <value>The source path no longer exists: {0}</value>
+  </data>
+  <data name="backend.paste.intoItself" feature="backend" xml:space="preserve">
+    <value>A directory cannot be copied into itself or one of its subdirectories</value>
+  </data>
+  <data name="backend.pasted" feature="backend" xml:space="preserve">
+    <value>Pasted: {0}</value>
+  </data>
+  <data name="backend.pasteFailed" feature="backend" xml:space="preserve">
+    <value>Paste failed: {0}</value>
+  </data>
+  <data name="backend.pathMissing" feature="backend" xml:space="preserve">
+    <value>Path does not exist: {0}</value>
+  </data>
+  <data name="backend.movedToTrash" feature="backend" xml:space="preserve">
+    <value>Moved to trash: {0}</value>
+  </data>
+  <data name="backend.deleteFailed" feature="backend" xml:space="preserve">
+    <value>Delete failed: {0}</value>
+  </data>
+  <data name="backend.rejectReadOutside" feature="backend" xml:space="preserve">
+    <value>Refused to read a path outside the workspace: {0}</value>
+  </data>
+  <data name="backend.fileMissing" feature="backend" xml:space="preserve">
+    <value>File does not exist: {0}</value>
+  </data>
+  <data name="backend.fileTooLarge" feature="backend" xml:space="preserve">
+    <value>The file is over 1 MB; it is not loaded into the editor directly</value>
+  </data>
+  <data name="backend.rejectWriteOutside" feature="backend" xml:space="preserve">
+    <value>Refused to write a path outside the workspace: {0}</value>
+  </data>
+  <data name="backend.saved" feature="backend" xml:space="preserve">
+    <value>Saved: {0}</value>
+  </data>
+  <data name="backend.saveFailed" feature="backend" xml:space="preserve">
+    <value>Save failed: {0}</value>
+  </data>
+  <data name="backend.sessionSelectionSaveFailed" feature="backend" xml:space="preserve">
+    <value>Could not save the session model or agent selection.</value>
+  </data>
+  <data name="backend.workingDirectorySaveFailed" feature="backend" xml:space="preserve">
+    <value>Could not save the session working directory.</value>
+  </data>
+  <data name="backend.workspaceCreated" feature="backend" xml:space="preserve">
+    <value>New workspace created: {0}</value>
+  </data>
+  <data name="backend.workspaceCreatedWithSession" feature="backend" xml:space="preserve">
+    <value>New workspace created and session started: {0}</value>
+  </data>
+  <data name="backend.remotePaired" feature="backend" xml:space="preserve">
+    <value>Paired remote origin</value>
+  </data>
+  <data name="backend.restore.snapshotGone" feature="backend" xml:space="preserve">
+    <value>The snapshot for that turn no longer exists.</value>
+  </data>
+  <data name="backend.imagePreviewOverLimit" feature="backend" xml:space="preserve">
+    <value>The image exceeds the preview limit ({0} MB).</value>
+  </data>
+  <data name="backend.notGitRepository" feature="backend" xml:space="preserve">
+    <value>The workspace is not inside a Git repository</value>
+  </data>
+  <data name="backend.review.baselineRequired" feature="backend" xml:space="preserve">
+    <value>An old side comment needs a baseline commit.</value>
+  </data>
+  <data name="backend.provider.authMethodRequired" feature="backend" xml:space="preserve">
+    <value>No authentication method is selected</value>
+  </data>
+  <data name="backend.provider.missingKey" feature="backend" xml:space="preserve">
+    <value>Missing API key</value>
+  </data>
+  <data name="backend.provider.noModelToTest" feature="backend" xml:space="preserve">
+    <value>No model is available to test</value>
+  </data>
+  <data name="backend.provider.acpProbeRequired" feature="backend" xml:space="preserve">
+    <value>ACP providers need an agent probe</value>
+  </data>
+  <data name="backend.runtime.clrWorkerMissing" feature="backend" xml:space="preserve">
+    <value>No CLR worker process was found; extension features are unavailable. {0}</value>
+  </data>
+  <data name="backend.providerConfig.settingsMissing" feature="backend" xml:space="preserve">
+    <value>settings.json was not found (configure FORGE_DATA_DIR or add a model provider in settings)</value>
+  </data>
+  <data name="backend.providerConfig.rootNotObject" feature="backend" xml:space="preserve">
+    <value>The root of settings.json is not a valid JSON object</value>
+  </data>
+  <data name="backend.providerConfig.noModels" feature="backend" xml:space="preserve">
+    <value>No usable model is configured in settings.json</value>
+  </data>
+  <data name="backend.providerConfig.loaded" feature="backend" xml:space="preserve">
+    <value>Loaded {0} models from settings.json ({1} ready)</value>
+  </data>
+  <data name="backend.providerConfig.readFailed" feature="backend" xml:space="preserve">
+    <value>Could not read settings.json: {0}</value>
+  </data>
+  <data name="backend.speech.notConfigured" feature="backend" xml:space="preserve">
+    <value>No speech provider is configured; configure the speech endpoint, model and API key in settings.</value>
+  </data>
+  <data name="backend.speech.unsupportedProtocol" feature="backend" xml:space="preserve">
+    <value>Unsupported speech protocol: {0}</value>
+  </data>
+  <data name="backend.speech.notSet" feature="backend" xml:space="preserve">
+    <value>(not set)</value>
+  </data>
+  <data name="backend.speech.incomplete" feature="backend" xml:space="preserve">
+    <value>The speech configuration is incomplete (missing Base URL, model or API key).</value>
+  </data>
+  <data name="backend.speech.readFailed" feature="backend" xml:space="preserve">
+    <value>Could not read the speech configuration: {0}</value>
+  </data>
+  <data name="backend.composer.imported" feature="backend" xml:space="preserve">
+    <value>Imported</value>
+  </data>
+  <data name="backend.composer.user" feature="backend" xml:space="preserve">
+    <value>User</value>
+  </data>
+  <data name="backend.composer.builtIn" feature="backend" xml:space="preserve">
+    <value>Built-in</value>
+  </data>
+  <data name="backend.composer.skillCount" feature="backend" xml:space="preserve">
+    <value>{0} skills</value>
+  </data>
+  <data name="backend.automation.reminder" feature="backend" xml:space="preserve">
+    <value>Reminder: {0}</value>
+  </data>
+  <data name="backend.automation.notificationsUnsupported" feature="backend" xml:space="preserve">
+    <value>Notifications are not supported on this system; the reminder was not shown</value>
+  </data>
+  <data name="backend.automation.notificationsDisabled" feature="backend" xml:space="preserve">
+    <value>Notifications are switched off in settings; the reminder was not shown</value>
+  </data>
+  <data name="backend.automation.noProvider" feature="backend" xml:space="preserve">
+    <value>No model provider is available</value>
+  </data>
+  <data name="backend.automation.runFailedTitle" feature="backend" xml:space="preserve">
+    <value>Automation failed</value>
+  </data>
+  <data name="backend.automation.runFailedBody" feature="backend" xml:space="preserve">
+    <value>{0}: {1}</value>
+  </data>
+  <data name="backend.automation.runCompletedTitle" feature="backend" xml:space="preserve">
+    <value>Automation finished</value>
+  </data>
+  <data name="backend.automation.runCompletedBody" feature="backend" xml:space="preserve">
+    <value>{0} finished in "{1}"</value>
+  </data>
+  <data name="backend.automation.catalogUpdateFailed" feature="backend" xml:space="preserve">
+    <value>Model catalog update failed: {0}</value>
+  </data>
+  <data name="backend.automation.catalogUpdated" feature="backend" xml:space="preserve">
+    <value>Model catalog updated: {0} providers · {1} models</value>
+  </data>
+  <data name="backend.automation.catalogRefreshed" feature="backend" xml:space="preserve">
+    <value>; {0} provider model lists refreshed</value>
+  </data>
+  <data name="backend.automation.catalogProblems" feature="backend" xml:space="preserve">
+    <value>; {0} providers failed to list: {1}</value>
+  </data>
+  <data name="backend.automation.cleanupSummary" feature="backend" xml:space="preserve">
+    <value>Pruned worktree records for {0} repositories; removed {1} empty temp directories, {2} expired session temp directories, {3} run records; archived {4} sessions</value>
+  </data>
+  <data name="backend.settings.dataDirRequired" feature="backend" xml:space="preserve">
+    <value>No data directory was specified</value>
+  </data>
+  <data name="backend.settings.automationSaved" feature="backend" xml:space="preserve">
+    <value>Automation configuration saved</value>
+  </data>
+  <data name="backend.settings.saveAutomationFailed" feature="backend" xml:space="preserve">
+    <value>Could not save the automation configuration: {0}</value>
+  </data>
+  <data name="backend.settings.pathMissing" feature="backend" xml:space="preserve">
+    <value>No settings.json path was specified</value>
+  </data>
+  <data name="backend.settings.themeSavedDark" feature="backend" xml:space="preserve">
+    <value>Dark theme saved to settings.json</value>
+  </data>
+  <data name="backend.settings.themeSavedLight" feature="backend" xml:space="preserve">
+    <value>Light theme saved to settings.json</value>
+  </data>
+  <data name="backend.settings.themeSavedSystem" feature="backend" xml:space="preserve">
+    <value>Follow-system theme saved to settings.json</value>
+  </data>
+  <data name="backend.settings.saveThemeFailed" feature="backend" xml:space="preserve">
+    <value>Could not save the theme: {0}</value>
+  </data>
+  <data name="backend.settings.providerIdRequired" feature="backend" xml:space="preserve">
+    <value>Provider ID cannot be empty</value>
+  </data>
+  <data name="backend.settings.customHeaderInvalid" feature="backend" xml:space="preserve">
+    <value>Invalid custom HTTP header format (line {0}); expected Name: Value</value>
+  </data>
+  <data name="backend.settings.providerSaved" feature="backend" xml:space="preserve">
+    <value>Model provider saved: {0}</value>
+  </data>
+  <data name="backend.settings.saveProviderFailed" feature="backend" xml:space="preserve">
+    <value>Could not save the model provider: {0}</value>
+  </data>
+  <data name="backend.settings.defaultProviderSet" feature="backend" xml:space="preserve">
+    <value>Default model provider set to: {0}</value>
+  </data>
+  <data name="backend.settings.updateDefaultProviderFailed" feature="backend" xml:space="preserve">
+    <value>Could not update the default provider: {0}</value>
+  </data>
+  <data name="backend.settings.providerListMissing" feature="backend" xml:space="preserve">
+    <value>The model provider list was not found</value>
+  </data>
+  <data name="backend.settings.providerNotFound" feature="backend" xml:space="preserve">
+    <value>The specified model provider was not found: {0}</value>
+  </data>
+  <data name="backend.settings.providerDeleted" feature="backend" xml:space="preserve">
+    <value>Model provider deleted: {0}</value>
+  </data>
+  <data name="backend.settings.deleteProviderFailed" feature="backend" xml:space="preserve">
+    <value>Could not delete the model provider: {0}</value>
+  </data>
+  <data name="backend.settings.dataDirEmptySecret" feature="backend" xml:space="preserve">
+    <value>The data directory is empty; the encrypted key cannot be written</value>
+  </data>
+  <data name="backend.settings.secretsCorrupt" feature="backend" xml:space="preserve">
+    <value>The existing provider-secrets.json is malformed; refusing to overwrite it to avoid losing keys</value>
+  </data>
+  <data name="backend.settings.secretSaved" feature="backend" xml:space="preserve">
+    <value>The key was encrypted and saved</value>
+  </data>
+  <data name="backend.settings.writeSecretFailed" feature="backend" xml:space="preserve">
+    <value>Could not write the encrypted key: {0}</value>
+  </data>
+  <data name="backend.settings.invalidJsonFile" feature="backend" xml:space="preserve">
+    <value>The file is not valid JSON; fix or delete it before saving settings.</value>
+  </data>
+  <data name="backend.settings.notJsonObject" feature="backend" xml:space="preserve">
+    <value>The file must be a JSON object; refusing to overwrite a document with a different structure.</value>
+  </data>
+  <data name="backend.settings.contentNotJsonObject" feature="backend" xml:space="preserve">
+    <value>The content is not a JSON object</value>
+  </data>
+  <data name="backend.settings.preferencesNotObject" feature="backend" xml:space="preserve">
+    <value>The preferences section is not an object</value>
+  </data>
+  <data name="backend.settings.savedToSettings" feature="backend" xml:space="preserve">
+    <value>Settings saved to settings.json</value>
+  </data>
+  <data name="backend.settings.saveSettingsFailed" feature="backend" xml:space="preserve">
+    <value>Could not save the settings: {0}</value>
+  </data>
+  <data name="backend.settings.speechSaved" feature="backend" xml:space="preserve">
+    <value>Speech input settings saved</value>
+  </data>
+  <data name="backend.settings.saveSpeechFailed" feature="backend" xml:space="preserve">
+    <value>Could not save the speech settings: {0}</value>
+  </data>
+  <data name="backend.settings.compactionKeepNegative" feature="backend" xml:space="preserve">
+    <value>The trailing token count cannot be negative</value>
+  </data>
+  <data name="backend.settings.compactionBufferInvalid" feature="backend" xml:space="preserve">
+    <value>The compaction buffer must be a percentage between 1% and 99% or a non-negative token count</value>
+  </data>
+  <data name="backend.settings.compactionSaved" feature="backend" xml:space="preserve">
+    <value>Context compaction policy saved</value>
+  </data>
+  <data name="backend.settings.saveCompactionFailed" feature="backend" xml:space="preserve">
+    <value>Could not save the compaction settings: {0}</value>
+  </data>
+  <data name="backend.settings.modelCatalogSaved" feature="backend" xml:space="preserve">
+    <value>Model catalog and default context window settings saved</value>
+  </data>
+  <data name="backend.settings.saveModelCatalogFailed" feature="backend" xml:space="preserve">
+    <value>Could not save the model catalog settings: {0}</value>
+  </data>
+  <data name="backend.settings.invalidAgentId" feature="backend" xml:space="preserve">
+    <value>Invalid agent id: {0}</value>
+  </data>
+  <data name="backend.settings.agentOverrideCleared" feature="backend" xml:space="preserve">
+    <value>Agent model override cleared: {0}</value>
+  </data>
+  <data name="backend.settings.agentDefaultSaved" feature="backend" xml:space="preserve">
+    <value>Default agent model saved: {0}</value>
+  </data>
+  <data name="backend.settings.saveAgentDefaultFailed" feature="backend" xml:space="preserve">
+    <value>Could not save the default agent model: {0}</value>
+  </data>
+  <data name="backend.settings.workspaceVerificationDirMissing" feature="backend" xml:space="preserve">
+    <value>The workspace directory does not exist: {0}; the workspace verification policy was not saved.</value>
+  </data>
+  <data name="backend.settings.workspaceVerificationOverrideSaved" feature="backend" xml:space="preserve">
+    <value>Workspace verification policy override saved</value>
+  </data>
+  <data name="backend.settings.globalVerificationSaved" feature="backend" xml:space="preserve">
+    <value>Global verification policy saved</value>
+  </data>
+  <data name="backend.settings.saveVerificationFailed" feature="backend" xml:space="preserve">
+    <value>Could not save the verification policy: {0}</value>
+  </data>
+  <data name="backend.settings.noWorkspaceLinked" feature="backend" xml:space="preserve">
+    <value>No workspace directory is linked</value>
+  </data>
+  <data name="backend.settings.workspaceVerificationOverrideCleared" feature="backend" xml:space="preserve">
+    <value>Workspace verification policy override cleared (inherits the global setting again)</value>
+  </data>
+  <data name="backend.settings.clearWorkspaceOverrideFailed" feature="backend" xml:space="preserve">
+    <value>Could not clear the workspace override: {0}</value>
+  </data>
+  <data name="backend.settings.saveFailed" feature="backend" xml:space="preserve">
+    <value>Save failed: {0}</value>
+  </data>
+  <data name="backend.network.dnsServersRequired" feature="backend" xml:space="preserve">
+    <value>Custom DNS server mode needs at least one IP address (such as 1.1.1.1 or 8.8.8.8).</value>
+  </data>
+  <data name="backend.network.invalidDnsServer" feature="backend" xml:space="preserve">
+    <value>Invalid DNS server address "{0}": enter an IPv4 / IPv6 address (a port is allowed).</value>
+  </data>
+  <data name="backend.network.invalidDohUrl" feature="backend" xml:space="preserve">
+    <value>The DNS-over-HTTPS address must be a valid https:// URL.</value>
+  </data>
+  <data name="backend.network.invalidProxyUrl" feature="backend" xml:space="preserve">
+    <value>The manual proxy address must be an http://, https://, socks4://, socks4a:// or socks5:// URL.</value>
+  </data>
+  <data name="backend.network.invalidBypassPattern" feature="backend" xml:space="preserve">
+    <value>Invalid proxy bypass pattern "{0}": only *.example.com, .example.com, host names or IP addresses are supported.</value>
+  </data>
+  <data name="backend.network.saved" feature="backend" xml:space="preserve">
+    <value>Network and proxy settings applied and saved</value>
+  </data>
+  <data name="backend.network.saveFailed" feature="backend" xml:space="preserve">
+    <value>Could not save the network configuration: {0}</value>
+  </data>
+  <data name="backend.mcp.disabled" feature="backend" xml:space="preserve">
+    <value>Disabled</value>
+  </data>
+  <data name="backend.mcp.standby" feature="backend" xml:space="preserve">
+    <value>Standby</value>
+  </data>
+  <data name="backend.mcp.noWorkspace" feature="backend" xml:space="preserve">
+    <value>No workspace is open; the project configuration cannot be written</value>
+  </data>
+  <data name="backend.mcp.pathMissing" feature="backend" xml:space="preserve">
+    <value>No mcp.json path was specified</value>
+  </data>
+  <data name="backend.mcp.configMissing" feature="backend" xml:space="preserve">
+    <value>The configuration file does not exist</value>
+  </data>
+  <data name="backend.mcp.serverNotFound" feature="backend" xml:space="preserve">
+    <value>Server not found in the configuration file: {0}</value>
+  </data>
+  <data name="backend.mcp.serverDisabled" feature="backend" xml:space="preserve">
+    <value>MCP server disabled: {0}</value>
+  </data>
+  <data name="backend.mcp.serverEnabled" feature="backend" xml:space="preserve">
+    <value>MCP server enabled: {0}</value>
+  </data>
+  <data name="backend.mcp.updateEnabledFailed" feature="backend" xml:space="preserve">
+    <value>Could not update the MCP server state: {0}</value>
+  </data>
+  <data name="backend.mcp.invalidPathOrName" feature="backend" xml:space="preserve">
+    <value>Invalid MCP server path or name</value>
+  </data>
+  <data name="backend.mcp.serverDeleted" feature="backend" xml:space="preserve">
+    <value>MCP server deleted: {0}</value>
+  </data>
+  <data name="backend.mcp.deleteFailed" feature="backend" xml:space="preserve">
+    <value>Could not delete the MCP server: {0}</value>
+  </data>
+  <data name="backend.automation.builtin.ciAutoFix.name" feature="backend" xml:space="preserve">
+    <value>CI auto-fix (built-in)</value>
+  </data>
+  <data name="backend.automation.builtin.ciAutoFix.description" feature="backend" xml:space="preserve">
+    <value>Watches CI failures on the current project and creates a fix session automatically.</value>
+  </data>
+  <data name="backend.automation.trigger.polling" feature="backend" xml:space="preserve">
+    <value>Event / polling</value>
+  </data>
+  <data name="backend.automation.status.listening" feature="backend" xml:space="preserve">
+    <value>Listening</value>
+  </data>
+  <data name="backend.automation.builtin.idleArchive.name" feature="backend" xml:space="preserve">
+    <value>Idle workspace archiving (built-in)</value>
+  </data>
+  <data name="backend.automation.builtin.idleArchive.description" feature="backend" xml:space="preserve">
+    <value>Archives automation workspaces that have been inactive for a long time, per project settings.</value>
+  </data>
+  <data name="backend.automation.dailyAt3" feature="backend" xml:space="preserve">
+    <value>Daily at 03:00</value>
+  </data>
+  <data name="backend.automation.nextRun.tomorrow3" feature="backend" xml:space="preserve">
+    <value>Tomorrow at 03:00</value>
+  </data>
+  <data name="backend.automation.scheduled" feature="backend" xml:space="preserve">
+    <value>Scheduled</value>
+  </data>
+  <data name="backend.settings.readFileFailed" feature="backend" xml:space="preserve">
+    <value>Could not read the file: {0}</value>
+  </data>
+  <data name="backend.settings.operationFailed" feature="backend" xml:space="preserve">
+    <value>Operation failed</value>
+  </data>
+  <data name="workbench.telemetry.ready" feature="workbench" xml:space="preserve">
+    <value>Rows: {0} · virtualization ready</value>
+  </data>
+  <data name="workbench.status.ready" feature="workbench" xml:space="preserve">
+    <value>Phase 2 prototype ready · drag the three pane titles to swap positions</value>
+  </data>
+  <data name="workbench.terminalTab" feature="workbench" xml:space="preserve">
+    <value>Terminal {0}</value>
+  </data>
+  <data name="workbench.currentSession" feature="workbench" xml:space="preserve">
+    <value>Current session</value>
+  </data>
+  <data name="workbench.telemetry.atEnd" feature="workbench" xml:space="preserve">
+    <value>Following bottom</value>
+  </data>
+  <data name="workbench.telemetry.browsing" feature="workbench" xml:space="preserve">
+    <value>Browsing history</value>
+  </data>
+  <data name="workbench.telemetry.line" feature="workbench" xml:space="preserve">
+    <value>Rows: {0} · {1} · {2} tabs</value>
+  </data>
+  <data name="workbench.status.themeDark" feature="workbench" xml:space="preserve">
+    <value>Switched to dark theme (Tokens.axaml Dark)</value>
+  </data>
+  <data name="workbench.status.themeLight" feature="workbench" xml:space="preserve">
+    <value>Switched to light theme (Tokens.axaml Light)</value>
+  </data>
+  <data name="workbench.status.regionsSwapped" feature="workbench" xml:space="preserve">
+    <value>Swapped workspace panel positions</value>
+  </data>
+  <data name="workbench.status.sessionSwitched" feature="workbench" xml:space="preserve">
+    <value>Switched session: {0}</value>
+  </data>
+  <data name="workbench.newSession.title" feature="workbench" xml:space="preserve">
+    <value>New conversation #{0}</value>
+  </data>
+  <data name="workbench.newSession.subtitle" feature="workbench" xml:space="preserve">
+    <value>Waiting for your request…</value>
+  </data>
+  <data name="workbench.status.sessionCreated" feature="workbench" xml:space="preserve">
+    <value>New session created</value>
+  </data>
+  <data name="workbench.tab.sessionLabel" feature="workbench" xml:space="preserve">
+    <value>Session tab {0}</value>
+  </data>
+  <data name="workbench.status.subagentHistoryReopened" feature="workbench" xml:space="preserve">
+    <value>Reopened subagent history: {0}</value>
+  </data>
+  <data name="workbench.status.backToMainSession" feature="workbench" xml:space="preserve">
+    <value>Back to the main session view</value>
+  </data>
+  <data name="workbench.status.subagentStopRequested" feature="workbench" xml:space="preserve">
+    <value>Requested the subagent to stop: {0}</value>
+  </data>
+  <data name="workbench.status.viewingChanges" feature="workbench" xml:space="preserve">
+    <value>Viewing changes: {0}</value>
+  </data>
+  <data name="workbench.status.copiedSelection" feature="workbench" xml:space="preserve">
+    <value>Copied the selected text to the clipboard</value>
+  </data>
+  <data name="workbench.status.copiedMessage" feature="workbench" xml:space="preserve">
+    <value>Copied message {0}</value>
+  </data>
+  <data name="workbench.status.loadedIntoComposer" feature="workbench" xml:space="preserve">
+    <value>Loaded into the composer; edit and press Ctrl+Enter to send</value>
+  </data>
+  <data name="workbench.status.forkDraft" feature="workbench" xml:space="preserve">
+    <value>Created a fork draft from message {0}</value>
+  </data>
+  <data name="workbench.status.answerSubmitted" feature="workbench" xml:space="preserve">
+    <value>Answer submitted: {0}</value>
+  </data>
+  <data name="workbench.status.readOnlySession" feature="workbench" xml:space="preserve">
+    <value>History sessions are read-only; messages cannot be sent</value>
+  </data>
+  <data name="workbench.status.stopping" feature="workbench" xml:space="preserve">
+    <value>Stopping generation…</value>
+  </data>
+  <data name="workbench.status.stopped" feature="workbench" xml:space="preserve">
+    <value>Generation stopped</value>
+  </data>
+  <data name="workbench.status.recording" feature="workbench" xml:space="preserve">
+    <value>Recording… press Alt+M to stop and transcribe, Alt+N to cancel</value>
+  </data>
+  <data name="workbench.status.voiceStopped" feature="workbench" xml:space="preserve">
+    <value>Voice input stopped</value>
+  </data>
+  <data name="workbench.status.demoReset" feature="workbench" xml:space="preserve">
+    <value>Reset to the standard demo transcript</value>
+  </data>
+  <data name="workbench.status.stressInjected" feature="workbench" xml:space="preserve">
+    <value>Injected {0} stress rows ({1} rows in total)</value>
+  </data>
+  <data name="workbench.splitter.left" feature="workbench" xml:space="preserve">
+    <value>Resize the left panel</value>
+  </data>
+  <data name="workbench.splitter.right" feature="workbench" xml:space="preserve">
+    <value>Resize the right panel</value>
+  </data>
+  <data name="workbench.splitter.bottom" feature="workbench" xml:space="preserve">
+    <value>Resize the bottom panel</value>
+  </data>
+  <data name="workbench.tabs.regionName" feature="workbench" xml:space="preserve">
+    <value>Workspace tabs</value>
+  </data>
+  <data name="workbench.tabs.newTab" feature="workbench" xml:space="preserve">
+    <value>New tab</value>
+  </data>
+  <data name="workbench.tabs.newTabTooltip" feature="workbench" xml:space="preserve">
+    <value>Open a new tab</value>
+  </data>
+  <data name="workbench.tabs.dragRegionTooltip" feature="workbench" xml:space="preserve">
+    <value>Drag to swap positions with another region</value>
+  </data>
+  <data name="workbench.tabs.actionsGroup" feature="workbench" xml:space="preserve">
+    <value>Tab actions</value>
+  </data>
+  <data name="workbench.tabs.closeCurrent" feature="workbench" xml:space="preserve">
+    <value>Close current tab</value>
+  </data>
+  <data name="workbench.codePreview.readOnly" feature="workbench" xml:space="preserve">
+    <value>Read-only preview</value>
+  </data>
+  <data name="workbench.bottom.tabFloated" feature="workbench" xml:space="preserve">
+    <value>Tab floated: {0}</value>
+  </data>
+  <data name="workbench.bottom.tabDocked" feature="workbench" xml:space="preserve">
+    <value>Tab docked back to the main window</value>
+  </data>
+  <data name="workbench.bottom.groupName" feature="workbench" xml:space="preserve">
+    <value>Bottom tab group</value>
+  </data>
+  <data name="workbench.bottom.noSubAgents" feature="workbench" xml:space="preserve">
+    <value>This session has no subagents yet</value>
+  </data>
+  <data name="workbench.bottom.backToParentSession" feature="workbench" xml:space="preserve">
+    <value>Back to the parent session</value>
+  </data>
+  <data name="workbench.bottom.backToMainSession" feature="workbench" xml:space="preserve">
+    <value>Back to the main session</value>
+  </data>
+  <data name="workbench.bottom.mainSession" feature="workbench" xml:space="preserve">
+    <value>Main session</value>
+  </data>
+  <data name="workbench.bottom.subagentRunningNote" feature="workbench" xml:space="preserve">
+    <value>The subagent is analyzing the workspace in the background and syncing progress. Click the stop button in the top-right corner to abort.</value>
+  </data>
+  <data name="workbench.bottom.subagentDoneNote" feature="workbench" xml:space="preserve">
+    <value>The subagent task has finished. Click "Main session" in the top-left corner to return to the main transcript at any time.</value>
+  </data>
+  <data name="workbench.bottom.tabFallback" feature="workbench" xml:space="preserve">
+    <value>Tab</value>
+  </data>
+  <data name="workbench.bottom.terminalTabClosed" feature="workbench" xml:space="preserve">
+    <value>Terminal tab closed</value>
+  </data>
+  <data name="workbench.bottom.emptyTab" feature="workbench" xml:space="preserve">
+    <value>This tab has no content yet</value>
+  </data>
+  <data name="editor.diff.newFileHunk" feature="editor" xml:space="preserve">
+    <value>@@ -0,0 +1,{0} @@ new file</value>
+  </data>
+  <data name="editor.badge.unsaved" feature="editor" xml:space="preserve">
+    <value>Unsaved</value>
+  </data>
+  <data name="editor.find.inFile" feature="editor" xml:space="preserve">
+    <value>Find in file</value>
+  </data>
+  <data name="editor.find.prev" feature="editor" xml:space="preserve">
+    <value>Previous match</value>
+  </data>
+  <data name="editor.find.next" feature="editor" xml:space="preserve">
+    <value>Next match</value>
+  </data>
+  <data name="editor.find.replace" feature="editor" xml:space="preserve">
+    <value>Replace</value>
+  </data>
+  <data name="editor.find.replaceAll" feature="editor" xml:space="preserve">
+    <value>Replace all</value>
+  </data>
+  <data name="editor.find.close" feature="editor" xml:space="preserve">
+    <value>Close find and replace</value>
+  </data>
+  <data name="editor.find.truncated" feature="editor" xml:space="preserve">
+    <value>Showing the first 500 matches; Previous/Next cycles these; Replace All applies to every match.</value>
+  </data>
+  <data name="editor.markdown.source" feature="editor" xml:space="preserve">
+    <value>Source</value>
+  </data>
+  <data name="editor.markdown.toSourceTooltip" feature="editor" xml:space="preserve">
+    <value>Switch to Markdown source editing</value>
+  </data>
+  <data name="editor.markdown.toPreviewTooltip" feature="editor" xml:space="preserve">
+    <value>Switch to Markdown rich preview</value>
+  </data>
+  <data name="editor.wrap.tooltip" feature="editor" xml:space="preserve">
+    <value>Toggle word wrap</value>
+  </data>
+  <data name="editor.mode.editing" feature="editor" xml:space="preserve">
+    <value>Editing</value>
+  </data>
+  <data name="editor.mode.toEditable" feature="editor" xml:space="preserve">
+    <value>Switch to editable mode</value>
+  </data>
+  <data name="editor.mode.toReadOnly" feature="editor" xml:space="preserve">
+    <value>Switch to read-only mode</value>
+  </data>
+  <data name="editor.save.tooltip" feature="editor" xml:space="preserve">
+    <value>Save file (Ctrl+S)</value>
+  </data>
+  <data name="editor.review.comment" feature="editor" xml:space="preserve">
+    <value>Comment</value>
+  </data>
+  <data name="editor.review.commentFileTooltip" feature="editor" xml:space="preserve">
+    <value>Add a code review comment to this file</value>
+  </data>
+  <data name="editor.copyAll" feature="editor" xml:space="preserve">
+    <value>Copy all</value>
+  </data>
+  <data name="editor.openExternalTooltip" feature="editor" xml:space="preserve">
+    <value>Open in an external editor</value>
+  </data>
+  <data name="editor.menu.button" feature="editor" xml:space="preserve">
+    <value>Editor menu</value>
+  </data>
+  <data name="editor.menu.moreTooltip" feature="editor" xml:space="preserve">
+    <value>More editor actions</value>
+  </data>
+  <data name="editor.menu.group" feature="editor" xml:space="preserve">
+    <value>Editor actions</value>
+  </data>
+  <data name="editor.menu.hideLineNumbers" feature="editor" xml:space="preserve">
+    <value>Hide line numbers</value>
+  </data>
+  <data name="editor.menu.disableWrap" feature="editor" xml:space="preserve">
+    <value>Disable word wrap</value>
+  </data>
+  <data name="editor.menu.enableWrap" feature="editor" xml:space="preserve">
+    <value>Enable word wrap</value>
+  </data>
+  <data name="editor.menu.toEditable" feature="editor" xml:space="preserve">
+    <value>Switch to editable</value>
+  </data>
+  <data name="editor.menu.toReadOnly" feature="editor" xml:space="preserve">
+    <value>Switch to read-only</value>
+  </data>
+  <data name="editor.menu.viewMarkdownSource" feature="editor" xml:space="preserve">
+    <value>View Markdown source</value>
+  </data>
+  <data name="editor.menu.openMarkdownPreview" feature="editor" xml:space="preserve">
+    <value>Open Markdown preview</value>
+  </data>
+  <data name="editor.menu.addReviewComment" feature="editor" xml:space="preserve">
+    <value>Add code review comment</value>
+  </data>
+  <data name="editor.menu.revealExplorer" feature="editor" xml:space="preserve">
+    <value>Reveal in Explorer</value>
+  </data>
+  <data name="editor.status.singleLine" feature="editor" xml:space="preserve">
+    <value>No wrap</value>
+  </data>
+  <data name="editor.status.editable" feature="editor" xml:space="preserve">
+    <value>Editable</value>
+  </data>
+  <data name="editor.diff.prevHunk" feature="editor" xml:space="preserve">
+    <value>Previous change</value>
+  </data>
+  <data name="editor.diff.prevHunkTooltip" feature="editor" xml:space="preserve">
+    <value>Jump to the previous change block</value>
+  </data>
+  <data name="editor.diff.nextHunk" feature="editor" xml:space="preserve">
+    <value>Next change</value>
+  </data>
+  <data name="editor.diff.nextHunkTooltip" feature="editor" xml:space="preserve">
+    <value>Jump to the next change block</value>
+  </data>
+  <data name="editor.diff.wrapTooltip" feature="editor" xml:space="preserve">
+    <value>Toggle code word wrap</value>
+  </data>
+  <data name="editor.diff.whitespaceTooltip" feature="editor" xml:space="preserve">
+    <value>Hide whitespace-only changes (git diff -w)</value>
+  </data>
+  <data name="editor.diff.split" feature="editor" xml:space="preserve">
+    <value>Split</value>
+  </data>
+  <data name="editor.diff.stage" feature="editor" xml:space="preserve">
+    <value>Stage</value>
+  </data>
+  <data name="editor.diff.unstage" feature="editor" xml:space="preserve">
+    <value>Unstage</value>
+  </data>
+  <data name="editor.diff.stageTooltip" feature="editor" xml:space="preserve">
+    <value>Stage this file to the Git index</value>
+  </data>
+  <data name="editor.diff.unstageTooltip" feature="editor" xml:space="preserve">
+    <value>Remove from the Git staging area</value>
+  </data>
+  <data name="editor.diff.discardTooltip" feature="editor" xml:space="preserve">
+    <value>Discard the worktree changes to this file</value>
+  </data>
+  <data name="editor.diff.sourceFile" feature="editor" xml:space="preserve">
+    <value>Source file</value>
+  </data>
+  <data name="editor.diff.openSourceTooltip" feature="editor" xml:space="preserve">
+    <value>Open the source file in the code editor</value>
+  </data>
+  <data name="editor.diff.reviewCommentTooltip" feature="editor" xml:space="preserve">
+    <value>Add a code review comment to this diff file</value>
+  </data>
+  <data name="editor.diff.markViewed" feature="editor" xml:space="preserve">
+    <value>Mark as viewed</value>
+  </data>
+  <data name="editor.diff.viewed" feature="editor" xml:space="preserve">
+    <value>Viewed</value>
+  </data>
+  <data name="editor.diff.empty" feature="editor" xml:space="preserve">
+    <value>No text diff to show for this file (it may only contain whitespace changes or match HEAD).</value>
+  </data>
+  <data name="editor.diff.toggleHunk" feature="editor" xml:space="preserve">
+    <value>Collapse or expand the change block</value>
+  </data>
+  <data name="tree.projectNewSession" feature="tree" xml:space="preserve">
+    <value>New workspace or session in this project</value>
+  </data>
+  <data name="tree.projectNewSessionTooltip" feature="tree" xml:space="preserve">
+    <value>New session in this project</value>
+  </data>
+  <data name="tree.branchNewSession" feature="tree" xml:space="preserve">
+    <value>New session on this branch</value>
+  </data>
+  <data name="tree.collapseSubSessions" feature="tree" xml:space="preserve">
+    <value>Collapse sub-sessions</value>
+  </data>
+  <data name="tree.expandSubSessions" feature="tree" xml:space="preserve">
+    <value>Expand sub-sessions</value>
+  </data>
+  <data name="tree.historySessions" feature="tree" xml:space="preserve">
+    <value>History sessions</value>
+  </data>
+  <data name="mermaid.failure.unknownType" feature="mermaid" xml:space="preserve">
+    <value>Unrecognized Mermaid diagram type</value>
+  </data>
+  <data name="mermaid.failure.syntax" feature="mermaid" xml:space="preserve">
+    <value>Diagram syntax failed to parse; check the nodes, arrows or directives</value>
+  </data>
+  <data name="mermaid.failedPill" feature="mermaid" xml:space="preserve">
+    <value>Render failed</value>
+  </data>
+  <data name="mermaid.failedDetail" feature="mermaid" xml:space="preserve">
+    <value>Mermaid render failed: {0}</value>
+  </data>
+  <data name="mermaid.fixTooltip" feature="mermaid" xml:space="preserve">
+    <value>Send the error and source back to the current session so the model can fix this diagram</value>
+  </data>
+  <data name="mermaid.openLargeName" feature="mermaid" xml:space="preserve">
+    <value>Zoom in on Mermaid diagram</value>
+  </data>
+  <data name="mermaid.openLargeTooltip" feature="mermaid" xml:space="preserve">
+    <value>Zoom in</value>
+  </data>
+  <data name="review.editor.accessibilityLabel" feature="review" xml:space="preserve">
+    <value>Review comment input</value>
+  </data>
+  <data name="review.markers.label" feature="review" xml:space="preserve">
+    <value>Review comment markers</value>
+  </data>
+  <data name="review.marker.expired" feature="review" xml:space="preserve">
+    <value>Outdated</value>
+  </data>
+  <data name="review.marker.busy" feature="review" xml:space="preserve">
+    <value>Working…</value>
+  </data>
+  <data name="review.marker.lost" feature="review" xml:space="preserve">
+    <value>Position lost</value>
+  </data>
+  <data name="review.marker.open" feature="review" xml:space="preserve">
+    <value>Open review comment</value>
+  </data>
+  <data name="editor.plainText" feature="editor" xml:space="preserve">
+    <value>Plain text</value>
+  </data>
+  <data name="chrome.tabs.defaultLabel" feature="chrome" xml:space="preserve">
+    <value>Tabs</value>
+  </data>
+  <data name="layout.resizeWidth" feature="layout" xml:space="preserve">
+    <value>Resize panel</value>
+  </data>
+  <data name="layout.resizeHeight" feature="layout" xml:space="preserve">
+    <value>Resize panel height</value>
+  </data>
+  <data name="layout.panelSwitcher" feature="layout" xml:space="preserve">
+    <value>Panel switcher</value>
+  </data>
+  <data name="inputs.clearTooltip" feature="inputs" xml:space="preserve">
+    <value>Clear input</value>
+  </data>
+  <data name="inputs.textFieldLabel" feature="inputs" xml:space="preserve">
+    <value>Text input</value>
+  </data>
+  <data name="inputs.textAreaLabel" feature="inputs" xml:space="preserve">
+    <value>Multiline input</value>
+  </data>
+  <data name="inputs.selectLabel" feature="inputs" xml:space="preserve">
+    <value>Select</value>
+  </data>
+  <data name="composer.usageTooltip" feature="composer" xml:space="preserve">
+    <value>Click to view the whole session's usage, cost and turn statistics</value>
+  </data>
+  <data name="composer.attachTooltip" feature="composer" xml:space="preserve">
+    <value>Attach images, PDFs, audio, video or text files (you can also paste or drop them)
+</value>
   </data>
 </root>

@@ -8,8 +8,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Forge.App.Tests" />
     <!-- The sub-agent reuse scan is internal: the bench times the affinity reader the scheduler runs. -->
-    <InternalsVisibleTo Include="Forge.Bench" />
-  </ItemGroup>
+    </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Forge.Abstractions\Forge.Abstractions.csproj" />
     <ProjectReference Include="..\Forge.Logging\Forge.Logging.csproj" />
