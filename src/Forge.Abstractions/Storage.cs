@@ -245,6 +245,25 @@ public interface ISessionStore
     /// <summary>Resolves a stable external message id (#9) to its sequence number; null when no message carries it.</summary>
     Task<long?> FindMessageSeqByExternalIdAsync(string sessionId, string messageId, CancellationToken ct) =>
         Task.FromResult<long?>(null);
+
+    /// <summary>
+    /// Records that <paramref name="sessionId"/>'s own turn is running, owned by this process: the durable claim a later
+    /// startup resumes when this process dies before the turn really ends. A store that keeps no claims does nothing.
+    /// </summary>
+    Task ClaimTurnRunAsync(string sessionId, CancellationToken ct = default) => Task.CompletedTask;
+
+    /// <summary>Deletes the turn claim: the turn really ended (its own outcome, or the user stopping it).</summary>
+    Task ReleaseTurnRunAsync(string sessionId, CancellationToken ct = default) => Task.CompletedTask;
+
+    /// <summary>Every durable run claim the store holds, earliest started first.</summary>
+    Task<IReadOnlyList<RunClaim>> ListRunClaimsAsync(CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<RunClaim>>([]);
+
+    /// <summary>
+    /// Takes one orphaned claim over for this process - re-stamped as this process's and counted as one more resume
+    /// attempt - only when the row still carried the owner and attempt count <paramref name="claim"/> names.
+    /// </summary>
+    Task<bool> TakeRunClaimAsync(RunClaim claim, CancellationToken ct = default) => Task.FromResult(false);
 }
 
 /// <summary>

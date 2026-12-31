@@ -648,6 +648,26 @@ public sealed partial class SqliteSessionStore
                 }
             }
 
+            // A job's claim hangs off its owner session while its row hangs off the session that started it: a child
+            // session's job row would leave its claim behind with no row. Those claims go with the rows they name.
+            if (await TableExistsAsync(connection, transaction, "run_claims").ConfigureAwait(false))
+            {
+                await using var jobClaims = Command(
+                    connection,
+                    transaction,
+                    """
+                    DELETE FROM run_claims
+                    WHERE kind = 'job'
+                      AND EXISTS (
+                          SELECT 1 FROM background_jobs b
+                          WHERE b.owner_session_id = run_claims.scope
+                            AND b.id = run_claims.target
+                            AND b.session_id IN (SELECT value FROM json_each($ids)))
+                    """);
+                jobClaims.Parameters.AddWithValue("$ids", json);
+                await jobClaims.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+
             foreach (var table in new[]
                      {
                          "session_compactions", "session_usage", "todos", "todo_groups", "plan_summaries",

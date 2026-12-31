@@ -88,6 +88,14 @@ public sealed partial class SqliteSessionStore
         DateTimeOffset now)
     {
         var owner = RunOwner.Current;
+        if (await ReadClaimOwnerAsync(connection, transaction, kind, scope, target).ConfigureAwait(false) is { } existing
+            && existing != owner
+            && existing.IsAlive())
+        {
+            // Another live process holds this claim: the work is its own, and this write must not take the row from it.
+            return;
+        }
+
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
@@ -107,8 +115,33 @@ public sealed partial class SqliteSessionStore
         await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
     }
 
-    /// <summary>Deletes one claim inside an already-open transaction: the work really ended.</summary>
+    /// <summary>Deletes one claim inside an already-open transaction: the work really ended - in this process, or after its owner died.</summary>
     private static async ValueTask DeleteClaimAsync(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        RunClaimKind kind,
+        string scope,
+        string target)
+    {
+        if (await ReadClaimOwnerAsync(connection, transaction, kind, scope, target).ConfigureAwait(false) is { } owner
+            && owner != RunOwner.Current
+            && owner.IsAlive())
+        {
+            // Another live process owns the claim: only the owner, or a dead owner's leftover, is deleted from here.
+            return;
+        }
+
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "DELETE FROM run_claims WHERE kind = $kind AND scope = $scope AND target = $target";
+        command.Parameters.AddWithValue("$kind", ClaimKindText(kind));
+        command.Parameters.AddWithValue("$scope", scope);
+        command.Parameters.AddWithValue("$target", target);
+        await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+    }
+
+    /// <summary>The owner the row names right now, or null when no row exists - read inside the caller's transaction.</summary>
+    private static async ValueTask<RunOwner?> ReadClaimOwnerAsync(
         SqliteConnection connection,
         SqliteTransaction transaction,
         RunClaimKind kind,
@@ -117,11 +150,14 @@ public sealed partial class SqliteSessionStore
     {
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = "DELETE FROM run_claims WHERE kind = $kind AND scope = $scope AND target = $target";
+        command.CommandText = "SELECT owner_pid, owner_started FROM run_claims WHERE kind = $kind AND scope = $scope AND target = $target";
         command.Parameters.AddWithValue("$kind", ClaimKindText(kind));
         command.Parameters.AddWithValue("$scope", scope);
         command.Parameters.AddWithValue("$target", target);
-        await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+        await using var reader = await command.ExecuteReaderAsync(CancellationToken.None).ConfigureAwait(false);
+        return await reader.ReadAsync(CancellationToken.None).ConfigureAwait(false)
+            ? new RunOwner((int)reader.GetInt64(0), reader.GetInt64(1))
+            : null;
     }
 
     private static string ClaimKindText(RunClaimKind kind) => kind switch
