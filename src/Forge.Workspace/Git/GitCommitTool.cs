@@ -15,7 +15,7 @@ namespace Forge.Workspace;
 /// <para>Failures a model can act on (a merge in progress, a detached HEAD, nothing of its own to commit) are results; a git
 /// failure is a tool error naming git's own words.</para>
 /// </summary>
-internal sealed class GitCommitTool(GitCli git, ISessionCommitScopeSource scopes, ITurnCheckpointStore? checkpoints = null) : GitToolBase(
+internal sealed class GitCommitTool(GitCli git, ISessionCommitScopeSource scopes, ITurnCheckpointStore checkpoints) : GitToolBase(
     git,
     GitTools.CommitName,
     "Commit only files changed by your turns on this session's branch (leaves other worktree changes untouched). " +
@@ -96,7 +96,7 @@ internal sealed class GitCommitTool(GitCli git, ISessionCommitScopeSource scopes
             ? await Git.CommitPathsAsync(directory, paths, Message(subject, body), alsoCommitted, ct).ConfigureAwait(false)
             : await Git.CommitAsync(directory, [], Message(subject, body), ct).ConfigureAwait(false);
 
-        await ReleaseCommittedClaimsAsync(directory, paths, alsoCommitted, ct).ConfigureAwait(false);
+        await ReleaseCommittedClaimsAsync(directory, paths, alsoCommitted).ConfigureAwait(false);
 
         var text = "Committed " + Short(commit.Id) + " on " + (branch.Branch ?? "the current branch") + ": " +
                    (string.IsNullOrWhiteSpace(commit.Subject) ? subject : commit.Subject.Trim());
@@ -113,19 +113,20 @@ internal sealed class GitCommitTool(GitCli git, ISessionCommitScopeSource scopes
     private async Task ReleaseCommittedClaimsAsync(
         string directory,
         IReadOnlyList<string> paths,
-        IReadOnlyList<string> alsoCommitted,
-        CancellationToken ct)
+        IReadOnlyList<string> alsoCommitted)
     {
-        if (checkpoints is null || (paths.Count == 0 && alsoCommitted.Count == 0))
+        if (paths.Count == 0 && alsoCommitted.Count == 0)
         {
             return;
         }
 
         try
         {
-            await checkpoints.ReleaseWrittenPathsAsync(directory, [.. paths, .. alsoCommitted], ct).ConfigureAwait(false);
+            // The commit has landed: bookkeeping runs to the end even when the caller's turn is cancelled meanwhile.
+            await checkpoints.ReleaseWrittenPathsAsync(directory, [.. paths, .. alsoCommitted], CancellationToken.None)
+                .ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is not OutOfMemoryException and not OperationCanceledException)
+        catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             ForgeLog.Warn("commit", $"the write journal kept its claims over the paths {directory} just committed: {exception.Message}");
         }

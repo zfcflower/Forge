@@ -60,7 +60,13 @@ public sealed class GitTools
         Fetch = new GitFetchTool(git, settings);
         Branch = new GitBranchTool(git);
         Sync = new GitSyncTool(git, settings);
-        Commit = commitScopes is null ? null : new GitCommitTool(git, commitScopes, turnCheckpoints);
+        Commit = commitScopes is null
+            ? null
+            : new GitCommitTool(
+                git,
+                commitScopes,
+                turnCheckpoints
+                ?? throw new ArgumentNullException(nameof(turnCheckpoints), "git_commit releases committed paths from the write journal, so it needs the journal store."));
         All = Commit is null ? [Status, Log, Diff, Fetch, Branch, Sync] : [Status, Log, Diff, Fetch, Branch, Sync, Commit];
     }
 

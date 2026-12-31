@@ -45,7 +45,7 @@ public sealed class GitCommitToolTests : IDisposable
     }
 
     private GitTools Tools(SessionCommitScope scope) =>
-        new(git, new GitToolSettings(), new FixedCommitScopes(scope));
+        new(git, new GitToolSettings(), new FixedCommitScopes(scope), new FakeTurnCheckpointStore());
 
     private static ToolCall CommitCall(string subject) =>
         new("1", GitToolNames.Commit, "{\"subject\":\"" + subject + "\"}");

@@ -23,7 +23,58 @@ public sealed class ForgeMessageAttachment
     public string MetaText { get; init; } = string.Empty;
     public string? LocalPath { get; init; }
     public string? Base64Data { get; set; }
-    public ContentBlock? SourceBlock { get; init; }
+    public ContentBlock? SourceBlock { get; set; }
+    public long MessageSeq { get; init; }
+    public int BlockIndex { get; init; } = -1;
+    public string? ToolCallId { get; init; }
+    internal bool ImageReloadInFlight { get; set; }
+
+    public bool NeedsImageReload =>
+        IsImage
+        && _image is null
+        && string.IsNullOrEmpty(Base64Data)
+        && (string.IsNullOrEmpty(LocalPath) || !File.Exists(LocalPath))
+        && MessageSeq > 0;
+
+    public void SetLoadedImage(ImageSource? image)
+    {
+        if (ReferenceEquals(_image, image))
+        {
+            _imageTried = true;
+            return;
+        }
+
+        _image?.Dispose();
+        _image = image;
+        _imageTried = true;
+    }
+
+    public ImageSource? CreateThumbnailCopy()
+    {
+        if (!IsImage)
+        {
+            return null;
+        }
+
+        try
+        {
+            if (!string.IsNullOrEmpty(LocalPath) && File.Exists(LocalPath))
+            {
+                return ImageSource.Load(LocalPath);
+            }
+
+            if (!string.IsNullOrEmpty(Base64Data))
+            {
+                return ImageSource.FromEncoded(Convert.FromBase64String(Base64Data));
+            }
+        }
+        catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
+        }
+
+        return null;
+    }
 
     public ImageSource? GetImage()
     {
@@ -48,6 +99,11 @@ public sealed class ForgeMessageAttachment
             {
                 _image = ImageSource.FromEncoded(Convert.FromBase64String(Base64Data));
             }
+            else if (MessageSeq > 0)
+            {
+                // Keep _imageTried false so an async reload callback can populate it once fetched from SQLite.
+                _imageTried = false;
+            }
         }
         catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException or ArgumentException)
         {
@@ -66,7 +122,8 @@ public sealed class ForgeMessageAttachment
         }
 
         _imageTried = false;
-        if (!string.IsNullOrEmpty(LocalPath) && File.Exists(LocalPath))
+        ImageReloadInFlight = false;
+        if (MessageSeq > 0 || (!string.IsNullOrEmpty(LocalPath) && File.Exists(LocalPath)))
         {
             Base64Data = null;
         }

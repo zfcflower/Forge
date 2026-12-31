@@ -23,14 +23,14 @@ public sealed class SessionCommitScopeTests : IDisposable
         var ct = TestContext.Current.CancellationToken;
         var repo = Path.Combine(root, "repo");
         Directory.CreateDirectory(repo);
-        Run(repo, "init", "-q", "-b", "main");
-        Run(repo, "config", "user.email", "t@t");
-        Run(repo, "config", "user.name", "t");
-        Run(repo, "config", "commit.gpgsign", "false");
+        await RunAsync(repo, "init", "-q", "-b", "main");
+        await RunAsync(repo, "config", "user.email", "t@t");
+        await RunAsync(repo, "config", "user.name", "t");
+        await RunAsync(repo, "config", "commit.gpgsign", "false");
         await File.WriteAllTextAsync(Path.Combine(repo, "mine.txt"), "seed\n", ct);
         await File.WriteAllTextAsync(Path.Combine(repo, "shared.txt"), "seed\n", ct);
-        Run(repo, "add", "-A");
-        Run(repo, "commit", "-q", "-m", "seed");
+        await RunAsync(repo, "add", "-A");
+        await RunAsync(repo, "commit", "-q", "-m", "seed");
 
         // The turn of each session is still open: its window is the diff between the tree before it and the worktree now.
         var treeBefore = await git.SnapshotTreeAsync(repo, GitSnapshotPolicy.ForDirectory(repo), ct);
@@ -56,6 +56,7 @@ public sealed class SessionCommitScopeTests : IDisposable
 
         Assert.Equal(SessionCommitScopeKind.Own, own.Kind);
         Assert.Equal(["mine.txt"], own.Paths);
+        Assert.Equal(SessionCommitScopeKind.Own, theirs.Kind);
         Assert.Equal([], theirs.Paths ?? []);
 
         // A commit of that path releases every claim over it, so the next edit that records it again is not vetoed.
@@ -67,9 +68,9 @@ public sealed class SessionCommitScopeTests : IDisposable
         Assert.Equal(["mine.txt", "shared.txt"], (await scopes.ResolveAsync(mine.Id, ct)).Paths);
     }
 
-    private void Run(string repo, params string[] args)
+    private async Task RunAsync(string repo, params string[] args)
     {
-        var result = git.RunAsync(repo, args, TestContext.Current.CancellationToken).GetAwaiter().GetResult();
+        var result = await git.RunAsync(repo, args, TestContext.Current.CancellationToken);
         Assert.True(result.Success, $"git {string.Join(' ', args)} failed: {result.StandardError}");
     }
 }
