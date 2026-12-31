@@ -299,12 +299,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             var rows = ForgeTranscriptMapper.MapMessages(messages, turnMetrics: metrics);
             var replayStage = rows.FirstOrDefault(static row => row.Kind == ForgeTranscriptRowKind.TurnProcess);
             var replayStep = replayStage?.Steps?.FirstOrDefault(static step => step.Id == "call_bg_1");
-            var replaySegment = replayStage?.Segments?.FirstOrDefault();
+            ForgeDurationSegment? replaySegment = replayStage?.Segments is { Count: > 0 } segments ? segments[0] : null;
             Check(replayStep is { IsBackgroundJob: true } && replaySegment is { IsFixed: true },
                 $"Expected the stored background marker to replay as a fixed job segment [step={replayStep?.IsBackgroundJob}; fixed={replaySegment?.IsFixed}]");
             var decoded = TurnStepsJson.Decode(TurnStepsJson.Encode(steps));
             Check(decoded.Count == 1 && decoded[0].Background,
-                $"Expected the stored step text to keep the background marker [count={decoded.Count}; background={decoded.FirstOrDefault()?.Background}]");
+                $"Expected the stored step text to keep the background marker [count={decoded.Count}; background={(decoded.Count == 1 ? decoded[0].Background : (bool?)null)}]");
 
             // A tracked background job leaves the same marker for the replay.
             var tracker = new ForgeTurnStepTracker(DateTimeOffset.UtcNow.AddSeconds(-2));
@@ -314,7 +314,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             tracker.Observe(new AgentToolFinished("root", backgroundCall, new ToolResult("started")));
             var tracked = TurnStepsJson.Decode(tracker.Finish(DateTimeOffset.UtcNow).StepsJson);
             Check(tracked.Count == 1 && tracked[0].Background,
-                $"Expected a tracked background call to record its background marker [steps={tracked.Count}; background={tracked.FirstOrDefault()?.Background}]");
+                $"Expected a tracked background call to record its background marker [steps={tracked.Count}; background={(tracked.Count == 1 ? tracked[0].Background : (bool?)null)}]");
         }
 
         // The job segment's colour is its own: no step family uses it, in either theme.
@@ -336,6 +336,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             Check(collisions.Count == 0,
                 $"Expected the background job colour to differ from every step family [{string.Join(",", collisions)}]");
         }
+        // Regression: an overflowed parked buffer leaves the session with no cached transcript, so opening it again loads
         // the turn from the store - also while that turn still runs, where the reload used to be skipped.
         {
             var savedActiveSession = _activeLiveSession;

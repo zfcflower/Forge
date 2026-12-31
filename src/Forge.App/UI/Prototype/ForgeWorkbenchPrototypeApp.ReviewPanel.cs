@@ -60,10 +60,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         public int DraftCount { get; init; }
         public int OpenCount { get; init; }
         public int ResolvedCount { get; init; }
-        public int BlockingCount { get; init; }
-        public string BlockingCountText { get; init; } = string.Empty;
+        public int DisputedCount { get; init; }
+        public string DisputedCountText { get; init; } = string.Empty;
         public string CountsText { get; init; } = string.Empty;
-        public string BlockingLabel { get; init; } = string.Empty;
+        public string DisputedLabel { get; init; } = string.Empty;
         public List<ReviewRowEntry> Drafts { get; } = [];
         public List<ReviewRowEntry> Open { get; } = [];
         public List<ReviewRowEntry> Resolved { get; } = [];
@@ -583,13 +583,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             var path = pathOrder[p];
             var list = buckets[path];
-            var blocking = 0;
+            var disputed = 0;
             for (var i = 0; i < list.Count; i++)
             {
-                var c = list[i];
-                if (c.Author == ReviewAuthor.Reviewer && c.IsOpen && !c.Stale)
+                if (list[i].State == ReviewCommentState.Disputed)
                 {
-                    blocking++;
+                    disputed++;
                 }
             }
 
@@ -661,10 +660,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 DraftCount = drafts.Count,
                 OpenCount = open.Count,
                 ResolvedCount = closed.Count,
-                BlockingCount = blocking,
-                BlockingCountText = blocking.ToString(CultureInfo.InvariantCulture),
+                DisputedCount = disputed,
+                DisputedCountText = disputed.ToString(CultureInfo.InvariantCulture),
                 CountsText = counts,
-                BlockingLabel = blocking > 0 ? InspectorStrings.ReviewPanelBlockingCount(blocking) : string.Empty,
+                DisputedLabel = disputed > 0 ? InspectorStrings.ReviewPanelDisputedCount(disputed) : string.Empty,
             };
             group.Drafts.AddRange(drafts);
             group.Open.AddRange(open);
@@ -2608,7 +2607,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                         .MinWidth(0f);
                 }
 
-                if (group.BlockingCount > 0)
+                if (group.DisputedCount > 0)
                 {
                     using (ui.Row()
                         .Height(18f)
@@ -2618,9 +2617,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                         .Fill(p.CountBadge)
                         .ItemsCenter()
                         .Justify(Justify.Center)
-                        .Tooltip(group.BlockingLabel))
+                        .Tooltip(group.DisputedLabel))
                     {
-                        ui.Text(group.BlockingCountText)
+                        ui.Text(group.DisputedCountText)
                             .FontSize(10f)
                             .TextColor(p.TextSecondary);
                     }

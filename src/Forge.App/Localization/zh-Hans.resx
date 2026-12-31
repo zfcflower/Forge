@@ -3270,9 +3270,9 @@
   <data name="review.panel.staleTitle" feature="inspector" xml:space="preserve">
     <value>对应代码已修改，且已评审的提交已被更新的提交取代</value>
   </data>
-  <data name="review.panel.blockingCount.other" feature="inspector" xml:space="preserve">
-    <value>{0} 条待处理</value>
-    <comment>A file head's badge: how many open reviewer findings that file still holds.</comment>
+  <data name="review.panel.disputedCount.other" feature="inspector" xml:space="preserve">
+    <value>{0} 条被 agent 驳回</value>
+    <comment>A file head's badge: how many comments in that file the agent pushed back on, waiting for the user's decision.</comment>
   </data>
   <data name="review.panel.sentFiles.other" feature="inspector" xml:space="preserve">
     <value>{0} 个文件已发送</value>

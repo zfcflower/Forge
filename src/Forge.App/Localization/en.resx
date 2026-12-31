@@ -3246,13 +3246,13 @@ Try again once it is idle.</value>
   <data name="review.panel.staleTitle" feature="inspector" xml:space="preserve">
     <value>The reviewed code changed and a newer commit superseded this finding's reviewed sha</value>
   </data>
-  <data name="review.panel.blockingCount.one" feature="inspector" xml:space="preserve">
-    <value>{0} open</value>
-    <comment>A file head's badge: how many open reviewer findings that file still holds.</comment>
+  <data name="review.panel.disputedCount.one" feature="inspector" xml:space="preserve">
+    <value>{0} rejected by the agent</value>
+    <comment>A file head's badge: how many comments in that file the agent pushed back on, waiting for the user's decision.</comment>
   </data>
-  <data name="review.panel.blockingCount.other" feature="inspector" xml:space="preserve">
-    <value>{0} open</value>
-    <comment>A file head's badge: how many open reviewer findings that file still holds.</comment>
+  <data name="review.panel.disputedCount.other" feature="inspector" xml:space="preserve">
+    <value>{0} rejected by the agent</value>
+    <comment>A file head's badge: how many comments in that file the agent pushed back on, waiting for the user's decision.</comment>
   </data>
   <data name="review.panel.sentFiles.one" feature="inspector" xml:space="preserve">
     <value>{0} file sent</value>
