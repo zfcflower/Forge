@@ -356,6 +356,7 @@ public static partial class ForgeCodeDiffView
         IReadOnlyList<ReviewComment>? reviewComments,
         IReadOnlySet<long>? lostReviewComments,
         ForgeReviewComposerState reviewComposer,
+        long revealedReviewCommentId,
         bool lspCompletionOpen,
         bool hasCodeActions,
         PointerState? linePointerState,
@@ -888,7 +889,7 @@ public static partial class ForgeCodeDiffView
                     {
                         if (reviewCommentList is not null)
                         {
-                            var activeId = reviewComposer.IsOpen ? reviewComposer.CommentId : 0;
+                            var activeId = reviewComposer.IsOpen ? reviewComposer.CommentId : revealedReviewCommentId;
                             for (var i = reviewFirst; i < reviewLast; i++)
                             {
                                 var comment = reviewCommentList[i];
@@ -941,6 +942,7 @@ public static partial class ForgeCodeDiffView
         IReadOnlyList<ReviewComment>? reviewComments,
         IReadOnlySet<long>? lostReviewComments,
         ForgeReviewComposerState reviewComposer,
+        long revealedReviewCommentId,
         PointerState? linePointerState,
         PointerState? inlayPointerState,
         ForgeCodeEditorMenuMode contextMenuMode,
@@ -1024,7 +1026,7 @@ public static partial class ForgeCodeDiffView
                         Loc.Instance["editor.review.comment"],
                         cb.OnToggleReviewCommentBox,
                         size: ForgeIconButtonSize.Large,
-                        isActive: reviewComposer.IsOpen && !reviewComposer.IsReadOnly,
+                        isActive: reviewComposer.IsOpen,
                         tooltip: Loc.Instance["editor.review.commentFileTooltip"]);
                     if (draftCount > 0)
                     {
@@ -1146,6 +1148,7 @@ public static partial class ForgeCodeDiffView
                         reviewComments,
                         lostReviewComments,
                         reviewComposer,
+                        revealedReviewCommentId,
                         lspCompletionOpen,
                         hasCodeActions,
                         linePointerState,

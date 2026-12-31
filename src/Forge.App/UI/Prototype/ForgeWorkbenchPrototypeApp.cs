@@ -2791,6 +2791,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
                             reviewComments: null,
                             lostReviewComments: null,
                             codeState.ReviewComposer,
+                            codeState.RevealedReviewCommentId,
                             codeState.LinePointer,
                             codeState.InlayPointer,
                             codeState.ContextMenuMode,

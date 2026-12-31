@@ -12,12 +12,12 @@ namespace Forge.UI;
 
 /// <summary>
 /// The editable state of one review composer card in a code, diff or changes surface. The editor keeps the body across
-/// renders; the range and side name the comment's coordinates in the file, not the document.
+/// renders; the range and side name the comment's coordinates in the file, not the document. A composer only ever edits
+/// a draft (new or stored): a stored sent comment is read in its inline card under the line, never in a popup.
 /// </summary>
 public sealed class ForgeReviewComposerState
 {
     public bool IsOpen { get; set; }
-    public bool IsReadOnly { get; set; }
     public bool IsExistingDraft { get; set; }
     public bool IsBusy { get; set; }
     public long CommentId { get; set; }
@@ -28,7 +28,6 @@ public sealed class ForgeReviewComposerState
     public string StatusText { get; set; } = string.Empty;
     public bool StatusIsError { get; set; }
     public string RangeLabelOverride { get; set; } = string.Empty;
-    public string ReadOnlyBody { get; set; } = string.Empty;
     public TextEditor Editor { get; } = new() { Multiline = true };
     private string? cachedRangeLabel;
     private int cachedRangeStart = -1;
@@ -38,7 +37,6 @@ public sealed class ForgeReviewComposerState
     public void Close(bool clearBody = true)
     {
         IsOpen = false;
-        IsReadOnly = false;
         IsExistingDraft = false;
         IsBusy = false;
         CommentId = 0;
@@ -49,7 +47,6 @@ public sealed class ForgeReviewComposerState
         StatusText = string.Empty;
         StatusIsError = false;
         RangeLabelOverride = string.Empty;
-        ReadOnlyBody = string.Empty;
         cachedRangeLabel = null;
         cachedRangeStart = -1;
         cachedRangeEnd = -1;
@@ -90,6 +87,21 @@ public readonly record struct ForgeReviewActionCallbacks<TMessage>(
     TMessage OnSendFile,
     TMessage OnFocusChanged) where TMessage : struct;
 
+/// <summary>
+/// What one inline review card can ask its surface to do, each action naming the comment it applies to. The card shows
+/// only the icons that fit the comment's state: a draft edits/sends/deletes, a sent open comment resolves or dismisses,
+/// a disputed one accepts the push back or upholds, an awaiting one hands back, and a closed one offers nothing.
+/// </summary>
+public readonly record struct ForgeReviewCardActions<TMessage>(
+    Func<long, TMessage> OnOpen,
+    Func<long, TMessage> OnSend,
+    Func<long, TMessage> OnDelete,
+    Func<long, TMessage> OnResolve,
+    Func<long, TMessage> OnDismiss,
+    Func<long, TMessage> OnAcceptPushBack,
+    Func<long, TMessage> OnUphold,
+    Func<long, TMessage> OnAnswer) where TMessage : struct;
+
 public sealed class ForgeReviewCommentLabels
 {
     public ForgeReviewCommentLabels(ReviewComment comment)
@@ -120,7 +132,6 @@ public static class ForgeReviewText
     public static string SaveLabel => Loc.Instance["review.editor.save"];
     public static string SendLabel => Loc.Instance["review.editor.send"];
     public static string CancelLabel => Loc.Instance["automations.banner.cancel"];
-    public static string CloseLabel => Loc.Instance["review.editor.close"];
     public static string DeleteLabel => Loc.Instance["files.delete"];
 
     public static string LineRange(int start, int end) =>
@@ -171,28 +182,6 @@ public static class ForgeReviewText
             _ => string.Empty,
         };
         return weight.Length > 0 ? who + " · " + weight : who;
-    }
-
-    public static string FullMeta(ReviewComment comment)
-    {
-        var status = comment.IsResolved
-            ? Loc.Instance["review.resolved"]
-            : Loc.Instance["review.unresolved"] + " · " + Loc.Instance[comment.Status == ReviewCommentStatus.Sent ? "review.sent" : "review.draft"];
-        var parts = RowMeta(comment);
-        if (comment.State == ReviewCommentState.Disputed)
-        {
-            parts += " · " + Loc.Instance["review.panel.state.disputed"];
-        }
-        else if (comment.State == ReviewCommentState.Awaiting)
-        {
-            parts += " · " + Loc.Instance["review.panel.state.awaiting"];
-        }
-        else if (comment.State == ReviewCommentState.Dismissed)
-        {
-            parts += " · " + Loc.Instance["review.panel.state.dismissed"];
-        }
-
-        return status + " · " + parts + " · " + Loc.Instance["review.editor.readOnly"];
     }
 
     public static string MarkerLabel(ReviewComment comment)
@@ -276,90 +265,11 @@ public static class ForgeReviewUi
     public static readonly ElementId ComposerCancelButtonId = "review_composer_cancel";
     public static readonly ElementId SendFileButtonId = "review_send_file";
 
-    /// <summary>
-    /// The marker strip: one chip per comment on the file, in line order. Drafts and open comments carry the brand tint;
-    /// closed comments stay quiet. A chip opens its comment (draft to edit, stored read-only) and reveals its line.
-    /// </summary>
     public static string LostTooltip => Loc.Instance["review.editor.lost"];
 
-    public static void RenderForgeReviewMarkers<TMessage>(
-        this Ui<TMessage> ui,
-        IReadOnlyList<ReviewComment> comments,
-        long activeCommentId,
-        Func<long, TMessage> onOpen,
-        IReadOnlySet<long>? lostIds = null) where TMessage : struct
-    {
-        if (comments.Count == 0)
-        {
-            return;
-        }
-
-        var p = ui.Palette();
-        using (ui.Row(id: "review_markers_strip", label: Loc.Instance["review.markers.label"])
-            .FillWidth()
-            .Pad(new Edges(8f, 4f, 8f, 4f))
-            .Gap(4f)
-            .Fill(p.SurfaceSubtle)
-            .BorderBottom(1f, p.Border)
-            .Wrap(true)
-            .ItemsCenter())
-        {
-            for (var i = 0; i < comments.Count; i++)
-            {
-                var comment = comments[i];
-                var labels = ForgeReviewText.LabelsOf(comment);
-                var label = labels.Marker;
-                var isActive = comment.Id == activeCommentId;
-                var isDraft = comment.IsDraft;
-                var isLost = isDraft && lostIds is not null && lostIds.Contains(comment.Id);
-                var isClosed = !isDraft && !comment.IsOpen;
-                var dotColor = isLost
-                    ? p.StatusError
-                    : isClosed
-                        ? p.TextMuted
-                        : isDraft
-                            ? p.BrandAction
-                            : p.StatusWarning;
-                using (ui.Row(id: (comment.Id * 8) + 1, role: Role.Button, label: label)
-                    .Height(24f)
-                    .MinWidth(24f)
-                    .PadX(6f)
-                    .Gap(4f)
-                    .Radius(ForgeMetrics.RadiusPill)
-                    .Fill(isActive ? p.BrandTintStrong : isDraft ? p.BrandTint : p.SurfaceInput)
-                    .Border(1f, isActive || isDraft ? p.BrandTintBorder : p.Border)
-                    .HoverFill(p.SurfaceHover)
-                    .Cursor(PointerCursor.Pointer)
-                    .ItemsCenter()
-                    .OnClick(onOpen(comment.Id))
-                    .Tooltip(isLost ? LostTooltip : labels.MarkerTooltip))
-                {
-                    ui.Box().Size(6f).Radius(3f).Fill(dotColor);
-                    ui.Text(label)
-                        .Font(ForgeFonts.Code)
-                        .FontSize(10f)
-                        .TextColor(isLost ? p.StatusError : isClosed ? p.TextMuted : isActive ? p.BrandAction : p.TextPrimary);
-                    if (isDraft)
-                    {
-                        ui.Text(Loc.Instance["review.draft"])
-                            .FontSize(10f)
-                            .TextColor(p.BrandAction);
-                    }
-
-                    if (isLost)
-                    {
-                        ui.Text(Loc.Instance["review.marker.expired"])
-                            .FontSize(10f)
-                            .TextColor(p.StatusError);
-                    }
-                }
-            }
-        }
-    }
-
     /// <summary>
-    /// The composer card shared by the code editor, the diff tab and the changes document. In read-only mode (a stored
-    /// comment) the body cannot be edited and only 关闭 is offered, matching the desktop overlay's read-only card.
+    /// The composer card shared by the code editor, the diff tab and the changes document: the editable box of one
+    /// draft comment (new or stored).
     /// </summary>
     public static void RenderForgeReviewComposer<TMessage>(
         this Ui<TMessage> ui,
@@ -389,8 +299,8 @@ public static class ForgeReviewUi
                 ui.Text(composer.RangeLabel())
                     .Font(ForgeFonts.Code)
                     .FontSize(ForgeMetrics.FontSizeSm)
-                    .TextColor(composer.IsReadOnly ? p.TextSecondary : p.BrandAction);
-                if (composer.IsExistingDraft && !composer.IsReadOnly)
+                    .TextColor(p.BrandAction);
+                if (composer.IsExistingDraft)
                 {
                     ui.Text(Loc.Instance["review.draft"])
                         .FontSize(ForgeMetrics.FontSizeXs)
@@ -406,45 +316,22 @@ public static class ForgeReviewUi
                 }
             }
 
-            if (composer.IsReadOnly)
-            {
-                using (ui.Column(id: "review_composer_readonly_body")
-                    .FillWidth()
-                    .MinHeight(40f)
-                    .MaxHeight(160f)
-                    .Pad(new Edges(8f, 6f, 8f, 6f))
-                    .Radius(ForgeMetrics.RadiusControl)
-                    .Fill(p.SurfaceSubtle)
-                    .Border(1f, p.Border)
-                    .ScrollY()
-                    .Scrollbars(ForgeMetrics.ScrollBarSize, false)
-                    .Selectable(true))
-                {
-                    ui.Text(composer.ReadOnlyBody)
-                        .FontSize(ForgeMetrics.FontSizeBase)
-                        .TextColor(p.TextSecondary)
-                        .Wrap();
-                }
-            }
-            else
-            {
-                RenderedTextInputs.Editor<TMessage>(ComposerBodyFieldId, composer.Editor);
-                ui.TextField(
-                        composer.Editor,
-                        ForgeReviewText.ComposerPlaceholder,
-                        id: ComposerBodyFieldId,
-                        label: ForgeReviewText.ComposerAccessibilityLabel)
-                    .FillWidth()
-                    .MinHeight(56f)
-                    .MaxHeight(160f)
-                    .Pad(new Edges(8f, 6f, 8f, 6f))
-                    .Radius(ForgeMetrics.RadiusControl)
-                    .Fill(p.SurfaceInput)
-                    .Border(1f, composer.StatusIsError ? p.StatusErrorEdge : p.Border)
-                    .FontSize(ForgeMetrics.FontSizeBase)
-                    .TextColor(p.TextPrimary)
-                    .OnKey(Keys.Escape, cb.OnCancel);
-            }
+            RenderedTextInputs.Editor<TMessage>(ComposerBodyFieldId, composer.Editor);
+            ui.TextField(
+                    composer.Editor,
+                    ForgeReviewText.ComposerPlaceholder,
+                    id: ComposerBodyFieldId,
+                    label: ForgeReviewText.ComposerAccessibilityLabel)
+                .FillWidth()
+                .MinHeight(56f)
+                .MaxHeight(160f)
+                .Pad(new Edges(8f, 6f, 8f, 6f))
+                .Radius(ForgeMetrics.RadiusControl)
+                .Fill(p.SurfaceInput)
+                .Border(1f, composer.StatusIsError ? p.StatusErrorEdge : p.Border)
+                .FontSize(ForgeMetrics.FontSizeBase)
+                .TextColor(p.TextPrimary)
+                .OnKey(Keys.Escape, cb.OnCancel);
 
             if (composer.StatusText.Length > 0)
             {
@@ -457,51 +344,39 @@ public static class ForgeReviewUi
             using (ui.Row().FillWidth().Gap(6f).ItemsCenter())
             {
                 ui.Spacer();
-                if (composer.IsReadOnly)
+                if (composer.IsExistingDraft)
                 {
                     ui.ForgeButton(
-                        ForgeReviewText.CloseLabel,
-                        cb.OnCancel,
-                        tier: ForgeButtonTier.Outlined,
-                        size: ForgeButtonSize.Small,
-                        id: ComposerCancelButtonId);
-                }
-                else
-                {
-                    if (composer.IsExistingDraft)
-                    {
-                        ui.ForgeButton(
-                            ForgeReviewText.DeleteLabel,
-                            cb.OnDelete,
-                            tier: ForgeButtonTier.Flat,
-                            size: ForgeButtonSize.Small,
-                            disabled: composer.IsBusy,
-                            id: ComposerDeleteButtonId);
-                    }
-
-                    ui.ForgeButton(
-                        ForgeReviewText.CancelLabel,
-                        cb.OnCancel,
+                        ForgeReviewText.DeleteLabel,
+                        cb.OnDelete,
                         tier: ForgeButtonTier.Flat,
                         size: ForgeButtonSize.Small,
                         disabled: composer.IsBusy,
-                        id: ComposerCancelButtonId);
-                    var hasBody = ForgeReviewText.HasText(composer.Editor);
-                    ui.ForgeButton(
-                        ForgeReviewText.SaveLabel,
-                        cb.OnSave,
-                        tier: ForgeButtonTier.Outlined,
-                        size: ForgeButtonSize.Small,
-                        disabled: composer.IsBusy || !hasBody,
-                        id: ComposerSaveButtonId);
-                    ui.ForgeButton(
-                        ForgeReviewText.SendLabel,
-                        cb.OnSend,
-                        tier: ForgeButtonTier.Primary,
-                        size: ForgeButtonSize.Small,
-                        disabled: composer.IsBusy || !hasBody,
-                        id: ComposerSendButtonId);
+                        id: ComposerDeleteButtonId);
                 }
+
+                ui.ForgeButton(
+                    ForgeReviewText.CancelLabel,
+                    cb.OnCancel,
+                    tier: ForgeButtonTier.Flat,
+                    size: ForgeButtonSize.Small,
+                    disabled: composer.IsBusy,
+                    id: ComposerCancelButtonId);
+                var hasBody = ForgeReviewText.HasText(composer.Editor);
+                ui.ForgeButton(
+                    ForgeReviewText.SaveLabel,
+                    cb.OnSave,
+                    tier: ForgeButtonTier.Outlined,
+                    size: ForgeButtonSize.Small,
+                    disabled: composer.IsBusy || !hasBody,
+                    id: ComposerSaveButtonId);
+                ui.ForgeButton(
+                    ForgeReviewText.SendLabel,
+                    cb.OnSend,
+                    tier: ForgeButtonTier.Primary,
+                    size: ForgeButtonSize.Small,
+                    disabled: composer.IsBusy || !hasBody,
+                    id: ComposerSendButtonId);
             }
         }
     }
@@ -563,7 +438,7 @@ public static class ForgeReviewUi
                 .Ellipsis()
                 .Tooltip(composer.RangeLabel());
 
-            RenderedTextInputs.Editor<TMessage>("region-body", composer.Editor, editable: !composer.IsReadOnly);
+            RenderedTextInputs.Editor<TMessage>("region-body", composer.Editor);
             ui.TextField(
                     composer.Editor,
                     Loc.Instance["files.preview.region.placeholder"],

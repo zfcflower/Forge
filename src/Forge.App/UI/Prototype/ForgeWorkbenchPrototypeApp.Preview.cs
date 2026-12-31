@@ -494,7 +494,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 EnableMarkdownPreview(state);
             }
 
-            RevealReviewCommentInComposer(state.ReviewComposer, revealCommentId);
+            if (revealCommentId > 0 && FindReviewCommentById(revealCommentId) is { } comment)
+            {
+                state.RevealedReviewCommentId = comment.Id;
+                RevealDraftComposer(state.ReviewComposer, comment);
+            }
         }
     }
 
@@ -1881,6 +1885,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     reviewComments: comments,
                     lostReviewComments: code.LostReviewComments,
                     code.ReviewComposer,
+                    code.RevealedReviewCommentId,
                     code.LinePointer,
                     code.InlayPointer,
                     code.ContextMenuMode,

@@ -246,7 +246,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         int startLine,
         int endLine) => OpenNewReviewComposer(composer, relativePath, side, startLine, endLine);
 
-    private void OpenExistingReviewComposer(ForgeReviewComposerState composer, ReviewComment comment)
+    private void OpenExistingDraftComposer(ForgeReviewComposerState composer, ReviewComment comment)
     {
         composer.Close();
         composer.IsOpen = true;
@@ -255,28 +255,24 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         composer.Side = comment.Side;
         composer.StartLine = comment.NewLineStart;
         composer.EndLine = comment.NewLineEnd;
-        composer.IsExistingDraft = comment.IsDraft;
-        composer.IsReadOnly = !comment.IsDraft;
-        composer.StatusText = comment.IsDraft ? string.Empty : ForgeReviewText.FullMeta(comment);
+        composer.IsExistingDraft = true;
+        composer.StatusText = string.Empty;
         composer.StatusIsError = false;
         composer.RangeLabelOverride = comment.Region is { } region ? "区域 · " + region.Describe() : string.Empty;
-        composer.ReadOnlyBody = comment.IsDraft ? string.Empty : comment.Body;
         composer.Editor.SetText(comment.Body);
         _focusedReviewComposer = composer;
-        Focus(comment.IsDraft ? ForgeReviewUi.ComposerBodyFieldId : ForgeReviewUi.ComposerCardId);
+        Focus(ForgeReviewUi.ComposerBodyFieldId);
     }
 
-    private void RevealReviewCommentInComposer(ForgeReviewComposerState composer, long commentId)
+    /// <summary>
+    /// Whether a comment revealed in a surface may open its composer: only a draft has one. A stored comment is read in
+    /// the inline card under its line, so revealing it never pops a card over the code.
+    /// </summary>
+    private void RevealDraftComposer(ForgeReviewComposerState composer, ReviewComment comment)
     {
-        if (commentId <= 0)
+        if (comment.IsDraft)
         {
-            return;
-        }
-
-        var comment = FindReviewCommentById(commentId);
-        if (comment is not null)
-        {
-            OpenExistingReviewComposer(composer, comment);
+            OpenExistingDraftComposer(composer, comment);
         }
     }
 
@@ -311,12 +307,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             if (composer.IsExistingDraft && !comment.IsDraft)
             {
                 composer.Close();
-                continue;
-            }
-
-            if (composer.IsReadOnly)
-            {
-                composer.StatusText = ForgeReviewText.FullMeta(comment);
             }
         }
     }
@@ -455,7 +445,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         CloseCodeEditorMenu(state);
         var composer = state.ReviewComposer;
-        if (composer.IsOpen && !composer.IsExistingDraft && !composer.IsReadOnly)
+        if (composer.IsOpen && !composer.IsExistingDraft)
         {
             if (!composer.IsBusy)
             {
@@ -499,11 +489,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     [Command]
     private void OpenReviewComment(long id)
     {
-        if (ActiveReviewComposer() is not { } composer)
-        {
-            return;
-        }
-
         var comment = FindReviewCommentById(id);
         if (comment is null)
         {
@@ -515,7 +500,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             if (previewTab.Changes is { } previewChanges)
             {
                 var resolved = FindResolvedChangesDocComment(previewChanges, comment) ?? comment;
-                OpenExistingReviewComposer(composer, resolved);
+                RevealReviewCommentInChangesDoc(previewChanges, resolved);
                 return;
             }
 
@@ -523,7 +508,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             {
                 var resolved = FindResolvedComment(CollectCodeReviewComments(previewCode), id) ?? comment;
                 RevealReviewCommentInCodeEditor(previewCode, resolved);
-                OpenExistingReviewComposer(composer, resolved);
                 return;
             }
         }
@@ -535,19 +519,23 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             {
                 var resolved = FindResolvedComment(CollectCodeReviewComments(codeState), id) ?? comment;
                 RevealReviewCommentInCodeEditor(codeState, resolved);
-                OpenExistingReviewComposer(composer, resolved);
-                return;
             }
         }
-
-        OpenExistingReviewComposer(composer, comment);
     }
 
-    private static void RevealReviewCommentInCodeEditor(CodeTabState state, ReviewComment comment)
+    private void RevealReviewCommentInChangesDoc(ChangesDocumentState state, ReviewComment comment)
+    {
+        state.RevealedReviewCommentId = comment.Id;
+        RevealDraftComposer(state.ReviewComposer, comment);
+    }
+
+    private void RevealReviewCommentInCodeEditor(CodeTabState state, ReviewComment comment)
     {
         var startLine = Math.Max(1, comment.NewLineStart);
         var endLine = Math.Max(startLine, comment.NewLineEnd);
         RevealCodeLines(state, startLine, endLine);
+        state.RevealedReviewCommentId = comment.Id;
+        RevealDraftComposer(state.ReviewComposer, comment);
     }
 
     private void RenderCodeReviewOverlays(Ui<Command> ui, ForgePalette p, CodeTabState state, IForgeFloatingWindowMetrics? windowMetrics)
@@ -630,7 +618,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return;
         }
 
-        var height = composer.IsReadOnly ? 118f : 142f;
+        var height = 142f;
         if (composer.StatusText.Length > 0)
         {
             height += 18f;
@@ -855,7 +843,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     [Command]
     private void ReviewSurfaceDelete()
     {
-        if (ActiveReviewComposer() is not { IsOpen: true, IsReadOnly: false, IsExistingDraft: true, IsBusy: false } composer)
+        if (ActiveReviewComposer() is not { IsOpen: true, IsExistingDraft: true, IsBusy: false } composer)
         {
             return;
         }
@@ -1226,7 +1214,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private void SubmitReviewComposer(bool send)
     {
         var composer = ActiveReviewComposer();
-        if (composer is not { IsOpen: true, IsReadOnly: false } || composer.IsBusy)
+        if (composer is not { IsOpen: true } || composer.IsBusy)
         {
             return;
         }

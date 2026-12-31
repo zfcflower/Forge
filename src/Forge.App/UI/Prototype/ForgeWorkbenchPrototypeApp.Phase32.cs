@@ -68,6 +68,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         public string? ImagePreviewError { get; set; }
         public bool ImagePreviewLoading { get; set; }
         public ForgeReviewComposerState ReviewComposer { get; } = new();
+        public long RevealedReviewCommentId { get; set; }
         public ForgeCodeEditorMenuMode ContextMenuMode { get; set; }
         public int ContextSubmenu { get; set; } = -1;
         public PointerState[] ContextSubmenuPointers { get; } = [new(), new(), new(), new()];
