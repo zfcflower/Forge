@@ -4,25 +4,25 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// A sub-agent is named from the task it was handed plus its kind, not by its category alone: the tree row, bottom tab,
-/// transcript breadcrumb and history menu all read this one name.
+/// A sub-agent is named by the id Core issued for it (its kind plus that kind's number), not from the task it was handed:
+/// the tree row, bottom tab, dock header, transcript card and history menu all read this one name.
 /// </summary>
 public sealed class SubAgentNamingTests
 {
     [Fact]
-    public void A_subagent_is_named_from_its_task_and_kind()
+    public void A_subagent_is_named_by_the_id_core_issued()
     {
         var sub = Sub("Worker", "梳理登录跳转", "Worker-1", "child-session");
 
-        Assert.Equal("梳理登录跳转 · Worker", sub.DisplayName);
+        Assert.Equal("Worker-1", sub.DisplayName);
     }
 
     [Fact]
-    public void A_subagent_with_nothing_named_in_its_task_falls_back_to_the_agent_id()
+    public void A_subagent_without_an_id_of_its_own_is_named_by_its_kind()
     {
-        var sub = Sub("Worker", "app.cs", "Worker-1", "child-session");
+        var sub = Sub("Reviewer", "go over the change", "child-session", "child-session");
 
-        Assert.Equal("Worker-1", sub.DisplayName);
+        Assert.Equal("Reviewer", sub.DisplayName);
     }
 
     private static ForgeLiveSubAgent Sub(string kind, string task, string agentId, string childSessionId) => new()

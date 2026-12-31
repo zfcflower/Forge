@@ -136,23 +136,7 @@ internal sealed class ForgeLiveSubAgent
     public string ParentSessionTitle { get; init; } = string.Empty;
     public required string AgentId { get; init; }
     public required string ChildSessionId { get; set; }
-    private string _kind = string.Empty;
-    private string? _derivedName;
-    private bool _derivedNameComputed;
-    public string Kind
-    {
-        get => _kind;
-        set
-        {
-            if (string.Equals(_kind, value, StringComparison.Ordinal))
-            {
-                return;
-            }
-
-            _kind = value;
-            _derivedNameComputed = false;
-        }
-    }
+    public string Kind { get; set; } = string.Empty;
 
     public string Task { get; init; } = string.Empty;
     public string Model { get; set; } = string.Empty;
@@ -244,33 +228,13 @@ internal sealed class ForgeLiveSubAgent
     private string? _resourceRowId;
     public string ResourceRowId => _resourceRowId ??= "resource_agent_row_" + AgentId;
 
-    /// <summary>The label derived from the task + kind, else the id Core issued.</summary>
-    public string DisplayName
-    {
-        get
-        {
-            if (!_derivedNameComputed)
-            {
-                _derivedName = ForgeSessionTitles.NameFromTask(Task, _kind);
-                _derivedNameComputed = true;
-            }
-
-            if (_derivedName is not null)
-            {
-                return _derivedName;
-            }
-
-            var kind = string.IsNullOrWhiteSpace(_kind) ? Loc.Instance["subagent.title"] : _kind;
-            if (AgentId.Length == 0 || string.Equals(AgentId, ChildSessionId, StringComparison.Ordinal))
-            {
-                return kind;
-            }
-
-            return AgentId.StartsWith(kind, StringComparison.OrdinalIgnoreCase)
-                ? AgentId
-                : kind + ForgeSessionTitles.KindSeparator + AgentId;
-        }
-    }
+    /// <summary>
+    /// The id Core issued for this child - its kind plus that kind's number ("Worker-1"): the one name every surface shows.
+    /// A row without an id of its own (empty, or still carrying its child session id) names its kind instead.
+    /// </summary>
+    public string DisplayName => AgentId.Length == 0 || string.Equals(AgentId, ChildSessionId, StringComparison.Ordinal)
+        ? (string.IsNullOrWhiteSpace(Kind) ? Loc.Instance["subagent.title"] : Kind)
+        : AgentId;
 
     public string StatusText => OutcomeUnknown
         ? Loc.Instance["subagent.ended"]

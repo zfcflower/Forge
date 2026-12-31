@@ -1537,8 +1537,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         var children = new List<SidebarNode>();
         foreach (var child in byParent[parentSessionId])
         {
-            var title = ForgeSessionTitles.NameFromTask(child.Task, child.AgentKind)
-                ?? (string.IsNullOrWhiteSpace(child.AgentKind) ? Loc.Instance["subagent.title"] : child.AgentKind);
+            var title = string.IsNullOrWhiteSpace(child.AgentKind) ? Loc.Instance["subagent.title"] : child.AgentKind;
             var liveStatus = _backend?.LiveSubAgentStatus(rootSessionId, child.Id);
             var recorded = liveStatus is { } status
                 ? SidebarAgentStateOf(status)
