@@ -1086,7 +1086,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         SyncBottomJobsTab();
     }
 
-    private List<ForgeBackgroundJobItem> GetOrCreateStoredLiveBackgroundJobs(string sessionId)
+    /// <summary>
+    /// The job list of <paramref name="sessionId"/>: one list per session, and the list on screen is the adopted session's
+    /// own entry, so a background job event that names its session lands on that session's list no matter which session the
+    /// window shows.
+    /// </summary>
+    private List<ForgeBackgroundJobItem> BackgroundJobsFor(string sessionId)
     {
         if (!_liveBackgroundJobsBySession.TryGetValue(sessionId, out var list))
         {
@@ -1096,31 +1101,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         return list;
     }
-
-    /// <summary>
-    /// The job list of <paramref name="sessionId"/>: the list on screen while that session is the adopted one, the stored
-    /// list of a parked session otherwise. A background job event names its own session, so its state lands there no matter
-    /// which session the window shows.
-    /// </summary>
-    private List<ForgeBackgroundJobItem> BackgroundJobsFor(string? sessionId)
-    {
-        var owner = _liveJobsOwnerSessionId ?? _activeLiveSession?.Id;
-        if (string.IsNullOrEmpty(sessionId) || string.Equals(sessionId, owner, StringComparison.Ordinal))
-        {
-            return _liveBackgroundJobs;
-        }
-
-        return GetOrCreateStoredLiveBackgroundJobs(sessionId);
-    }
-
-    /// <summary>The session a background job event belongs to; the job tree's root session, the same key the backend routes by.</summary>
-    private static string BackgroundJobSessionId(AgentEvent ev) => ev switch
-    {
-        AgentBackgroundJobStarted started => started.ResolvedOwnerSessionId,
-        AgentBackgroundJobProgress progress => progress.OwnerSessionId.Length > 0 ? progress.OwnerSessionId : progress.SessionId,
-        AgentBackgroundJobFinished finished => finished.ResolvedOwnerSessionId,
-        _ => string.Empty,
-    };
 
     private static ForgeBackgroundJobItem? FindBackgroundJob(List<ForgeBackgroundJobItem> jobs, string jobId)
     {
@@ -1269,7 +1249,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     /// <summary>Records one bounded output tail on the job of its own session; null when that session knows no such job.</summary>
     private ForgeBackgroundJobItem? TrackBackgroundJobProgress(AgentBackgroundJobProgress progress)
     {
-        var job = FindBackgroundJob(BackgroundJobsFor(BackgroundJobSessionId(progress)), progress.JobId);
+        var owner = progress.OwnerSessionId.Length > 0 ? progress.OwnerSessionId : progress.SessionId;
+        var job = FindBackgroundJob(BackgroundJobsFor(owner), progress.JobId);
         if (job is null)
         {
             return null;

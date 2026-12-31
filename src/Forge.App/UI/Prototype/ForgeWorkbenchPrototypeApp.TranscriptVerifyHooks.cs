@@ -411,13 +411,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     }
 
     /// <summary>Background job rows of one session's job list, as the bottom jobs panel holds them; creates nothing.</summary>
-    internal IReadOnlyList<(string JobId, BackgroundJobState State)> BackgroundJobStatesForTest(string sessionId)
-    {
-        var jobs = string.Equals(sessionId, _liveJobsOwnerSessionId, StringComparison.Ordinal)
-            ? _liveBackgroundJobs
-            : _liveBackgroundJobsBySession.TryGetValue(sessionId, out var stored) ? stored : null;
-        return jobs is null ? [] : [.. jobs.Select(static job => (job.JobId, job.State))];
-    }
+    internal IReadOnlyList<(string JobId, BackgroundJobState State)> BackgroundJobStatesForTest(string sessionId) =>
+        _liveBackgroundJobsBySession.TryGetValue(sessionId, out var jobs)
+            ? [.. jobs.Select(static job => (job.JobId, job.State))]
+            : [];
 
     /// <summary>The running background job count the bottom jobs panel badge shows for the session on screen.</summary>
     internal int RunningBackgroundJobCountForTest() => CountRunningBackgroundJobs();

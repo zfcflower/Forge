@@ -886,6 +886,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return false;
         }
 
+        // A background job's tail progress is not a row: it would take one buffer slot per output burst (up to four a
+        // second) and break the text/thinking delta coalescing, so a chatty job parked behind another tab filled the whole
+        // buffer in about two minutes and every later step of the running turn was dropped. The parked session's job list
+        // is updated directly instead, and the snapshot the session reloads with carries the tail, elapsed time and state.
         if (entry is PendingBackendDelta or StampedAgentEvent && !_sessionUiStates.ContainsKey(sessionId))
         {
             return false;
@@ -951,13 +955,16 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         buffer.Entries.Clear();
         buffer.TotalDeltaChars = 0;
-        if (buffer.Overflowed && !_isRunning && _activeLiveSession is { } active)
+        if (buffer.Overflowed && _activeLiveSession is { } active)
         {
             buffer.Overflowed = false;
             var reloadSession = active;
             EnqueueUiUpdate(() =>
             {
-                if (!_isRunning && string.Equals(_activeLiveSession?.Id, reloadSession.Id, StringComparison.Ordinal))
+                // A running turn reloads too: the events past the limit are gone for good, and leaving the transcript
+                // short until the turn ends is what made later duration blocks disappear. The live turn the reload drops
+                // is re-attached from the backend's active turn, so the rest of the turn lands as ordinary appended rows.
+                if (string.Equals(_activeLiveSession?.Id, reloadSession.Id, StringComparison.Ordinal))
                 {
                     _sessionUiStates.Remove(reloadSession.Id);
                     _sessionUiStateOrder.Remove(reloadSession.Id);

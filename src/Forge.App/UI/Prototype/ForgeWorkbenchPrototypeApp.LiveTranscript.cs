@@ -3283,6 +3283,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     {
         if (agentId == "root")
         {
+            if (_liveTurn is null)
+            {
+                AttachRunningRootTurn();
+            }
+
             return _liveTurn;
         }
 
@@ -3294,6 +3299,52 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         EnsureChildTurn(sub);
         return sub.Turn;
     }
+
+    /// <summary>
+    /// A transcript rebuilt from the store while its turn still runs in the backend has no live state: the reload dropped
+    /// the live turn, and every later event of that turn used to be dropped with it, so the rows and the timing blocks of
+    /// the rest of the turn never appeared. Attaching opens a live turn for the running work, so what comes next lands as
+    /// ordinary appended rows - stage cards with their timing blocks, reasoning steps, tool steps and background jobs.
+    /// The prompt row is already in the reloaded transcript, so the attached turn opens at its meta row alone.
+    /// </summary>
+    private void AttachRunningRootTurn()
+    {
+        if (_liveSessionLoading || _activeLiveSession is not { } session || !HasRunningRootTurn(session.Id))
+        {
+            return;
+        }
+
+        var model = GetComposerCurrentConfiguredModel();
+        var roundNumber = _liveTurnNumber;
+        var turn = new ForgeLiveTurnState
+        {
+            SessionId = session.Id,
+            TurnNumber = roundNumber,
+            // The turn's own start is only in the backend: counting from now keeps the row's elapsed honest for what is
+            // left of the turn instead of inventing an earlier start.
+            StartedAt = DateTimeOffset.UtcNow,
+            TimeText = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
+            RoundLabel = roundNumber > 0 ? ForgeTranscriptLocalization.RoundLabel(roundNumber) : string.Empty,
+            Model = model,
+            ModelBadge = FormatLiveModelBadge(model),
+            StartStreamElapsed = _lastAgentStreamElapsed.TryGetValue("root", out var prevStream) ? prevStream : TimeSpan.Zero,
+        };
+
+        var metaRow = CreateLiveMetaRow(turn);
+        AddTurnRow(turn, metaRow);
+        turn.MetaRow = metaRow;
+        turn.MetaRowIndex = FindRowIndex(turn, metaRow);
+        _liveTurn = turn;
+        _isRunning = true;
+        _runningLiveSessionId = session.Id;
+        RefreshLiveTurnMeta(turn, force: true, scroll: false);
+    }
+
+    /// <summary>Whether the root turn of <paramref name="sessionId"/> is still being produced, read from the window or the backend.</summary>
+    private bool HasRunningRootTurn(string sessionId) =>
+        (_isRunning && string.Equals(_runningLiveSessionId, sessionId, StringComparison.Ordinal))
+        || _backgroundTurnsRunning.ContainsKey(sessionId)
+        || _backend?.HasActiveTurn(sessionId) == true;
 
     private sealed class EarlyChildDeltas
     {

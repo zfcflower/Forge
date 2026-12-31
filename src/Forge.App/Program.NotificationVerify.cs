@@ -134,6 +134,7 @@ internal static partial class Program
                          windowsInfo.ArgumentList.Count > 3 &&
                          windowsInfo.ArgumentList[3].Contains(ForgeNotificationIdentity.AppUserModelId, StringComparison.Ordinal) &&
                          windowsInfo.ArgumentList[3].Contains("appLogoOverride", StringComparison.Ordinal) &&
+                         windowsInfo.ArgumentList[3].Contains("$env:" + ForgeSystemNotifier.LogoVariable, StringComparison.Ordinal) &&
                          linuxInfo is not null &&
                          linuxInfo.FileName == "notify-send" &&
                          linuxInfo.ArgumentList.Contains("--app-name=Forge") &&

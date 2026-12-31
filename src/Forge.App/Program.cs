@@ -480,6 +480,46 @@ internal static partial class Program
                 exitCode = 1;
             }
 
+            // Sidebar project tree: a main session that has a child session collapses and expands from its disclosure icon.
+            app.SeedSidebarProjectSessionTreeForTest();
+            host.Settle();
+            var sidebarRowsExpanded = app.SidebarProjectRowCountForTest;
+            var sidebarToggle = app.BoundsOf("session:verify-root_toggle");
+            host.Click(sidebarToggle.X + (sidebarToggle.Width * 0.5f), sidebarToggle.Y + (sidebarToggle.Height * 0.5f));
+            host.Settle();
+            var sidebarRowsCollapsed = app.SidebarProjectRowCountForTest;
+            var sidebarExpandedAfterCollapse = app.IsSidebarNodeExpandedForTest("session:verify-root");
+            host.Click(sidebarToggle.X + (sidebarToggle.Width * 0.5f), sidebarToggle.Y + (sidebarToggle.Height * 0.5f));
+            host.Settle();
+            var sidebarRowsReexpanded = app.SidebarProjectRowCountForTest;
+            var sidebarExpandedAfterExpand = app.IsSidebarNodeExpandedForTest("session:verify-root");
+            sb.AppendLine($"[SidebarSessionToggle] Rows={sidebarRowsExpanded}->{sidebarRowsCollapsed}->{sidebarRowsReexpanded}, Expanded={sidebarExpandedAfterCollapse}->{sidebarExpandedAfterExpand}");
+            if (sidebarRowsExpanded != 4 || sidebarRowsCollapsed != 3 || sidebarRowsReexpanded != 4 ||
+                sidebarExpandedAfterCollapse || !sidebarExpandedAfterExpand)
+            {
+                sb.AppendLine("  - Expected the disclosure icon of a main session with a child session to collapse and re-expand its children");
+                exitCode = 1;
+            }
+            CheckState(host, "Sidebar Session Disclosure Toggle");
+
+            // Clicking the branch name (worktree row) opens that project's home page and keeps the open tabs.
+            var tabsBeforeBranchHome = app.MainTabCountForTest;
+            var branchRow = app.BoundsOf("sidebar_row:worktree:verify-project|verify-project-root");
+            host.Click(branchRow.X + (branchRow.Width * 0.5f), branchRow.Y + (branchRow.Height * 0.5f));
+            host.Settle();
+            var branchHomeActive = app.IsHomePageActiveForTest;
+            var tabsAfterBranchHome = app.MainTabCountForTest;
+            app.SelectTabForTest(0);
+            host.Settle();
+            var homeAfterTabSelect = app.IsHomePageActiveForTest;
+            sb.AppendLine($"[SidebarBranchHome] Home={branchHomeActive}->{homeAfterTabSelect}, Tabs={tabsBeforeBranchHome}->{tabsAfterBranchHome}");
+            if (!branchHomeActive || tabsBeforeBranchHome == 0 || tabsAfterBranchHome != tabsBeforeBranchHome || homeAfterTabSelect)
+            {
+                sb.AppendLine("  - Expected clicking a branch name to open the project home page, keep the open tabs, and selecting a tab to leave home");
+                exitCode = 1;
+            }
+            CheckState(host, "Project Home From Branch Row");
+
             sb.AppendLine($"[Result] ExitCode={exitCode}");
         }
         catch (Exception ex)
