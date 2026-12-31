@@ -1355,9 +1355,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         if (changed)
         {
             SettleBackgroundJobs(_liveBackgroundJobs);
+            return;
         }
 
-        SyncBottomJobsTab();
+        JobsChanged(_liveBackgroundJobs);
     }
 
     private void SyncBottomJobsTab()

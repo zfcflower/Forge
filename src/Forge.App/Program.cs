@@ -282,7 +282,7 @@ internal static partial class Program
             app.StartBackgroundJobForTest("shell-verify-b", "sleep 120");
             app.RevealBackgroundJobPanelForTest("shell-verify");
             host.Settle();
-            var jobRowRendered = host.Find("sleep 60", Role.ListItem).Bounds.Height > 10f &&
+            var jobRowRendered = host.Find("sleep 60", Role.ListItem).Bounds is { Width: > 60f, Height: > 10f } &&
                 app.RunningBackgroundJobCountForTest() == 2 && app.HasBottomJobsTabForTest;
             var runningBefore = host.FindAll(runningLabel, Role.Text).Count;
             var completedBefore = host.FindAll(completedLabel, Role.Text).Count;
