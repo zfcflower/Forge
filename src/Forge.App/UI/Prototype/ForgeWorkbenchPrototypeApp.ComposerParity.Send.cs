@@ -308,6 +308,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 {
                     TryDispatchBackgroundQueuedPrompt(sessionId);
                 }
+
+                FlushPendingSessionMessages(sessionId);
             }
         }
     }
@@ -1198,6 +1200,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         Focus(ComposerEditorId);
         ScheduleComposerDraftSave();
         TryAnnouncePendingTurnDone(_activeLiveSession?.Id);
+        FlushPendingSessionMessages(_activeLiveSession?.Id);
     }
 
     private void RestoreComposerAttachments(
@@ -1588,12 +1591,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             }
 
             SignalSessionIdle(pending.SessionId);
+            FlushPendingSessionMessages(pending.SessionId);
             return false;
         }
 
         TrimTranscriptItemListForCache(pending.Removed);
         _pendingRevert = null;
         SignalSessionIdle(pending.SessionId);
+        FlushPendingSessionMessages(pending.SessionId);
         return true;
     }
 
@@ -2290,6 +2295,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         _composerQueue.Clear();
         SignalSessionIdle(_activeLiveSession?.Id);
         TryAnnouncePendingTurnDone(_activeLiveSession?.Id);
+        FlushPendingSessionMessages(_activeLiveSession?.Id);
     }
 
     private void OnComposerSessionChanged()

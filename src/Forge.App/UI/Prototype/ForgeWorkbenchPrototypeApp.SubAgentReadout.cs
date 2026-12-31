@@ -244,7 +244,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             }
 
             var seconds = (int)Math.Floor(elapsed.TotalSeconds);
-            var running = !turn.Finalized && sub.IsRunning;
+            var running = !turn.Finalized && sub.IsInFlight;
             if (seconds != sub.RoundHeaderSecond || running != sub.RoundHeaderRunning || string.IsNullOrEmpty(sub.RoundHeader))
             {
                 sub.RoundHeaderSecond = seconds;

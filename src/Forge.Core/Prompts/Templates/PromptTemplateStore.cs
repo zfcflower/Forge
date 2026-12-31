@@ -681,6 +681,7 @@ public sealed class PromptTemplateStore : IPromptTemplateStore
             body,
             new ModelSettings(model, thinking),
             tools is { Count: > 0 } ? ToolPermissions.FromAllowList([.. tools]) : builtIn?.Permissions);
+        definition = BuiltInAgents.WithFixedReviewerRole(definition);
         return new ResolvedAgent(id, definition, ExplicitThinking: thinkingText is not null);
     }
 

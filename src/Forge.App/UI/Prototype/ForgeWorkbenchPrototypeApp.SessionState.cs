@@ -605,7 +605,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private static void TrimSubAgentItemsForCache(ForgeLiveSubAgent sub)
     {
-        if (sub.Turn is null && !sub.IsRunning)
+        if (sub.Turn is null && !sub.IsInFlight)
         {
             sub.LastTurn = null;
         }

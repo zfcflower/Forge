@@ -43,19 +43,19 @@
     <value>Chat</value>
   </data>
   <data name="agents.review.intro" feature="agentSettings" xml:space="preserve">
-    <value>A review has an independent reviewer session check what the agent changed. The settings below are independent: the step review switch decides whether agents can run step reviews themselves, and the auto-review switches decide what happens after a review asks for changes. With the step review switch on, a step with changes is not complete until its step review approves (marking it done commits its changes and it stays not done until then).</value>
+    <value>A review has an independent reviewer session check what the agent changed. The settings below are independent: the step review switch decides whether agents can run step reviews themselves, and the auto-review switches decide what happens after a review asks for changes. Marking a step done completes it and commits only its own delta; its step review is a separate post-completion state and never delays the step's completion.</value>
   </data>
   <data name="agents.review.tool" feature="agentSettings" xml:space="preserve">
     <value>Agent-triggered review</value>
   </data>
   <data name="agents.review.toolHint" feature="agentSettings" xml:space="preserve">
-    <value>On: agents can review their steps themselves and see the step-review guidance in their system prompt; a step with changes is only completed after its step review approves. Off (default): the step-review field (review.stepId) and its guidance are not offered, and marking a step done completes it directly; the agent can still review any scope the user asks for (branch, commit, range, steps, uncommitted), and the Reviewer can still review the branch. Applies live: idle sessions update immediately, streaming sessions after the current turn.</value>
+    <value>On: agents can review completed steps themselves and see the step-review guidance in their system prompt. Off (default): the step-review field (review.stepId) and its guidance are not offered; the agent can still review any scope the user asks for (branch, commit, range, steps, uncommitted), and the Reviewer can still review the branch. Applies live: idle sessions update immediately, streaming sessions after the current turn.</value>
   </data>
   <data name="agents.review.autoFix" feature="agentSettings" xml:space="preserve">
     <value>Fix review findings automatically</value>
   </data>
   <data name="agents.review.autoFixHint" feature="agentSettings" xml:space="preserve">
-    <value>On: after a review finds problems the agent fixes them all in one pass and re-reviews, until it approves (a step review also stops at the round limit below). Off (default): the agent only reports the findings to you and waits, changing nothing on its own. Applies at once.</value>
+    <value>On: after a review asks for changes the agent reopens that same step, fixes all findings in one pass, marks it done again and re-reviews, until it approves (a step review stops at the round limit below). Off (default): the agent only reports the findings to you and waits, changing nothing on its own. Applies at once.</value>
   </data>
   <data name="agents.review.maxRounds" feature="agentSettings" xml:space="preserve">
     <value>Auto-fix round limit</value>
@@ -1897,7 +1897,7 @@ Try again once it is idle.</value>
     <value>Step commits</value>
   </data>
   <data name="git.settings.stepCommitsHint" feature="git" xml:space="preserve">
-    <value>When a TODO item is marked done, commit every uncommitted change in the worktree to the session branch; the message comes from the item's commit subject and summary. Turn off to stop committing automatically.</value>
+    <value>Marking a TODO item done completes the step and commits only the delta that appeared after the step started (never pre-existing worktree changes or shared-window changes); when a safe commit is not possible, the changed paths are attached for review instead. The commit subject comes from the item's commit subject (falling back to its title). Turn off to stop committing automatically.</value>
   </data>
   <data name="git.settings.platform" feature="git" xml:space="preserve">
     <value>Hosting platform</value>
@@ -2360,6 +2360,9 @@ Try again once it is idle.</value>
   </data>
   <data name="lifecycle.handover.busy.subAgents" feature="handover" xml:space="preserve">
     <value>Sub-agents are running or waiting</value>
+  </data>
+  <data name="lifecycle.handover.busy.backgroundJobs" feature="handover" xml:space="preserve">
+    <value>Background jobs are running</value>
   </data>
   <data name="lifecycle.handover.busy.queued" feature="handover" xml:space="preserve">
     <value>Messages are queued</value>
@@ -7971,7 +7974,7 @@ This folder is not a git repository. Run git init here?</value>
     <value>HEAD is not on a branch (detached or no commits yet)</value>
   </data>
   <data name="lifecycle.menu.warning.headNotOnBranch" feature="treeMenu" xml:space="preserve">
-    <value>HEAD is not on a branch: step commits and handover commits will fail</value>
+    <value>HEAD is not on a branch: step commits land on the detached HEAD; handover commits may fail</value>
   </data>
   <data name="lifecycle.menu.reason.mergeOrRebase" feature="treeMenu" xml:space="preserve">
     <value>A merge or rebase is in progress</value>
@@ -8035,7 +8038,7 @@ This folder is not a git repository. Run git init here?</value>
     <value>detached HEAD</value>
   </data>
   <data name="lifecycle.link.detachedWarning" feature="treeMenu" xml:space="preserve">
-    <value>{0} has a detached HEAD: step commits and handover commits in it will fail. Link it anyway?</value>
+    <value>{0} has a detached HEAD: step commits land directly on the detached HEAD; handover commits may fail. Link it anyway?</value>
   </data>
   <data name="lifecycle.link.failed" feature="treeMenu" xml:space="preserve">
     <value>Linking the workspace failed: {0}</value>
@@ -9534,6 +9537,9 @@ Workspace: {1}</value>
   </data>
   <data name="backend.todo.noChanges" feature="backend" xml:space="preserve">
     <value>There are no changes to commit.</value>
+  </data>
+  <data name="backend.todo.pathsAttached" feature="backend" xml:space="preserve">
+    <value>No commit was made; the step's changed paths were attached for review.</value>
   </data>
   <data name="backend.commitFailed" feature="backend" xml:space="preserve">
     <value>Commit failed: {0}</value>

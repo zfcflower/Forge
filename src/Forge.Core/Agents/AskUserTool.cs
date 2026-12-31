@@ -108,6 +108,7 @@ public sealed class AskUserTool : ITool
                 .AskAsync(new UserQuestionRequest(context.SessionId, context.AgentId, context.AgentName, questions)
                 {
                     WorkingDirectory = context.WorkingDirectory,
+                    MessageSeq = context.MessageSeq,
                 }, ct)
                 .ConfigureAwait(false);
         }

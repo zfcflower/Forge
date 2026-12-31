@@ -603,6 +603,14 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                 if (!providerOwned)
                 {
                     await FinalizeTurnCompactionAsync(instance, tools, requestStartedMs, cacheTtl, ct).ConfigureAwait(false);
+
+                    // Compaction is asynchronous work too: a report or receipt that landed while the final answer was being
+                    // summarized would otherwise close the turn over a message nobody read. Reading once more keeps the turn
+                    // going for one more round, exactly like the read before finalization.
+                    if (await DeliverInterjectionsAsync(instance, sink).ConfigureAwait(false))
+                    {
+                        continue;
+                    }
                 }
 
                 var finalText = instance.FinalizeFollowUpText(answerText);

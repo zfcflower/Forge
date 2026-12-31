@@ -3,7 +3,7 @@ namespace Forge.Core.Tools;
 /// <summary>
 /// How serious one reviewer finding is, shown as its weight in the review panel. The numbers are the stored form of the
 /// <c>severity</c> column in <c>reviews.db</c> (the same object the review panel shows, with <c>author=reviewer</c>); the
-/// approval gate counts every open reviewer finding regardless of severity. Never renumber, only append.
+/// step approval settlement counts every open reviewer finding regardless of severity. Never renumber, only append.
 /// </summary>
 public enum ReviewFindingSeverity
 {
@@ -129,14 +129,16 @@ public interface IReviewFindingWriter
 {
     /// <summary>
     /// Stores one review's findings under the step it was asked about (or without a step for a scope review) in
-    /// <paramref name="workedDirectory"/>; an empty list stores nothing. Returns the stored findings in input order.
+    /// <paramref name="workedDirectory"/>; an empty list stores nothing. Returns the stored findings in input order. The
+    /// review pipeline files them as drafts (<paramref name="sent"/> false) and marks them sent with <see cref="MarkSentAsync"/>
+    /// only after the report that hands them to the worker was accepted for delivery.
     /// </summary>
     /// <param name="sessionId">The session whose review reported them.</param>
     /// <param name="stepId">The checklist step the review covered, or null for a scope review.</param>
     /// <param name="workedDirectory">The worktree the review read, which is the workspace the findings belong to.</param>
     /// <param name="findings">The findings, in the order the reviewer wrote them.</param>
     /// <param name="reviewedSha">The newest commit sha of the reviewed step, or the reviewed scope's end commit for a scope review, for provenance and for anchoring against that commit; null/empty when unknown.</param>
-    /// <param name="sent">Whether the findings are handed to the worker (true for an active auto-fix round) or kept as drafts for the user.</param>
+    /// <param name="sent">Whether the caller already hands the findings to the worker; the review pipeline passes false.</param>
     /// <param name="ct">Cancels the write.</param>
     Task<IReadOnlyList<RecordedReviewFinding>> RecordAsync(
         string sessionId,
@@ -146,6 +148,11 @@ public interface IReviewFindingWriter
         string? reviewedSha,
         bool sent,
         CancellationToken ct);
+
+    /// <summary>Marks the stored finding drafts sent once the report that hands them to the worker was accepted for delivery.</summary>
+    /// <param name="commentIds">The review-comment ids the report's fix package names.</param>
+    /// <param name="ct">Cancels the write.</param>
+    Task MarkSentAsync(IReadOnlyList<long> commentIds, CancellationToken ct) => Task.CompletedTask;
 }
 
 /// <summary>

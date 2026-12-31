@@ -90,7 +90,12 @@ internal static class ForgeQuestionParser
         }
     }
 
-    public static ForgeQuestionPrompt? TryCreatePrompt(string requestId, string sessionId, string argumentsJson, string workingDirectory = "")
+    public static ForgeQuestionPrompt? TryCreatePrompt(
+        string requestId,
+        string sessionId,
+        string argumentsJson,
+        string workingDirectory,
+        long messageSeq)
     {
         var questions = ParseQuestions(argumentsJson);
         if (questions.Count == 0)
@@ -99,7 +104,11 @@ internal static class ForgeQuestionParser
         }
 
         return ForgeQuestionPrompt.Create(
-            new UserQuestionRequest(sessionId, null, null, questions) { WorkingDirectory = workingDirectory },
+            new UserQuestionRequest(sessionId, null, null, questions)
+            {
+                WorkingDirectory = workingDirectory,
+                MessageSeq = messageSeq,
+            },
             requestId);
     }
 

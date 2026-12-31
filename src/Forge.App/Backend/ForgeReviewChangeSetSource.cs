@@ -8,8 +8,8 @@ namespace Forge.App.Backend;
 /// Builds the git side of a review request: the changed paths and commits of the requested <see cref="ReviewScope"/>. The
 /// diff itself is not read - the reviewer fetches it with <c>git_diff</c> from the range the package text states - so a
 /// change larger than git's capture limit still resolves to its scope. A commitless step review narrows to that session's
-/// own paths - the same ones its commit would take - so the gate's fingerprint and the diff the reviewer reads describe one
-/// change set instead of the worktree's whole unrelated state; every other request reads exactly the range it named.
+/// own paths - the same ones its commit would take - so the change set and the diff the reviewer reads describe one change
+/// set instead of the worktree's whole unrelated state; every other request reads exactly the range it named.
 /// </summary>
 internal sealed class ForgeReviewChangeSetSource(GitCli git, ISessionCommitScopeSource scopes)
     : IReviewChangeSetSource
@@ -73,6 +73,19 @@ internal sealed class ForgeReviewChangeSetSource(GitCli git, ISessionCommitScope
                 return ReviewChangeSetResult.Failed(error);
             }
 
+            IReadOnlyList<string> files = built.Files;
+            if (request.WorktreePaths.Count > 0)
+            {
+                var worktreeFiles = await BuildWorktreeFilesAsync(directory, request.WorktreePaths, worktreeHead, ct).ConfigureAwait(false);
+                var merged = new SortedSet<string>(files, StringComparer.Ordinal);
+                foreach (var file in worktreeFiles)
+                {
+                    merged.Add(file);
+                }
+
+                files = [.. merged];
+            }
+
             return ReviewChangeSetResult.Ok(
                 new ReviewChangeSet
                 {
@@ -82,10 +95,12 @@ internal sealed class ForgeReviewChangeSetSource(GitCli git, ISessionCommitScope
                     Base = built.Base,
                     Scope = request.Scope,
                     WorktreeHead = worktreeHead,
-                    IncludesWorktree = request.Scope is ReviewScope.Branch or ReviewScope.Uncommitted,
+                    IncludesWorktree = request.Scope is ReviewScope.Branch or ReviewScope.Uncommitted
+                                      || request.WorktreePaths.Count > 0,
                     SingleSpan = built.SingleSpan,
                     Paths = paths,
-                    Files = built.Files,
+                    WorktreePaths = request.WorktreePaths,
+                    Files = files,
                     Commits = built.Commits,
                 });
         }
@@ -161,6 +176,22 @@ internal sealed class ForgeReviewChangeSetSource(GitCli git, ISessionCommitScope
             default:
                 return await BuildBranchAsync(directory, null, paths, worktreeHead, ct).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>The uncommitted working-tree changes (untracked files included) limited to the given repo-relative paths.</summary>
+    private async Task<IReadOnlyList<string>> BuildWorktreeFilesAsync(
+        string directory,
+        IReadOnlyList<string> worktreePaths,
+        string? worktreeHead,
+        CancellationToken ct)
+    {
+        var options = new GitDiffOptions
+        {
+            From = worktreeHead ?? GitCli.EmptyTreeSha,
+            Paths = worktreePaths,
+            IncludeUntracked = true,
+        };
+        return await git.GetChangedPathsAsync(directory, options, ct).ConfigureAwait(false);
     }
 
     /// <summary>

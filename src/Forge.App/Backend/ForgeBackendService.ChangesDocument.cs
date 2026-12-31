@@ -273,10 +273,16 @@ internal sealed partial class ForgeBackendService
     {
         if (!set)
         {
-            return await _reviews.ClearMarkAsync(workspacePath, sessionId, kind, filePath, itemHash, ct).ConfigureAwait(false);
+            return await RunReviewMutationAsync(
+                workspacePath,
+                () => _reviews.ClearMarkAsync(workspacePath, sessionId, kind, filePath, itemHash, ct),
+                ct).ConfigureAwait(false);
         }
 
-        await _reviews.SetMarkAsync(workspacePath, sessionId, kind, filePath, itemHash, ct).ConfigureAwait(false);
+        await RunReviewMutationAsync(
+            workspacePath,
+            () => _reviews.SetMarkAsync(workspacePath, sessionId, kind, filePath, itemHash, ct),
+            ct).ConfigureAwait(false);
         return true;
     }
 
@@ -286,7 +292,10 @@ internal sealed partial class ForgeBackendService
         ReviewMarkKind kind,
         IReadOnlyList<(string FilePath, string ItemHash)> items,
         CancellationToken ct = default) =>
-        _reviews.SetMarksAsync(workspacePath, sessionId, kind, items, ct);
+        RunReviewMutationAsync(
+            workspacePath,
+            () => _reviews.SetMarksAsync(workspacePath, sessionId, kind, items, ct),
+            ct);
 
     public async Task<RevertResult> RevertChangeBlockAsync(
         string workingDirectory,

@@ -130,9 +130,11 @@ public static class ReviewPackageText
     {
         var head = ShortSha(changeSet.HeadCommit);
         var baseSha = string.IsNullOrWhiteSpace(changeSet.Base) ? null : changeSet.Base.Trim();
-        var tree = changeSet.IncludesWorktree
-            ? ", plus the working tree (uncommitted and untracked files)"
-            : ", no working tree";
+        var tree = !changeSet.IncludesWorktree
+            ? ", no working tree"
+            : changeSet.WorktreePaths.Count > 0
+                ? ", plus the working tree changes in " + string.Join(", ", changeSet.WorktreePaths)
+                : ", plus the working tree (uncommitted and untracked files)";
         if (ListsCommits(changeSet))
         {
             return "commits " + string.Join(", ", changeSet.Commits.Select(static commit => commit.Sha))
@@ -185,9 +187,25 @@ public static class ReviewPackageText
     /// </summary>
     private static string Reproducer(ReviewChangeSet changeSet)
     {
-        var suffix = changeSet.Paths.Count > 0
-            ? string.Empty
-            : "; add \"paths\" to narrow it or \"statOnly\": true for file line counts";
+        if (changeSet.WorktreePaths.Count == 0)
+        {
+            return ReproducerForScope(changeSet, includeSuffix: true);
+        }
+
+        var committed = ReproducerForScope(changeSet, includeSuffix: false);
+        var worktree = GitDiffCall("\"uncommitted\": true", changeSet.WorktreePaths);
+        return ListsCommits(changeSet)
+            ? committed + ", and " + worktree + " for the uncommitted working-tree changes in those paths"
+            : committed + " for the committed change set, and " + worktree
+                + " for the uncommitted working-tree changes in those paths";
+    }
+
+    private static string ReproducerForScope(ReviewChangeSet changeSet, bool includeSuffix)
+    {
+        var suffix = includeSuffix
+            && changeSet.Paths.Count == 0
+            ? "; add \"paths\" to narrow it or \"statOnly\": true for file line counts"
+            : string.Empty;
         if (ListsCommits(changeSet))
         {
             return GitDiffCall(changeSet, "\"commit\": \"<sha>\"")
@@ -233,11 +251,14 @@ public static class ReviewPackageText
     private static string BaseAndTo(string baseSha, string headSha) =>
         "\"base\": \"" + JsonEncodedText.Encode(baseSha).Value + "\", \"to\": \"" + JsonEncodedText.Encode(headSha).Value + "\"";
 
-    private static string GitDiffCall(ReviewChangeSet changeSet, string fields)
+    private static string GitDiffCall(ReviewChangeSet changeSet, string fields) =>
+        GitDiffCall(fields, changeSet.Paths);
+
+    private static string GitDiffCall(string fields, IReadOnlyList<string> paths)
     {
         var builder = new StringBuilder("git_diff {");
         builder.Append(fields);
-        if (changeSet.Paths.Count > 0)
+        if (paths.Count > 0)
         {
             if (fields.Length > 0)
             {
@@ -245,14 +266,14 @@ public static class ReviewPackageText
             }
 
             builder.Append("\"paths\": [");
-            for (var index = 0; index < changeSet.Paths.Count; index++)
+            for (var index = 0; index < paths.Count; index++)
             {
                 if (index > 0)
                 {
                     builder.Append(", ");
                 }
 
-                builder.Append('"').Append(JsonEncodedText.Encode(changeSet.Paths[index]).Value).Append('"');
+                builder.Append('"').Append(JsonEncodedText.Encode(paths[index]).Value).Append('"');
             }
 
             builder.Append(']');

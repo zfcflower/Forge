@@ -616,6 +616,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
             _pendingRevert = null;
             _contextMenuRowIndex = -1;
             SignalSessionIdle(previousSessionId);
+            FlushPendingSessionMessages(previousSessionId);
         }
 
         _activeLiveSession = session;

@@ -165,6 +165,35 @@ public interface ISessionStore
     Task UpdateCompactionAsync(CompactionRecord record, CancellationToken ct);
 
     /// <summary>
+    /// Settles every compaction row of the session that is still Running as interrupted, returning the rows this call
+    /// actually settled (newest first). A row another writer already completed or failed is never overwritten.
+    /// </summary>
+    async Task<IReadOnlyList<CompactionRecord>> SettleRunningCompactionsAsync(string sessionId, CancellationToken ct)
+    {
+        var rows = await GetCompactionsAsync(sessionId, ct).ConfigureAwait(false);
+        List<CompactionRecord>? settled = null;
+        for (var index = rows.Count - 1; index >= 0; index--)
+        {
+            var row = rows[index];
+            if (row.Status != CompactionStatus.Running)
+            {
+                continue;
+            }
+
+            var next = row with
+            {
+                Status = CompactionStatus.Failed,
+                Error = CompactionErrors.InterruptedMessage,
+                ErrorType = CompactionErrors.Interrupted,
+            };
+            await UpdateCompactionAsync(next, ct).ConfigureAwait(false);
+            (settled ??= []).Add(next);
+        }
+
+        return settled ?? [];
+    }
+
+    /// <summary>
     /// Moves the compaction row at <paramref name="fromSeq"/> to the next sequence in the session's stream and applies
     /// <paramref name="record"/> (whose <see cref="CompactionRecord.Seq"/> is ignored). Returns the new sequence. A pending
     /// manual compaction admitted earlier executes at its boundary after later messages, so its checkpoint must sort after them.
@@ -295,14 +324,14 @@ public interface ISessionHistoryStore
     /// <summary>
     /// Deletes the messages and compactions at or after <paramref name="fromSeq"/>, together with the turn metrics and turn
     /// checkpoints of <paramref name="fromTurn"/> and later, and the session's provider continuation, tracked background
-    /// jobs, queued inputs and staged rewind. False when the session does not exist.
+    /// jobs, queued inputs, pending synthetic deliveries and staged rewind. False when the session does not exist.
     /// </summary>
     Task<bool> DeleteFromAsync(string sessionId, long fromSeq, int fromTurn, CancellationToken ct);
 
     /// <summary>
     /// Deletes the messages and compactions at or after <paramref name="fromSeq"/>, together with the turn metrics and turn
     /// checkpoints of <paramref name="fromTurn"/> and later, without touching the session's provider continuation,
-    /// background jobs, queued inputs or staged rewind. False when the session does not exist.
+    /// background jobs, queued inputs, pending synthetic deliveries or staged rewind. False when the session does not exist.
     /// </summary>
     Task<bool> DeleteTurnAsync(string sessionId, long fromSeq, int fromTurn, CancellationToken ct);
 }

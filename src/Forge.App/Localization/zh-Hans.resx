@@ -43,19 +43,19 @@
     <value>对话</value>
   </data>
   <data name="agents.review.intro" feature="agentSettings" xml:space="preserve">
-    <value>评审是让一个独立的评审会话检查 Agent 做完的改动。下面几项互相独立：步骤评审开关决定 Agent 能否自行发起步骤评审，自动修复开关决定评审要求修改后的行为。步骤评审开关开启时，有改动的步骤要评审通过才算完成（标 done 会先提交改动，通过前不算完成）。</value>
+    <value>评审是让一个独立的评审会话检查 Agent 做完的改动。下面几项互相独立：步骤评审开关决定 Agent 能否自行发起步骤评审，自动修复开关决定评审要求修改后的行为。标记步骤 done 会直接完成它，并且只提交该步骤自己的增量改动；步骤评审是完成之后的独立状态，不会拖延步骤完成。</value>
   </data>
   <data name="agents.review.tool" feature="agentSettings" xml:space="preserve">
     <value>Agent 发起的评审</value>
   </data>
   <data name="agents.review.toolHint" feature="agentSettings" xml:space="preserve">
-    <value>开：Agent 可以自行评审步骤，并在系统提示中看到步骤评审引导；有改动的步骤要评审通过才算完成。关（默认）：不提供步骤评审字段（review.stepId）与引导，标记完成照旧直接生效；Agent 仍可按用户要求评审任意范围（分支、提交、范围、步骤、未提交），Reviewer 仍可评审分支。实时生效：空闲会话立即更新，正在运行的会话在下一轮生效。</value>
+    <value>开：Agent 可以自行评审已完成的步骤，并在系统提示中看到步骤评审引导。关（默认）：不提供步骤评审字段（review.stepId）与引导；Agent 仍可按用户要求评审任意范围（分支、提交、范围、步骤、未提交），Reviewer 仍可评审分支。实时生效：空闲会话立即更新，正在运行的会话在下一轮生效。</value>
   </data>
   <data name="agents.review.autoFix" feature="agentSettings" xml:space="preserve">
     <value>评审意见自动修复</value>
   </data>
   <data name="agents.review.autoFixHint" feature="agentSettings" xml:space="preserve">
-    <value>开：评审提出问题后，Agent 一次性修完所有问题并重新评审，直到通过（步骤评审还会受下方轮数上限约束）。关（默认）：Agent 只向你汇报评审意见并等待你的指示，不自行修改。立即生效。</value>
+    <value>开：评审要求修改后，Agent 重新打开同一个步骤，一次性修完所有问题，再次标 done 并重新评审，直到通过（步骤评审还会受下方轮数上限约束）。关（默认）：Agent 只向你汇报评审意见并等待你的指示，不自行修改。立即生效。</value>
   </data>
   <data name="agents.review.maxRounds" feature="agentSettings" xml:space="preserve">
     <value>自动修复轮数上限</value>
@@ -1888,7 +1888,7 @@
     <value>步骤提交</value>
   </data>
   <data name="git.settings.stepCommitsHint" feature="git" xml:space="preserve">
-    <value>TODO 条目标记为完成时，把工作树里所有未提交的改动提交到会话分支；提交说明取自条目的提交标题与摘要。关闭后不再自动提交。</value>
+    <value>标记 TODO 条目完成时，只提交该步骤开始后新增的改动（不会带上原有未提交改动或共享窗口的改动）；无法安全提交时改为把改动路径挂到步骤上供评审。提交标题取自条目的提交标题（缺省用步骤标题）。关闭后不再自动提交。</value>
   </data>
   <data name="git.settings.platform" feature="git" xml:space="preserve">
     <value>托管平台</value>
@@ -2385,6 +2385,9 @@
   </data>
   <data name="lifecycle.handover.busy.subAgents" feature="handover" xml:space="preserve">
     <value>有子 Agent 在运行或排队</value>
+  </data>
+  <data name="lifecycle.handover.busy.backgroundJobs" feature="handover" xml:space="preserve">
+    <value>有后台任务在运行</value>
   </data>
   <data name="lifecycle.handover.busy.queued" feature="handover" xml:space="preserve">
     <value>有排队待发的消息</value>
@@ -7935,7 +7938,7 @@
     <value>HEAD 不在分支上(游离 HEAD 或尚无提交)</value>
   </data>
   <data name="lifecycle.menu.warning.headNotOnBranch" feature="treeMenu" xml:space="preserve">
-    <value>HEAD 不在分支上:步骤提交与交接提交会失败</value>
+    <value>HEAD 不在分支上：步骤提交会落在游离 HEAD 上，交接提交可能失败</value>
   </data>
   <data name="lifecycle.menu.reason.mergeOrRebase" feature="treeMenu" xml:space="preserve">
     <value>合并或变基进行中</value>
@@ -7999,7 +8002,7 @@
     <value>游离 HEAD</value>
   </data>
   <data name="lifecycle.link.detachedWarning" feature="treeMenu" xml:space="preserve">
-    <value>{0} 处于游离 HEAD:在其中的步骤提交与交接提交会失败。仍要关联?</value>
+    <value>{0} 处于游离 HEAD：步骤提交会直接落在游离 HEAD 上，交接提交可能失败。仍要关联？</value>
   </data>
   <data name="lifecycle.link.failed" feature="treeMenu" xml:space="preserve">
     <value>关联工作区失败:{0}</value>
@@ -9503,6 +9506,9 @@
   </data>
   <data name="backend.todo.noChanges" feature="backend" xml:space="preserve">
     <value>没有可提交的改动。</value>
+  </data>
+  <data name="backend.todo.pathsAttached" feature="backend" xml:space="preserve">
+    <value>未产生提交；已将该步骤的改动路径挂到步骤上供评审。</value>
   </data>
   <data name="backend.commitFailed" feature="backend" xml:space="preserve">
     <value>提交失败：{0}</value>

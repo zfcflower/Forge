@@ -1154,6 +1154,145 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     internal float BottomDockHeightForTest => _bottomDockHeight;
 
+    /// <summary>
+    /// Drives both the queued restore and the standalone question-request path with <paramref name="messageSeq"/> and returns
+    /// the seq each created card carries, so a test can compare them with the replayed tool call's seq.
+    /// </summary>
+    internal (long QueuedSeq, long StandaloneSeq) RunQuestionCardSeqParityForTest(long messageSeq, string requestPrefix)
+    {
+        const string sessionId = "verify-question-seq-session";
+        var question = new UserQuestion(
+            "Seq",
+            "Which seq?",
+            [new UserQuestionOption("2", "assistant message seq 2")]);
+
+        _transcriptItems.Clear();
+        _transcriptRows.Reset(0);
+        _questionBindings.Clear();
+        _queuedQuestions.Clear();
+        _liveTurn = null;
+        _activeLiveSession = null;
+        _activeLiveSessionReadOnly = false;
+
+        var queuedId = requestPrefix + "_queued";
+        RememberNotifiedRequest(_notifiedQuestionRequestIds, _notifiedQuestionOrder, queuedId);
+        HandleLiveQuestionRequest(
+            sessionId,
+            new UserQuestionRequest(sessionId, "root", null, [question])
+            {
+                WorkingDirectory = TranscriptWorkspaceRoot,
+                MessageSeq = messageSeq,
+            },
+            queuedId);
+        _activeLiveSession = new SessionInfo(sessionId, TranscriptWorkspaceRoot, "Question seq", DateTimeOffset.UtcNow);
+        RestoreQueuedQuestionsForActiveSession();
+        var queuedRow = _transcriptItems.FirstOrDefault(row =>
+            row.Kind == ForgeTranscriptRowKind.QuestionCard && string.Equals(row.Id, "live_q_" + queuedId, StringComparison.Ordinal));
+
+        _transcriptItems.Clear();
+        _transcriptRows.Reset(0);
+        _questionBindings.Clear();
+        _queuedQuestions.Clear();
+
+        var standaloneId = requestPrefix + "_standalone";
+        RememberNotifiedRequest(_notifiedQuestionRequestIds, _notifiedQuestionOrder, standaloneId);
+        HandleLiveQuestionRequest(
+            sessionId,
+            new UserQuestionRequest(sessionId, "root", null, [question])
+            {
+                WorkingDirectory = TranscriptWorkspaceRoot,
+                MessageSeq = messageSeq,
+            },
+            standaloneId);
+        var standaloneRow = _transcriptItems.FirstOrDefault(row =>
+            row.Kind == ForgeTranscriptRowKind.QuestionCard && string.Equals(row.Id, "live_q_" + standaloneId, StringComparison.Ordinal));
+
+        return (queuedRow?.Seq ?? -1, standaloneRow?.Seq ?? -1);
+    }
+
+    /// <summary>
+    /// Drives a live multi-step stage card whose later step starts at the retain boundary and returns the resulting split
+    /// cards so a test can assert the boundary sits between them and the live turn keeps updating the later card.
+    /// </summary>
+    internal (
+        int StageCount,
+        int BeforeSteps,
+        int AfterSteps,
+        int BeforeStageIndex,
+        int AfterStageIndex,
+        bool KeepBetween,
+        bool LiveProcessSealed) RunLiveStageKeepBoundarySplitForTest()
+    {
+        _transcriptItems.Clear();
+        _transcriptRows.Reset(0);
+        _questionBindings.Clear();
+        _queuedQuestions.Clear();
+        _liveTurn = null;
+        _liveSubAgentByIdClearForTest();
+        var model = new ForgeConfiguredModel(
+            "verify",
+            "Verify",
+            "openai-compatible",
+            "http://127.0.0.1:9",
+            "verify-model",
+            "Verify Model",
+            null,
+            null,
+            ThinkingEffort.Off,
+            200_000,
+            true);
+        const string sessionId = "verify-stage-split-session";
+        StartLiveTurn(sessionId, model, "stage split prompt", null);
+        HandleLiveAgentEvent(new AgentUserMessagePersisted("root", 101), null);
+        HandleLiveAgentEvent(new AgentAssistantPersisted("root", 102, 0), null);
+        var firstCall = new ToolCall("call_split_1", "read", "{}");
+        HandleLiveAgentEvent(new AgentToolStarted("root", firstCall) { MessageSeq = 102 }, null);
+        HandleLiveAgentEvent(new AgentToolPersisted("root", firstCall.Id, 103), null);
+        HandleLiveAgentEvent(new AgentAssistantPersisted("root", 104, 0), null);
+        var secondCall = new ToolCall("call_split_2", "read", "{}");
+        HandleLiveAgentEvent(new AgentToolStarted("root", secondCall) { MessageSeq = 104 }, null);
+        HandleLiveAgentEvent(new AgentToolPersisted("root", secondCall.Id, 105), null);
+        HandleLiveAgentEvent(new AgentCompactionStarted("root", CompactionReason.Auto), null);
+        HandleLiveAgentEvent(
+            new AgentCompactionEnded("root", CompactionReason.Auto, "split summary")
+            {
+                KeepSeq = 104,
+            },
+            null);
+
+        var stages = _transcriptItems.Where(static row => row.Kind == ForgeTranscriptRowKind.TurnProcess).ToList();
+        var keep = _transcriptItems.FirstOrDefault(static row => row.Kind == ForgeTranscriptRowKind.KeepBoundary);
+        int IndexOf(ForgeTranscriptItem? item)
+        {
+            if (item is null)
+            {
+                return -1;
+            }
+
+            for (var i = 0; i < _transcriptItems.Count; i++)
+            {
+                if (ReferenceEquals(_transcriptItems[i], item))
+                {
+                    return i;
+                }
+            }
+
+            return -1;
+        }
+
+        var keepIndex = IndexOf(keep);
+        var beforeIndex = stages.Count > 0 ? IndexOf(stages[0]) : -1;
+        var afterIndex = stages.Count > 1 ? IndexOf(stages[1]) : -1;
+        return (
+            stages.Count,
+            stages.Count > 0 ? stages[0].Steps?.Count ?? 0 : 0,
+            stages.Count > 1 ? stages[1].Steps?.Count ?? 0 : 0,
+            stages.Count > 0 ? stages[0].StageIndex : -1,
+            stages.Count > 1 ? stages[1].StageIndex : -1,
+            keepIndex >= 0 && beforeIndex >= 0 && afterIndex >= 0 && keepIndex > beforeIndex && keepIndex < afterIndex,
+            _liveTurn?.ProcessRow is null);
+    }
+
     internal bool SeedDockedQuestionForTest()
     {
         if (_activeLiveSession is not { } session)

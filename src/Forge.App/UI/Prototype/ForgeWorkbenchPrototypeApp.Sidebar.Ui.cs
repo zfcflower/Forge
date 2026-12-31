@@ -984,18 +984,20 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             }
         }
 
-        // A parked session's row counts only while the backend still backs it: a child whose end never reached the window
-        // must not hold the render loop at 10 Hz for the rest of the process.
+        // A parked session's row counts only while the backend still backs that child: a child whose end never reached the
+        // window must not hold the render loop at 10 Hz for the rest of the process.
         foreach (var pair in _sidebarAgentStates)
         {
-            if (!(_backend?.HasLiveSubAgents(pair.Key) ?? false))
+            foreach (var agent in pair.Value)
             {
-                continue;
-            }
-
-            foreach (var live in pair.Value.Values)
-            {
-                if (live.Status == SubAgentStatus.Running)
+                if (_backend is { } backend)
+                {
+                    if (backend.LiveSubAgentStatus(pair.Key, agent.Value.ChildSessionId, agent.Key) == SubAgentStatus.Running)
+                    {
+                        return true;
+                    }
+                }
+                else if (agent.Value.Status == SubAgentStatus.Running)
                 {
                     return true;
                 }
@@ -1042,6 +1044,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             SidebarNodeKind.Session => SidebarSessionIsRunning(node),
             SidebarNodeKind.SubAgent => node.IsRunning
+                                        || (_backend?.LiveSubAgentStatus(node.AgentSessionId, node.ChildSessionId, node.AgentId)
+                                            is SubAgentStatus.Queued or SubAgentStatus.Running)
                                         || (node.ChildSessionId.Length > 0
                                             && IsSidebarLiveSessionRunning(node.ChildSessionId)),
             _ => false,
@@ -1385,26 +1389,30 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private List<string> SidebarSessionBusyReasons(string sessionId)
     {
-        var reasons = new List<string>(6);
+        var reasons = new List<string>(7);
         var running = false;
         var rewinding = false;
         var compacting = false;
         var localCommand = false;
         var subAgentsRunning = false;
+        var backgroundJobs = false;
         var queued = false;
         var interjections = false;
         if (_activeLiveSession is { } active
             && string.Equals(active.Id, sessionId, StringComparison.Ordinal))
         {
-            running = _isRunning || string.Equals(_runningLiveSessionId, sessionId, StringComparison.Ordinal);
+            running = _isRunning
+                      || string.Equals(_runningLiveSessionId, sessionId, StringComparison.Ordinal)
+                      || _backgroundTurnsRunning.ContainsKey(sessionId);
             rewinding = _pendingRevert is { } pending && string.Equals(pending.SessionId, sessionId, StringComparison.Ordinal);
             compacting = _composerCompacting;
             localCommand = _composerLocalCommandRunning;
+            queued = _composerRedirectPrompt is not null;
             for (var i = 0; i < _liveSubAgentList.Count; i++)
             {
                 var sub = _liveSubAgentList[i];
                 if (string.Equals(sub.ParentSessionId, sessionId, StringComparison.Ordinal)
-                    && sub.IsRunning)
+                    && sub.IsInFlight)
                 {
                     subAgentsRunning = true;
                     break;
@@ -1423,9 +1431,62 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 }
             }
         }
-        else if (string.Equals(_runningLiveSessionId, sessionId, StringComparison.Ordinal))
+        else
         {
-            running = true;
+            running = string.Equals(_runningLiveSessionId, sessionId, StringComparison.Ordinal)
+                      || _backgroundTurnsRunning.ContainsKey(sessionId);
+            if (_sessionUiStates.TryGetValue(sessionId, out var view))
+            {
+                running |= view.IsRunning || view.LiveTurn is { Finalized: false };
+                rewinding |= view.PendingRevert is not null;
+            }
+
+            if (_composerSessionStates.TryGetValue(sessionId, out var cached))
+            {
+                compacting |= cached.Compacting;
+                localCommand |= cached.LocalCommandRunning;
+                queued |= cached.RedirectPrompt is not null;
+                if (cached.Queue is { } queue)
+                {
+                    for (var i = 0; i < queue.Entries.Count; i++)
+                    {
+                        if (queue.Entries[i].IsInterjection)
+                        {
+                            interjections = true;
+                        }
+                        else
+                        {
+                            queued = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (_backend is { } backend)
+        {
+            running |= backend.HasActiveTurn(sessionId);
+            compacting |= backend.IsCompacting(sessionId);
+            subAgentsRunning |= backend.HasLiveSubAgents(sessionId);
+            backgroundJobs = backend.HasOutstandingBackgroundJobs(sessionId);
+        }
+
+        if (!subAgentsRunning && _sidebarAgentStates.TryGetValue(sessionId, out var agents))
+        {
+            foreach (var agent in agents)
+            {
+                if (agent.Value.Status is not (SubAgentStatus.Queued or SubAgentStatus.Running))
+                {
+                    continue;
+                }
+
+                if (_backend is null
+                    || _backend.LiveSubAgentStatus(sessionId, agent.Value.ChildSessionId, agent.Key) is not null)
+                {
+                    subAgentsRunning = true;
+                    break;
+                }
+            }
         }
 
         if (running)
@@ -1449,6 +1510,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         if (subAgentsRunning)
         {
             reasons.Add(ForgeSidebarText.BusySubAgents());
+        }
+
+        if (backgroundJobs)
+        {
+            reasons.Add(ForgeSidebarText.BusyBackgroundJobs());
         }
 
         if (queued)

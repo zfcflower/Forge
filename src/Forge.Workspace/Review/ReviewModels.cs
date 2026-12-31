@@ -15,7 +15,7 @@ public enum ReviewAuthor
 /// <summary>
 /// How much a review comment matters, shown as its weight in the review panel. The numeric values are the stored values of
 /// <c>review_comments.severity</c> and are fixed: renumbering would silently change what an already stored row means, and a
-/// value is only ever appended at the end. The step-review approval gate counts every open reviewer finding (draft or sent,
+/// value is only ever appended at the end. The step-review approval settlement counts every open reviewer finding (draft or sent,
 /// any severity); severity is presentation, not the gate.
 /// </summary>
 public enum ReviewSeverity
@@ -264,7 +264,7 @@ public sealed record NewReviewFinding
 }
 
 /// <summary>
-/// One open reviewer finding bound to a step, as the review approval gate reads it (draft or sent, any severity).
+/// One open reviewer finding bound to a step, as the review approval settlement reads it (draft or sent, any severity).
 /// <see cref="FilePath"/> is empty for a review-level comment, which is about no file; its lines are 0.
 /// </summary>
 public sealed record BlockingReviewFinding(long Id, string FilePath, int StartLine, int EndLine, ReviewSeverity Severity);

@@ -22,6 +22,20 @@ internal static class SessionHistory
         return SessionProjection.ToHistory(loaded.Entries, model, credentialId);
     }
 
+    /// <summary>
+    /// Settles every durable <see cref="CompactionStatus.Running"/> row of the session as interrupted, returning the
+    /// session's compaction rows after the settlement and the rows this call actually settled.
+    /// </summary>
+    internal static async Task<(IReadOnlyList<CompactionRecord> Compactions, IReadOnlyList<CompactionRecord> Settled)> SettleRunningCompactionsAsync(
+        ISessionStore store,
+        string sessionId,
+        CancellationToken ct)
+    {
+        var settled = await store.SettleRunningCompactionsAsync(sessionId, ct).ConfigureAwait(false);
+        var compactions = await store.GetCompactionsAsync(sessionId, ct).ConfigureAwait(false);
+        return (compactions, settled);
+    }
+
     internal static async Task<SessionHistoryLoad> LoadForResumeAsync(
         ISessionStore store,
         string sessionId,

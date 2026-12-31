@@ -421,6 +421,7 @@ public sealed class ReviewBackgroundTests : IDisposable
         Assert.Null(finding.StartLine);
         Assert.Equal(ReviewFindingSeverity.Major, finding.Severity);
         Assert.Equal("no location at all", finding.Body);
+        Assert.Equal([false], writer.RecordedSent);
         Assert.Equal(step.Id, writer.StepId);
         Assert.Equal("wd", writer.WorkedDirectory);
         Assert.Contains("findings:\n- [#401] major review-level — no location at all", delivery.Report, StringComparison.Ordinal);
@@ -491,11 +492,11 @@ public sealed class ReviewBackgroundTests : IDisposable
         reply.SetResult("```json\n{\"verdict\":\"request_changes\",\"findings\":[{\"severity\":\"major\",\"body\":\"still wrong\"}]}\n```");
         var delivery = await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
 
-        Assert.False(Assert.Single(writer.SentFlags));
+        Assert.Empty(writer.MarkedSentIds);
         Assert.Equal(ReviewVerdict.RequestChanges, ledger.Find(Session, step.Id)?.Verdict);
         Assert.Equal(StepReviewLedger.TerminalRounds, ledger.Rounds(Session, step.Id));
         Assert.Contains("Do not fix these findings on your own", delivery.Report, StringComparison.Ordinal);
-        Assert.DoesNotContain("Fix all reviewer findings", delivery.Report, StringComparison.Ordinal);
+        Assert.DoesNotContain("Set this same step back to in_progress", delivery.Report, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -531,16 +532,20 @@ public sealed class ReviewBackgroundTests : IDisposable
         await Review(Tool(scheduler, runner), step.Id, ct);
         reply.SetResult("```json\n{\"verdict\":\"request_changes\",\"findings\":[{\"severity\":\"major\",\"body\":\"still wrong\"}]}\n```");
         var first = await firstReported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
-        Assert.True(Assert.Single(writer.SentFlags));
+        await writer.WaitForSentAsync(1, ct);
+        Assert.Equal([401], writer.MarkedSentIds);
         Assert.Equal(ReviewVerdict.RequestChanges, ledger.Find(Session, step.Id)?.Verdict);
         Assert.Equal(1, ledger.Rounds(Session, step.Id));
-        Assert.Contains("Fix all reviewer findings", first.Report, StringComparison.Ordinal);
-        // The model must dispatch the re-review itself: the host no longer starts a review on its own.
-        Assert.Contains("dispatch the step review again yourself with spawn_agent", first.Report, StringComparison.Ordinal);
+        Assert.Contains("Set this same step back to in_progress", first.Report, StringComparison.Ordinal);
+        // The host automatically re-reviews the step when its fix is marked done; the worker does not dispatch it.
+        Assert.Contains("the host automatically reviews the step again", first.Report, StringComparison.Ordinal);
+        Assert.DoesNotContain("dispatch the step review again yourself", first.Report, StringComparison.Ordinal);
+        Assert.Contains("Fix package: step #" + step.Id + " \"Fix the badge\"", first.Report, StringComparison.Ordinal);
+        Assert.Contains("changed paths: src/Forge.App/UI/Controls/ForgeTranscript.cs", first.Report, StringComparison.Ordinal);
 
         await Review(Tool(scheduler, runner), step.Id, ct);
         var second = await secondReported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
-        Assert.Equal([true, false], writer.SentFlags);
+        Assert.Equal([401], writer.MarkedSentIds);
         Assert.Equal(StepReviewLedger.TerminalRounds, ledger.Rounds(Session, step.Id));
         Assert.Contains("beyond the limit", second.Report, StringComparison.Ordinal);
     }
@@ -625,17 +630,35 @@ public sealed class ReviewBackgroundTests : IDisposable
 
     private sealed class RecordingFindingWriter : IReviewFindingWriter
     {
+        private readonly List<TaskCompletionSource> sentWaiters = [];
+        private int markedSentCount;
+
         public List<NewReviewFinding> Recorded { get; } = [];
+
+        public List<bool> RecordedSent { get; } = [];
 
         public string? StepId { get; private set; }
 
         public string? WorkedDirectory { get; private set; }
 
-        public bool Sent { get; private set; }
-
-        public List<bool> SentFlags { get; } = [];
+        public List<long> MarkedSentIds { get; } = [];
 
         public string? ReviewedSha { get; private set; }
+
+        public Task WaitForSentAsync(int count, CancellationToken ct)
+        {
+            lock (sentWaiters)
+            {
+                if (markedSentCount >= count)
+                {
+                    return Task.CompletedTask;
+                }
+
+                var waiter = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                sentWaiters.Add(waiter);
+                return waiter.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+            }
+        }
 
         public Task<IReadOnlyList<RecordedReviewFinding>> RecordAsync(
             string sessionId,
@@ -646,11 +669,10 @@ public sealed class ReviewBackgroundTests : IDisposable
             bool sent,
             CancellationToken ct)
         {
+            RecordedSent.Add(sent);
             StepId = stepId;
             WorkedDirectory = workedDirectory;
             ReviewedSha = reviewedSha;
-            Sent = sent;
-            SentFlags.Add(sent);
             Recorded.AddRange(findings);
             IReadOnlyList<RecordedReviewFinding> stored = findings
                 .Select((finding, index) => new RecordedReviewFinding(
@@ -662,6 +684,23 @@ public sealed class ReviewBackgroundTests : IDisposable
                     finding.Body))
                 .ToArray();
             return Task.FromResult(stored);
+        }
+
+        public Task MarkSentAsync(IReadOnlyList<long> commentIds, CancellationToken ct)
+        {
+            lock (sentWaiters)
+            {
+                MarkedSentIds.AddRange(commentIds);
+                markedSentCount += commentIds.Count;
+                foreach (var waiter in sentWaiters)
+                {
+                    waiter.TrySetResult();
+                }
+
+                sentWaiters.Clear();
+            }
+
+            return Task.CompletedTask;
         }
     }
 
@@ -676,6 +715,8 @@ public sealed class ReviewBackgroundTests : IDisposable
             bool sent,
             CancellationToken ct) =>
             throw new InvalidOperationException(message);
+
+        public Task MarkSentAsync(IReadOnlyList<long> commentIds, CancellationToken ct) => Task.CompletedTask;
     }
 
     private sealed class RecordingConclusions : IReviewConclusionStore
@@ -703,12 +744,11 @@ public sealed class ReviewBackgroundTests : IDisposable
     }
 
     /// <summary>
-    /// Regression: reviews of different steps used to queue behind one another on a per-plan gate, so a second step's review
-    /// never started while the first reviewer was still reading. Two different steps must both start at once; only the same
-    /// step is refused (its pending mark is already taken).
+    /// ThinkRail's one-review-per-plan chain: a second step's review queues behind the reviewer already reading the same
+    /// plan, starts only once the first report finished, and the same step is refused while its pending mark is taken.
     /// </summary>
     [Fact]
-    public async Task Reviews_of_two_different_steps_start_side_by_side()
+    public async Task Reviews_of_two_different_steps_are_serialized_on_the_plan_chain()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
@@ -731,20 +771,171 @@ public sealed class ReviewBackgroundTests : IDisposable
         var tool = Tool(scheduler, new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger));
 
         var firstStarted = await Review(tool, first.Id, ct);
-        // Would block forever on the old per-plan gate: both reviewers are still waiting for the same reply.
-        var secondStarted = await Review(tool, second.Id, ct).WaitAsync(TimeSpan.FromSeconds(30), ct);
-
         Assert.False(firstStarted.IsError, firstStarted.Content);
         Assert.Contains("Review started", firstStarted.Content, StringComparison.Ordinal);
-        Assert.False(secondStarted.IsError, secondStarted.Content);
-        Assert.Contains("Review started", secondStarted.Content, StringComparison.Ordinal);
-        Assert.True(ledger.TryGetReviewPending(Session, first.Id, out _));
+
+        // Calling the tool starts synchronously up to the plan gate: its pending mark is reserved, but no second reviewer
+        // exists while the first one is still reading.
+        var secondTask = Review(tool, second.Id, ct);
+        Assert.False(secondTask.IsCompleted);
         Assert.True(ledger.TryGetReviewPending(Session, second.Id, out _));
+        Assert.Single(scheduler.Instances);
 
         reply.SetResult("```json\n{\"verdict\":\"approve\",\"summary\":\"Nothing to fix.\",\"findings\":[]}\n```");
+        var secondStarted = await secondTask.WaitAsync(TimeSpan.FromMinutes(1), ct);
+        Assert.False(secondStarted.IsError, secondStarted.Content);
+        Assert.Contains("is reading 1 file", secondStarted.Content, StringComparison.Ordinal);
         await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+
+        Assert.Equal(2, reportCount);
         Assert.False(ledger.TryGetReviewPending(Session, first.Id, out _));
         Assert.False(ledger.TryGetReviewPending(Session, second.Id, out _));
+        Assert.Equal(ReviewVerdict.Approve, ledger.Find(Session, first.Id)?.Verdict);
+        Assert.Equal(ReviewVerdict.Approve, ledger.Find(Session, second.Id)?.Verdict);
+    }
+
+    [Fact]
+    public async Task A_queued_review_yields_the_parent_slot_so_the_running_reviewer_can_finish_under_a_cap_of_one()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos-one-slot"));
+        var first = await AddReviewableStepAsync(todos, ct);
+        var second = await AddReviewableStepAsync(todos, ct);
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        var pool = new AgentSlotPool(1);
+        var parentSlot = pool.TryAcquire();
+        Assert.NotNull(parentSlot);
+        var firstReviewerEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var runnerCalls = 0;
+        var waitingRunner = scheduler.Runner;
+        // Every reviewer needs the one run slot, exactly as AgentLoop acquires it for a child run.
+        scheduler.Runner = async (instance, message, sink, token) =>
+        {
+            if (Interlocked.Increment(ref runnerCalls) == 1)
+            {
+                firstReviewerEntered.TrySetResult();
+            }
+
+            using var slot = await pool.AcquireAsync(token).ConfigureAwait(false);
+            return await waitingRunner(instance, message, sink, token).ConfigureAwait(false);
+        };
+        var ledger = new StepReviewLedger();
+        var tool = Tool(scheduler, new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger));
+        var reported = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reportCount = 0;
+        scheduler.BackgroundReports = _ =>
+        {
+            if (Interlocked.Increment(ref reportCount) == 2)
+            {
+                reported.TrySetResult();
+            }
+
+            return ValueTask.CompletedTask;
+        };
+        var yields = 0;
+        var context = new ToolContext(Session, "wd")
+        {
+            AgentId = "main",
+            AgentName = "main",
+            YieldSlot = _ =>
+            {
+                Interlocked.Increment(ref yields);
+                return (IAsyncDisposable)parentSlot.Detach(ct);
+            },
+        };
+        using var scope = AgentScope.Enter(NoOpAgentEventSink.Instance, "main", parentSlot);
+
+        var firstStarted = await tool.InvokeAsync(
+            new ToolCall("r1", SpawnAgentTool.Name, "{\"kind\":\"Reviewer\",\"task\":\"Review\",\"review\":{\"stepId\":\"" + first.Id + "\"}}"),
+            context,
+            ct);
+        Assert.False(firstStarted.IsError, firstStarted.Content);
+        await firstReviewerEntered.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+        Assert.Equal(0, yields);
+
+        // The second review queues on the plan gate; while it waits, the parent's only slot is handed back so the
+        // first reviewer can finish and release the gate (the deadlock under MaxParallel=1 without the yield).
+        reply.SetResult("```json\n{\"verdict\":\"approve\",\"summary\":\"Nothing to fix.\",\"findings\":[]}\n```");
+        var secondTask = tool.InvokeAsync(
+            new ToolCall("r2", SpawnAgentTool.Name, "{\"kind\":\"Reviewer\",\"task\":\"Review\",\"review\":{\"stepId\":\"" + second.Id + "\"}}"),
+            context,
+            ct).AsTask();
+        var secondStarted = await secondTask.WaitAsync(TimeSpan.FromMinutes(1), ct);
+        Assert.False(secondStarted.IsError, secondStarted.Content);
+        Assert.Contains("is reading", secondStarted.Content, StringComparison.Ordinal);
+        Assert.True(yields >= 1);
+
+        parentSlot.Dispose();
+        await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+        Assert.Equal(2, reportCount);
+        Assert.False(ledger.TryGetReviewPending(Session, first.Id, out _));
+        Assert.False(ledger.TryGetReviewPending(Session, second.Id, out _));
+        Assert.Equal(ReviewVerdict.Approve, ledger.Find(Session, first.Id)?.Verdict);
+        Assert.Equal(ReviewVerdict.Approve, ledger.Find(Session, second.Id)?.Verdict);
+    }
+
+    [Fact]
+    public async Task The_same_step_cannot_be_reviewed_twice_while_its_first_review_is_pending()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
+        var step = await AddReviewableStepAsync(todos, ct);
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        var ledger = new StepReviewLedger();
+        var tool = Tool(scheduler, new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger));
+
+        var first = await Review(tool, step.Id, ct);
+        var second = await Review(tool, step.Id, ct);
+
+        Assert.False(first.IsError, first.Content);
+        Assert.True(second.IsError, second.Content);
+        Assert.Contains("already has a review in flight", second.Content, StringComparison.Ordinal);
+        Assert.Single(scheduler.Instances);
+        Assert.True(ledger.TryGetReviewPending(Session, step.Id, out _));
+    }
+
+    [Fact]
+    public async Task A_commit_landing_while_the_review_runs_stays_outside_the_recorded_watermark()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
+        var step = await AddReviewableStepAsync(todos, ct);
+        const string laterSha = "2222222222222222222222222222222222222222";
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        var ledger = new StepReviewLedger();
+        var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        scheduler.BackgroundReports = report =>
+        {
+            reported.TrySetResult(report);
+            return ValueTask.CompletedTask;
+        };
+        var tool = Tool(scheduler, new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger));
+
+        var started = await Review(tool, step.Id, ct);
+        Assert.False(started.IsError, started.Content);
+        Assert.True(ledger.TryGetReviewPending(Session, step.Id, out var pending));
+        Assert.Equal(["1111111111111111111111111111111111111111"], pending.Shas);
+
+        // A new commit lands on the step while the reviewer is still reading: the pending snapshot is the watermark.
+        var updated = await todos.SetStepArtifactsAsync(
+            step.Id,
+            [new TodoArtifact(TodoArtifactKind.Commit, "1111111111111111111111111111111111111111"), new TodoArtifact(TodoArtifactKind.Commit, laterSha)],
+            laterSha,
+            null,
+            ct);
+        Assert.NotNull(updated);
+        reply.SetResult("```json\n{\"verdict\":\"approve\",\"summary\":\"Nothing to fix.\",\"findings\":[]}\n```");
+        await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+
+        var record = ledger.Find(Session, step.Id);
+        Assert.NotNull(record);
+        Assert.Equal(ReviewVerdict.Approve, record.Verdict);
+        Assert.Equal(["1111111111111111111111111111111111111111"], record.ReviewedShas);
+        Assert.Equal("1111111111111111111111111111111111111111", record.CommitId);
+        Assert.Equal([laterSha], ledger.UnreviewedShas(Session, updated!));
     }
 
     private static async Task<TodoItem> AddReviewableStepAsync(SqliteTodoStore todos, CancellationToken ct)

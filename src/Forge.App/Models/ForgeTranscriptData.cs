@@ -163,8 +163,9 @@ public sealed class ForgeQuestionPrompt
 {
     public required string RequestId { get; set; }
     public required string SessionId { get; init; }
-    public string AgentName { get; init; } = string.Empty;
     public string WorkingDirectory { get; init; } = string.Empty;
+    /// <summary>The store seq of the assistant message carrying the <c>ask_user_question</c> call; 0 when unknown.</summary>
+    public long MessageSeq { get; init; }
     public required IReadOnlyList<UserQuestion> Questions { get; init; }
 
     public int ActiveQuestionIndex { get; set; }
@@ -227,8 +228,8 @@ public sealed class ForgeQuestionPrompt
         {
             RequestId = requestId,
             SessionId = request.SessionId,
-            AgentName = request.AgentName ?? string.Empty,
             WorkingDirectory = request.WorkingDirectory,
+            MessageSeq = request.MessageSeq,
             Questions = request.Questions,
             SingleSelections = new int[count],
             MultiSelections = new List<int>[count],

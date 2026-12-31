@@ -41,6 +41,12 @@ public sealed record UserQuestionRequest(
 {
     /// <summary>The workspace root the call ran in; preview files are resolved and checked against it.</summary>
     public string WorkingDirectory { get; init; } = string.Empty;
+
+    /// <summary>
+    /// The seq the store gave the assistant message carrying the <c>ask_user_question</c> call; 0 when the host has no
+    /// store. The transcript card binds to the same seq the replayed tool call maps under.
+    /// </summary>
+    public long MessageSeq { get; init; }
 }
 
 /// <summary>Why the user wants to talk about a question before answering it.</summary>

@@ -31,8 +31,11 @@ public sealed partial class SqliteSessionStore
     }
 
     /// <summary>Deletes one claim of any kind: the work it names is gone or was given up.</summary>
-    public Task ReleaseRunClaimAsync(RunClaimKind kind, string scope, string target, CancellationToken ct = default) =>
-        EnqueueAsync(new DeleteClaimOp(kind, scope, target, ct), ct);
+    public Task ReleaseRunClaimAsync(RunClaimKind kind, string scope, string target, CancellationToken ct = default)
+    {
+        ValidateClaimKey(kind, scope, target);
+        return EnqueueAsync(new DeleteClaimOp(kind, scope, target, ct), ct);
+    }
 
     /// <summary>
     /// Sets how many restarts have resumed a claim this process owns: a relaunched background job's fresh row inherits the
@@ -45,8 +48,27 @@ public sealed partial class SqliteSessionStore
         int attempts,
         CancellationToken ct = default)
     {
+        ValidateClaimKey(kind, scope, target);
         ArgumentOutOfRangeException.ThrowIfNegative(attempts);
         return EnqueueAsync(new SetClaimAttemptsOp(kind, scope, target, attempts, ct), ct);
+    }
+
+    /// <summary>
+    /// Validates a claim key synchronously, before its op is queued: a bad key fails its own caller instead of throwing
+    /// inside the write batch, where a failure would abort every other write riding the same batch.
+    /// </summary>
+    private static void ValidateClaimKey(RunClaimKind kind, string scope, string target)
+    {
+        if (!Enum.IsDefined(kind))
+        {
+            throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown run claim kind.");
+        }
+
+        StoragePaths.SafeSegment(scope, nameof(scope));
+        if (target.Length > 0)
+        {
+            StoragePaths.SafeSegment(target, nameof(target));
+        }
     }
 
     /// <summary>Every claim the file holds, earliest started first: what a startup reads to find work left unfinished.</summary>

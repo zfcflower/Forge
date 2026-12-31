@@ -516,7 +516,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             var sub = _liveSubAgentList[i];
             if (sub.IsAutomation
-                && sub.IsRunning
+                && sub.IsInFlight
                 && (activeId.Length == 0 || string.Equals(sub.ParentSessionId, activeId, StringComparison.Ordinal)))
             {
                 result.Add(sub);
@@ -534,7 +534,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             var sub = _liveSubAgentList[i];
             if (sub.IsAutomation
-                && sub.IsRunning
+                && sub.IsInFlight
                 && (activeId.Length == 0 || string.Equals(sub.ParentSessionId, activeId, StringComparison.Ordinal)))
             {
                 count++;
@@ -546,7 +546,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private static string ResourceAgentElapsedText(ForgeLiveSubAgent sub)
     {
-        var elapsed = sub.IsRunning ? DateTimeOffset.UtcNow - sub.StartedAt : sub.Elapsed;
+        var elapsed = sub.IsInFlight ? DateTimeOffset.UtcNow - sub.StartedAt : sub.Elapsed;
         return elapsed > TimeSpan.Zero ? ForgeUsageFormatter.FormatElapsed(elapsed) : ForgeTranscriptLocalization.None;
     }
 

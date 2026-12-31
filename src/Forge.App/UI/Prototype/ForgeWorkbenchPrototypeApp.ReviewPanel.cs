@@ -1625,6 +1625,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         var sessionId = session.Id;
+        _backgroundTurnsRunning.TryAdd(sessionId, 0);
         _ = Task.Run(async () =>
         {
             var report = new RootReportText();
@@ -1656,9 +1657,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             {
                 EnqueueUiUpdate(() =>
                 {
+                    _backgroundTurnsRunning.TryRemove(sessionId, out _);
                     FinishDeliveredTurnOnUi(sessionId, outcome.Status, outcome.Reason);
                     NotifyTodoTurnCompleted(sessionId);
                     RefreshLiveSidebarTree();
+                    FlushPendingSessionMessages(sessionId);
                 });
             }
         });

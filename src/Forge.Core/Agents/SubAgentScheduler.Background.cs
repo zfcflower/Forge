@@ -715,7 +715,7 @@ public sealed partial class SubAgentScheduler
         // business, not the delivery's. While the child still has background work of its own the shaper is kept back: the interim
         // still-running report must not record an early verdict, and the wake round that finishes that work uses it instead.
         string? text = outcome.Text;
-        Func<SubAgentOutcome, ValueTask<string?>>? shapeReport = null;
+        Func<SubAgentOutcome, string, ValueTask<string?>>? shapeReport = null;
         bool deferred;
         lock (gate)
         {
@@ -740,7 +740,7 @@ public sealed partial class SubAgentScheduler
         {
             try
             {
-                text = await shapeReport(outcome).ConfigureAwait(false);
+                text = await shapeReport(outcome, instance.SessionId).ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
@@ -750,8 +750,14 @@ public sealed partial class SubAgentScheduler
             }
         }
 
-        if (text is null || BackgroundReports is not { } reports)
+        if (text is null)
         {
+            return;
+        }
+
+        if (BackgroundReports is not { } reports)
+        {
+            await NotifyReportDeliveryFailedAsync(instance.SessionId).ConfigureAwait(false);
             return;
         }
 
@@ -771,6 +777,52 @@ public sealed partial class SubAgentScheduler
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             ForgeLog.Warn("sub-agent", $"background sub-agent report failed: {exception.Message}");
+            await NotifyReportDeliveryFailedAsync(instance.SessionId).ConfigureAwait(false);
+            return;
+        }
+
+        await NotifyReportAcceptedAsync(instance.SessionId).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Raised after a background child's report has been accepted by the delivery seam (the durable outbox holds it, or the
+    /// parent already has it), with the child's session id. The ReviewRunner uses it to turn its findings from drafts into
+    /// sent comments only once the report carrying their ids is actually accepted.
+    /// </summary>
+    public Func<string, ValueTask>? ReportAccepted { get; set; }
+
+    /// <summary>
+    /// Raised when a background child's report could not be handed to the delivery seam at all, with the child's session id.
+    /// </summary>
+    public Func<string, ValueTask>? ReportDeliveryFailed { get; set; }
+
+    private async ValueTask NotifyReportAcceptedAsync(string childSessionId)
+    {
+        try
+        {
+            if (ReportAccepted is { } accepted)
+            {
+                await accepted(childSessionId).ConfigureAwait(false);
+            }
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ForgeLog.Warn("sub-agent", $"report-accepted listener of '{childSessionId}' threw: {exception.Message}");
+        }
+    }
+
+    private async ValueTask NotifyReportDeliveryFailedAsync(string childSessionId)
+    {
+        try
+        {
+            if (ReportDeliveryFailed is { } failed)
+            {
+                await failed(childSessionId).ConfigureAwait(false);
+            }
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ForgeLog.Warn("sub-agent", $"report-failed listener of '{childSessionId}' threw: {exception.Message}");
         }
     }
 

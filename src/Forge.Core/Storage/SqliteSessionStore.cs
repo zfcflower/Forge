@@ -16,7 +16,7 @@ namespace Forge.Core.Storage;
 /// The same file is the session catalog: project/worktree bindings, parent links, archive state and
 /// activity are columns of the <c>sessions</c> row, so there is no second place to keep in sync.
 /// </summary>
-public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog, ISessionLifecycleStore, ISessionHistoryStore, ISessionSearchStore, ISubAgentStateStore, IProviderSessionStore, IBackgroundJobStore, ISessionUsageStore, ISessionInboxStore, ISessionRevertStore, IRemoteDeviceStore, IMediaBlobStore, INotificationFeedStore, ITypedFormStore, IAsyncDisposable, IDisposable
+public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog, ISessionLifecycleStore, ISessionHistoryStore, ISessionSearchStore, ISubAgentStateStore, IProviderSessionStore, IBackgroundJobStore, ISessionMessageOutbox, ISessionUsageStore, ISessionInboxStore, ISessionRevertStore, IRemoteDeviceStore, IMediaBlobStore, INotificationFeedStore, ITypedFormStore, IAsyncDisposable, IDisposable
 {
     private const int WriterBatchLimit = 128;
     private const int WriterQueueCapacity = 4096;
@@ -635,6 +635,58 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
         return value is null or DBNull ? null : Convert.ToInt64(value, CultureInfo.InvariantCulture);
     }
 
+    /// <summary>
+    /// Settles the session's Running compaction rows with a status-guarded update, so a row another writer already completed
+    /// is never overwritten. Returns the rows this call actually settled, newest first.
+    /// </summary>
+    public async Task<IReadOnlyList<CompactionRecord>> SettleRunningCompactionsAsync(string sessionId, CancellationToken ct)
+    {
+        StoragePaths.SafeSegment(sessionId, nameof(sessionId));
+        await EnsureInitializedAsync().ConfigureAwait(false);
+        var running = new List<CompactionRecord>();
+        await using (var connection = await StorageDb.OpenAsync(_connectionString, ct).ConfigureAwait(false))
+        await using (var command = StorageDb.Command(
+                         connection,
+                         """
+                         SELECT session_id, seq, status, reason, summary, provider, model, keep_seq, error, usage_json,
+                                metadata_json, at, NULL, input_id, error_type, input_delivery, credential_id
+                         FROM session_compactions
+                         WHERE session_id = $id AND status = 'running'
+                         ORDER BY seq DESC
+                         """))
+        {
+            command.Parameters.AddWithValue("$id", sessionId);
+            await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                running.Add(ReadCompaction(reader, _databasePath));
+            }
+        }
+
+        if (running.Count == 0)
+        {
+            return [];
+        }
+
+        List<CompactionRecord>? settled = null;
+        foreach (var row in running)
+        {
+            if (!await EnqueueAsync(new SettleRunningCompactionOp(sessionId, row.Seq, ct), ct).ConfigureAwait(false))
+            {
+                continue;
+            }
+
+            (settled ??= []).Add(row with
+            {
+                Status = CompactionStatus.Failed,
+                Error = CompactionErrors.InterruptedMessage,
+                ErrorType = CompactionErrors.Interrupted,
+            });
+        }
+
+        return settled ?? [];
+    }
+
     /// <summary>Compaction rows of the session with fromSeq &lt;= seq &lt; beforeSeq, oldest first.</summary>
     public async Task<IReadOnlyList<CompactionRecord>> GetCompactionsAsync(
         string sessionId,
@@ -987,6 +1039,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
             await StorageSchema.EnsureAsync(connection, _databasePath, CancellationToken.None).ConfigureAwait(false);
             await StorageSchema.EnsureSubAgentStateAsync(connection, CancellationToken.None).ConfigureAwait(false);
             await StorageSchema.EnsureBackgroundJobsAsync(connection, CancellationToken.None).ConfigureAwait(false);
+            await StorageSchema.EnsureSessionMessageOutboxAsync(connection, CancellationToken.None).ConfigureAwait(false);
             await StorageSchema.EnsureToolCallCountsAsync(connection, CancellationToken.None).ConfigureAwait(false);
             await StorageSchema.EnsureRunClaimsAsync(connection, CancellationToken.None).ConfigureAwait(false);
         }
@@ -1463,6 +1516,29 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
             command.Parameters.AddWithValue("$native", (object?)record.NativeJson ?? DBNull.Value);
             command.Parameters.AddWithValue("$errorType", (object?)record.ErrorType ?? DBNull.Value);
             command.Parameters.AddWithValue("$credential", (object?)record.CredentialId ?? DBNull.Value);
+            return await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false) > 0;
+        }
+    }
+
+    private sealed class SettleRunningCompactionOp(string sessionId, long seq, CancellationToken ct) : WriteOp<bool>(ct)
+    {
+        protected override async ValueTask<bool> ExecuteAsync(
+            SqliteConnection connection,
+            SqliteTransaction transaction,
+            SeqAllocator sequences)
+        {
+            _ = sequences;
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = """
+                UPDATE session_compactions
+                SET status = 'failed', error = $error, error_type = $errorType
+                WHERE session_id = $id AND seq = $seq AND status = 'running'
+                """;
+            command.Parameters.AddWithValue("$id", sessionId);
+            command.Parameters.AddWithValue("$seq", seq);
+            command.Parameters.AddWithValue("$error", CompactionErrors.InterruptedMessage);
+            command.Parameters.AddWithValue("$errorType", CompactionErrors.Interrupted);
             return await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false) > 0;
         }
     }

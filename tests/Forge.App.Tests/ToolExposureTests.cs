@@ -164,6 +164,14 @@ public sealed class ToolExposureTests
         Assert.DoesNotContain("spawn_agent", child.Definitions.Select(static tool => tool.Name));
         Assert.False(child.TryGet("subagent", out _));
         Assert.Equal(["read"], child.Definitions.Select(static tool => tool.Name));
+
+        var childWithQuestionAllowed = registry.Select(
+            ToolPermissions.FromAllowList(["read", "ask_user_question"]),
+            new ModelSettings("m"),
+            canSpawn: false,
+            isRoot: false);
+        Assert.DoesNotContain("ask_user_question", childWithQuestionAllowed.Definitions.Select(static tool => tool.Name));
+        Assert.False(childWithQuestionAllowed.TryGet("ask_user_question", out _));
     }
 
     [Fact]

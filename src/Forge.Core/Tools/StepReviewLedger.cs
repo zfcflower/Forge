@@ -60,8 +60,8 @@ public sealed record StepReviewRecord(
 /// </summary>
 public sealed record StepReviewEntry(string StepId, StepReviewRecord? Record, int Rounds, int BlockedRounds = 0);
 
-/// <summary>One review that is running and has not reported yet.</summary>
-public sealed record StepReviewPending();
+/// <summary>One review that is running and has not reported yet, with the step's commit shas at review start.</summary>
+public sealed record StepReviewPending(IReadOnlyList<string> Shas);
 
 /// <summary>
 /// Where a <see cref="StepReviewLedger"/> keeps its entries across host restarts. Implementations may throw; the ledger
@@ -81,8 +81,9 @@ public interface IStepReviewStore
 
 /// <summary>
 /// The review verdicts of one host, keyed by session and step. The review pipeline starts a review in the background, reserves
-/// a pending mark through <see cref="TryReserveReviewPending"/> while it runs, records its verdict when it ends, and a step
-/// that leaves done forgets its entry, so its fix has to be reviewed again. Memory is the authority while the host runs. With a <see cref="IStepReviewStore"/>
+/// a pending mark through <see cref="TryReserveReviewPending"/> while it runs, and records its verdict when it ends; the
+/// verdict is a post-completion state of the step and never decides completion itself. A path-list fallback drops the
+/// verdict and watermark while keeping the auto-fix rounds and blocked-approval counts. Memory is the authority while the host runs. With a <see cref="IStepReviewStore"/>
 /// every change is also written behind, in order, and <see cref="EnsureLoadedAsync"/> brings a session's stored entries in
 /// before they are read, so a restarted host keeps its verdicts; without one a restart knows none and every step is reviewed
 /// once more, which is the safe side. Reviews in flight are memory only - a run does not outlive the process that drives it.
@@ -100,6 +101,7 @@ public sealed class StepReviewLedger
     private readonly ConcurrentDictionary<(string SessionId, string StepId), int> rounds = new();
     private readonly ConcurrentDictionary<(string SessionId, string StepId), int> blocked = new();
     private readonly ConcurrentDictionary<(string SessionId, string StepId, string Token), StepReviewPending> pending = new();
+    private readonly Dictionary<(string SessionId, string StepId), List<TaskCompletionSource>> pendingWaiters = new();
     private readonly IStepReviewStore? store;
     private readonly Dictionary<string, Task> loads = new(StringComparer.Ordinal);
     private readonly HashSet<(string SessionId, string StepId)> touched = [];
@@ -257,35 +259,85 @@ public sealed class StepReviewLedger
         // The memory change and the queued write happen under one lock, so the database sees the same order as memory.
         lock (chainLock)
         {
-            records.TryGetValue((sessionId, stepId), out var previous);
-            var mergedShas = MergeReviewedShas(previous?.ReviewedShas, reviewedShas, normalizedCommit);
-            var record = new StepReviewRecord(
-                verdict,
-                normalizedCommit,
-                DateTimeOffset.UtcNow,
-                mergedShas);
-            records[(sessionId, stepId)] = record;
-            int count;
-            if (verdict == ReviewVerdict.Approve)
+            RecordLocked(sessionId, stepId, verdict, normalizedCommit, reviewedShas, out _);
+        }
+    }
+
+    /// <summary>
+    /// Atomically completes the pending mark of one review and records its verdict: the mark must still be active, so a
+    /// review invalidated while its report was being shaped (a path-list fallback dropped the step's verdict, or the step
+    /// was forgotten) cannot write its stale verdict back.
+    /// </summary>
+    public bool TryRecordReview(
+        string sessionId,
+        string stepId,
+        string token,
+        ReviewVerdict verdict,
+        string? commitId,
+        IReadOnlyList<string>? reviewedShas,
+        out int rounds)
+    {
+        rounds = 0;
+        if (!IsUsable(sessionId) || !IsUsable(stepId) || !IsUsable(token))
+        {
+            return false;
+        }
+
+        var normalizedCommit = string.IsNullOrWhiteSpace(commitId) ? null : commitId.Trim();
+        List<TaskCompletionSource>? waiters;
+        lock (chainLock)
+        {
+            if (!pending.TryRemove((sessionId, stepId, token), out _))
             {
-                rounds.TryRemove((sessionId, stepId), out _);
-                blocked.TryRemove((sessionId, stepId), out _);
-                count = 0;
-            }
-            else if (rounds.TryGetValue((sessionId, stepId), out var existing) && existing == TerminalRounds)
-            {
-                // Auto-fix was already stopped for this verdict history; a later manual review must not silently reopen
-                // the automatic loop. Only an approval clears the terminal state.
-                count = TerminalRounds;
-            }
-            else
-            {
-                count = rounds.AddOrUpdate((sessionId, stepId), 1, static (_, existing) => existing + 1);
+                return false;
             }
 
-            blocked.TryGetValue((sessionId, stepId), out var blockedCount);
-            PersistLocked(sessionId, stepId, new StepReviewEntry(stepId, record, count, blockedCount));
+            waiters = FinishPendingLocked(sessionId, stepId);
+            RecordLocked(sessionId, stepId, verdict, normalizedCommit, reviewedShas, out rounds);
         }
+
+        OnReviewingChanged(sessionId);
+        CompleteWaiters(waiters);
+        return true;
+    }
+
+    private void RecordLocked(
+        string sessionId,
+        string stepId,
+        ReviewVerdict verdict,
+        string? normalizedCommit,
+        IReadOnlyList<string>? reviewedShas,
+        out int rounds)
+    {
+        records.TryGetValue((sessionId, stepId), out var previous);
+        var mergedShas = MergeReviewedShas(previous?.ReviewedShas, reviewedShas, normalizedCommit);
+        var record = new StepReviewRecord(
+            verdict,
+            normalizedCommit,
+            DateTimeOffset.UtcNow,
+            mergedShas);
+        records[(sessionId, stepId)] = record;
+        int count;
+        if (verdict == ReviewVerdict.Approve)
+        {
+            this.rounds.TryRemove((sessionId, stepId), out _);
+            blocked.TryRemove((sessionId, stepId), out _);
+            count = 0;
+        }
+        else if (this.rounds.TryGetValue((sessionId, stepId), out var existing) && existing == TerminalRounds)
+        {
+            // Auto-fix was already stopped for this verdict history; a later manual review must not silently reopen
+            // the automatic loop. Only an approval clears the terminal state.
+            count = TerminalRounds;
+        }
+        else
+        {
+            count = this.rounds.AddOrUpdate((sessionId, stepId), 1, static (_, existing) => existing + 1);
+        }
+
+        blocked.TryGetValue((sessionId, stepId), out var blockedCount);
+        PersistLocked(sessionId, stepId, new StepReviewEntry(stepId, record, count, blockedCount));
+        rounds = count;
     }
 
     /// <summary>
@@ -425,6 +477,34 @@ public sealed class StepReviewLedger
         }
     }
 
+    /// <summary>
+    /// Whether a completed step awaits the automatic next review of a delivered auto-fix round: the step has live fix
+    /// rounds and either its last verdict was dropped by the path-list fallback (record gone, rounds kept) or it still reads
+    /// request changes over a commit the previous review never saw. Terminal or approving histories never trigger.
+    /// </summary>
+    public bool CanAutoRereview(string sessionId, TodoItem step)
+    {
+        ArgumentNullException.ThrowIfNull(step);
+        if (!IsUsable(sessionId) || !IsUsable(step.Id))
+        {
+            return false;
+        }
+
+        var rounds = Rounds(sessionId, step.Id);
+        if (rounds <= 0)
+        {
+            return false;
+        }
+
+        var record = Find(sessionId, step.Id);
+        if (record is null)
+        {
+            return true;
+        }
+
+        return record.Verdict == ReviewVerdict.RequestChanges && UnreviewedShas(sessionId, step).Count > 0;
+    }
+
     /// <summary>How many approving reports this step had blocked by open findings since it was last approved or forgotten.</summary>
     public int BlockedRounds(string sessionId, string stepId) =>
         IsUsable(sessionId) && IsUsable(stepId) && blocked.TryGetValue((sessionId, stepId), out var count) ? count : 0;
@@ -437,22 +517,100 @@ public sealed class StepReviewLedger
             return;
         }
 
-        if (pending.TryRemove((sessionId, stepId, token), out _))
+        var removed = false;
+        List<TaskCompletionSource>? waiters;
+        lock (chainLock)
+        {
+            removed = pending.TryRemove((sessionId, stepId, token), out _);
+            waiters = removed ? FinishPendingLocked(sessionId, stepId) : null;
+        }
+
+        if (removed)
         {
             OnReviewingChanged(sessionId);
+            CompleteWaiters(waiters);
         }
+    }
+
+    /// <summary>
+    /// Waits until no review of the step is pending any more, so a caller that found one in flight can re-evaluate the
+    /// step against the verdict that review records. Returns at once when nothing is pending.
+    /// </summary>
+    public async Task WaitForReviewPendingClearedAsync(string sessionId, string stepId, CancellationToken ct)
+    {
+        if (!IsUsable(sessionId) || !IsUsable(stepId))
+        {
+            return;
+        }
+
+        Task wait;
+        lock (chainLock)
+        {
+            if (!HasPendingLocked(sessionId, stepId))
+            {
+                return;
+            }
+
+            var key = (sessionId, stepId);
+            if (!pendingWaiters.TryGetValue(key, out var list))
+            {
+                list = [];
+                pendingWaiters[key] = list;
+            }
+
+            var waiter = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            list.Add(waiter);
+            wait = waiter.Task;
+        }
+
+        await wait.WaitAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The start-time record of one specific running review, when this token still owns it.</summary>
+    public bool TryPeekReviewPending(string sessionId, string stepId, string token, out StepReviewPending pendingRecord)
+    {
+        pendingRecord = new StepReviewPending([]);
+        if (!IsUsable(sessionId) || !IsUsable(stepId) || !IsUsable(token))
+        {
+            return false;
+        }
+
+        if (!pending.TryGetValue((sessionId, stepId, token), out var found))
+        {
+            return false;
+        }
+
+        pendingRecord = found;
+        return true;
     }
 
     /// <summary>
     /// Atomically reserves the pending review slot for <paramref name="sessionId"/> / <paramref name="stepId"/> before any
     /// async git work runs, preventing concurrent reviews of the same step from passing a racy check-then-act window.
-    /// Returns false when another review of that step is already pending.
+    /// <paramref name="startShas"/> is the step's commit list when the review started: the watermark an agent verdict
+    /// records, so a commit landing while the reviewer reads stays an unreviewed delta. Returns false when another review
+    /// of that step is already pending.
     /// </summary>
-    public bool TryReserveReviewPending(string sessionId, string stepId, string token)
+    public bool TryReserveReviewPending(
+        string sessionId,
+        string stepId,
+        string token,
+        IReadOnlyList<string> startShas)
     {
         if (!IsUsable(sessionId) || !IsUsable(stepId) || !IsUsable(token))
         {
             return false;
+        }
+
+        ArgumentNullException.ThrowIfNull(startShas);
+        var shas = new List<string>(startShas.Count);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var sha in startShas)
+        {
+            if (!string.IsNullOrWhiteSpace(sha) && seen.Add(sha.Trim()))
+            {
+                shas.Add(sha.Trim());
+            }
         }
 
         lock (chainLock)
@@ -466,7 +624,7 @@ public sealed class StepReviewLedger
                 }
             }
 
-            pending[(sessionId, stepId, token)] = new StepReviewPending();
+            pending[(sessionId, stepId, token)] = new StepReviewPending(shas);
         }
 
         OnReviewingChanged(sessionId);
@@ -474,25 +632,33 @@ public sealed class StepReviewLedger
     }
 
     /// <summary>
-    /// The mark-drop a finished review uses: it removes the mark and says whether it was still there. A review whose mark is
-    /// gone has lost the right to record its verdict - the step was forgotten (it left done, was reopened or removed) while the
-    /// review was still reading, and the work has to be reviewed again. Without this a late report puts an approve back under a
-    /// verdict the step no longer owns.
+    /// The mark-drop a finished review uses: it removes the mark and hands back the pending record (with the start-time
+    /// watermark) when it was still there. A review whose mark is gone has lost the right to record its verdict - the step
+    /// was forgotten (it was removed) while the review was still reading, and the work has to be reviewed again.
     /// </summary>
-    public bool TryCompleteReview(string sessionId, string stepId, string token)
+    public bool TryCompleteReview(string sessionId, string stepId, string token, out StepReviewPending pendingRecord)
     {
+        pendingRecord = new StepReviewPending([]);
         if (!IsUsable(sessionId) || !IsUsable(stepId) || !IsUsable(token))
         {
             return false;
         }
 
-        var removed = pending.TryRemove((sessionId, stepId, token), out _);
-        if (removed)
+        List<TaskCompletionSource>? waiters;
+        lock (chainLock)
         {
-            OnReviewingChanged(sessionId);
+            if (!pending.TryRemove((sessionId, stepId, token), out var removed))
+            {
+                return false;
+            }
+
+            pendingRecord = removed;
+            waiters = FinishPendingLocked(sessionId, stepId);
         }
 
-        return removed;
+        OnReviewingChanged(sessionId);
+        CompleteWaiters(waiters);
+        return true;
     }
 
     /// <summary>Every step of <paramref name="sessionId"/> that currently has a review in flight (including one reserved and still reading its change set).</summary>
@@ -523,7 +689,7 @@ public sealed class StepReviewLedger
     /// </summary>
     public bool TryGetReviewPending(string sessionId, string stepId, out StepReviewPending running)
     {
-        running = new StepReviewPending();
+        running = new StepReviewPending([]);
         if (!IsUsable(sessionId) || !IsUsable(stepId))
         {
             return false;
@@ -541,7 +707,95 @@ public sealed class StepReviewLedger
         return false;
     }
 
-    /// <summary>Drops the verdict of one step, so it needs another review before it can be done again.</summary>
+    private bool HasPendingLocked(string sessionId, string stepId)
+    {
+        foreach (var key in pending.Keys)
+        {
+            if (string.Equals(key.SessionId, sessionId, StringComparison.Ordinal)
+                && string.Equals(key.StepId, stepId, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private List<TaskCompletionSource>? FinishPendingLocked(string sessionId, string stepId)
+    {
+        if (HasPendingLocked(sessionId, stepId))
+        {
+            return null;
+        }
+
+        return pendingWaiters.Remove((sessionId, stepId), out var waiters) ? waiters : null;
+    }
+
+    private static void CompleteWaiters(List<TaskCompletionSource>? waiters)
+    {
+        if (waiters is null)
+        {
+            return;
+        }
+
+        for (var index = 0; index < waiters.Count; index++)
+        {
+            waiters[index].TrySetResult();
+        }
+    }
+
+    /// <summary>
+    /// Drops a step's verdict, watermark and any in-flight review mark while keeping its auto-fix round count and
+    /// blocked-approval count: what a path-list fallback needs, because a live path delta cannot be watermarked by commit
+    /// shas and a late report for the superseded revision must not record a verdict either.
+    /// </summary>
+    public void DropVerdict(string sessionId, string stepId)
+    {
+        if (!IsUsable(sessionId) || !IsUsable(stepId))
+        {
+            return;
+        }
+
+        var clearedPending = false;
+        List<TaskCompletionSource>? waiters;
+        lock (chainLock)
+        {
+            var key = (sessionId, stepId);
+            var changed = records.TryRemove(key, out _);
+            foreach (var pendingKey in pending.Keys)
+            {
+                if (string.Equals(pendingKey.SessionId, sessionId, StringComparison.Ordinal)
+                    && string.Equals(pendingKey.StepId, stepId, StringComparison.Ordinal))
+                {
+                    clearedPending |= pending.TryRemove(pendingKey, out _);
+                }
+            }
+
+            waiters = clearedPending ? FinishPendingLocked(sessionId, stepId) : null;
+            if (!changed && !clearedPending)
+            {
+                return;
+            }
+
+            touched.Add(key);
+            rounds.TryGetValue(key, out var stepRounds);
+            blocked.TryGetValue(key, out var blockedRounds);
+            PersistLocked(
+                sessionId,
+                stepId,
+                stepRounds == 0 && blockedRounds == 0
+                    ? null
+                    : new StepReviewEntry(stepId, null, stepRounds, blockedRounds));
+        }
+
+        if (clearedPending)
+        {
+            OnReviewingChanged(sessionId);
+            CompleteWaiters(waiters);
+        }
+    }
+
+    /// <summary>Drops every review record of one removed step, including its in-flight mark, rounds and blocked count.</summary>
     public void Forget(string sessionId, string stepId)
     {
         if (!IsUsable(sessionId) || !IsUsable(stepId))
@@ -550,6 +804,7 @@ public sealed class StepReviewLedger
         }
 
         var clearedPending = false;
+        List<TaskCompletionSource>? waiters;
         lock (chainLock)
         {
             records.TryRemove((sessionId, stepId), out _);
@@ -558,25 +813,27 @@ public sealed class StepReviewLedger
             foreach (var key in pending.Keys)
             {
                 // A running review of a step that was forgotten reports into nothing: its verdict is not that step's business
-                // any more, and the mark would otherwise refuse the step's next completion forever.
+                // any more, and the mark would otherwise refuse the step's next review forever.
                 if (string.Equals(key.SessionId, sessionId, StringComparison.Ordinal) && string.Equals(key.StepId, stepId, StringComparison.Ordinal))
                 {
                     clearedPending |= pending.TryRemove(key, out _);
                 }
             }
 
+            waiters = clearedPending ? FinishPendingLocked(sessionId, stepId) : null;
             PersistLocked(sessionId, stepId, null);
         }
 
         if (clearedPending)
         {
             OnReviewingChanged(sessionId);
+            CompleteWaiters(waiters);
         }
     }
 
     /// <summary>
-    /// The last recorded verdict of that step, or null when it has none: never reviewed in this host, forgotten after the
-    /// step left done, or a restarted host.
+    /// The last recorded verdict of that step, or null when it has none: never reviewed in this host, dropped by a
+    /// path-list fallback, removed with the step, or a restarted host without a store.
     /// </summary>
     public StepReviewRecord? Find(string sessionId, string stepId)
     {

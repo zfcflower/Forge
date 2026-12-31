@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using Forge.Abstractions;
 using Forge.Core.Agents;
-using Forge.RunCodeHost;
 using Sdk = Forge.Plugin.Sdk;
 
 namespace Forge.App.Backend;
@@ -100,9 +99,8 @@ internal sealed record ForgeCodeModeSettings(
 /// </summary>
 internal static class ForgeCodeModeTools
 {
-    private static readonly FrozenSet<string> NotCallable = FrozenSet.Create(
-        StringComparer.Ordinal,
-        [.. RunCodeDescription.NeverCallable, "mcp_tool_search", "extension"]);
+    private static readonly FrozenSet<string> NotCallable =
+        ScriptToolBoundary.NeverCallable.ToFrozenSet(StringComparer.Ordinal);
 
     public static List<ITool> Collect(IReadOnlyList<ITool> tools)
     {

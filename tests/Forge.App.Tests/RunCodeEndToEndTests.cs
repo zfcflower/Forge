@@ -164,6 +164,48 @@ public sealed class RunCodeEndToEndTests : IDisposable
         Assert.StartsWith("The script was not run:", result.Content, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("0.5")]
+    [InlineData("1.5")]
+    [InlineData("0")]
+    [InlineData("-1")]
+    public async Task A_timeout_that_is_not_a_positive_whole_number_is_refused_before_the_script_runs(string timeoutSeconds)
+    {
+        await using var host = new RunCodeTestHost(workspace);
+        var tool = host.CreateTool(new Registry());
+
+        var result = await tool.InvokeAsync(
+            new ToolCall("call-1", "run_code", $$"""{"code":"return 1;","timeoutSeconds":{{timeoutSeconds}}}"""),
+            new ToolContext("session", workspace),
+            CancellationToken.None);
+
+        Assert.True(result.IsError);
+        Assert.Equal("'timeoutSeconds' must be a positive whole number.", result.Content);
+        Assert.Null(result.Footer);
+    }
+
+    [Fact]
+    public async Task A_boundary_tool_held_by_the_agent_is_not_callable_from_a_script()
+    {
+        var extension = new RecordingTool("extension", ToolSideEffect.Write, _ => "created");
+        var registry = new Registry(extension);
+        await using var host = new RunCodeTestHost(workspace);
+
+        var result = await InvokeAsync(
+            host,
+            registry,
+            registry,
+            """
+            var answer = await Tools.CallExternalAsync("extension", new { });
+            return answer.Error;
+            """);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Contains("Unknown tool 'extension'.", result.Content, StringComparison.Ordinal);
+        Assert.Empty(extension.Calls);
+        Assert.Null(result.Footer);
+    }
+
     [Fact]
     public async Task A_call_the_budget_cut_off_is_still_named_with_why_it_ended()
     {

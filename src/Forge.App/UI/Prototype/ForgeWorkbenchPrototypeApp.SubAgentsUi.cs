@@ -81,11 +81,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             OnRejectRow: SubAgentRejectRowCommand,
             OnApproveGrantDirectoryRow: SubAgentApproveGrantDirectoryRowCommand,
             OnToggleApprovalArguments: SubAgentToggleApprovalArgumentsCommand,
-            OnSelectQuestionOption: SubAgentSelectQuestionOptionCommand,
-            OnSubmitQuestion: SubAgentSubmitQuestionCommand,
-            OnToggleQuestionReceipt: SubAgentToggleQuestionReceiptCommand,
-            OnToggleQuestionOptions: SubAgentToggleQuestionOptionsCommand,
-            OnQuestionToggleDock: OpenDockedQuestionCommand,
             OnToggleCompaction: SubAgentToggleCompactionCommand,
             OnOpenTurnCluster: SubAgentPackOpenClusterCommand,
             OnDrillClusterStep: SubAgentPackDrillClusterStepCommand,
@@ -94,11 +89,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             OnRevertUserRow: SubAgentIgnoreIntCommand,
             OnRetryTurn: SubAgentIgnoreIntCommand,
             OnResumeTurn: SubAgentIgnoreIntCommand,
-            OnQuestionToggleMulti: SubAgentToggleQuestionMultiCommand,
-            OnQuestionDecline: SubAgentDeclineQuestionCommand,
             OnCancelBackgroundJob: SubAgentCancelBackgroundJobCommand,
             OnOpenNoticeTarget: SubAgentOpenNoticeTargetCommand,
-            OnSelectQuestionQuestion: SubAgentSelectQuestionCommand,
             OnToggleNarration: SubAgentToggleNarrationCommand,
             OnLoadImage: LoadTranscriptMarkdownImage,
             OnOpenPath: OpenTranscriptPathCommand,
@@ -309,7 +301,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
                 using (ui.Row().Gap(6f).ItemsCenter().KeepSize())
                 {
-                    ui.Box().Size(7f).Radius(3.5f).Fill(sub.IsRunning ? p.BrandAction : p.TextMuted);
+                    ui.Box().Size(7f).Radius(3.5f).Fill(sub.IsInFlight ? p.BrandAction : p.TextMuted);
                     ui.Text(sub.StatusText)
                         .FontSize(ForgeMetrics.FontSizeBase)
                         .TextColor(p.TextSecondary);
@@ -517,7 +509,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         var agentId = !string.IsNullOrEmpty(node.AgentId) ? node.AgentId : child.Id;
-        var task = child.Task ?? node.FullTitle;
+        var task = child.Task ?? string.Empty;
         var sub = new ForgeLiveSubAgent
         {
             ParentSessionId = node.AgentSessionId,
@@ -1185,25 +1177,58 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         var plan = ForgeTranscriptMapper.PlanCompactionBoundary(sub.Items, promoteNewestCompleted);
-        var insertAt = plan.InsertBeforeIndex;
-        for (var i = plan.KeepBoundaryIndices.Length - 1; i >= 0; i--)
-        {
-            var index = plan.KeepBoundaryIndices[i];
-            sub.Items.RemoveAt(index);
-            sub.Rows.Remove(index, 1);
-            ShiftSubAgentRowIndicesForRemove(sub, index, 1);
-            if (insertAt is { } at && index < at)
+        ForgeTranscriptItem? splitSource = null;
+        ForgeTranscriptItem? splitBefore = null;
+        ForgeTranscriptItem? splitAfter = null;
+        var splitStep = -1;
+        ForgeTranscriptMapper.ApplyCompactionBoundaryPlan(
+            plan,
+            index => sub.Items.RemoveAt(index),
+            index =>
             {
-                insertAt = at - 1;
-            }
-        }
+                sub.Rows.Remove(index, 1);
+                ShiftSubAgentRowIndicesForRemove(sub, index, 1);
+            },
+            (index, row) => sub.Items.Insert(index, row),
+            index =>
+            {
+                sub.Rows.Insert(index, 1);
+                ShiftSubAgentRowIndicesForInsert(sub, index, 1);
+            },
+            (index, stepIndex) =>
+            {
+                var source = sub.Items[index];
+                if (source.Kind != ForgeTranscriptRowKind.TurnProcess || source.Steps is not { } steps ||
+                    stepIndex <= 0 || stepIndex >= steps.Count)
+                {
+                    return;
+                }
 
-        if (insertAt is { } target && plan.KeepSeq is { } seq)
+                var (before, after) = ForgeTranscriptMapper.SplitStageRow(source, stepIndex);
+                splitSource = source;
+                splitBefore = before;
+                splitAfter = after;
+                splitStep = stepIndex;
+                sub.Items[index] = before;
+                sub.Items.Insert(index + 1, after);
+            },
+            index =>
+            {
+                sub.Rows.Insert(index, 1);
+                ShiftSubAgentRowIndicesForInsert(sub, index, 1);
+            });
+
+        if (splitSource is not null)
         {
-            var index = Math.Clamp(target, 0, sub.Items.Count);
-            sub.Items.Insert(index, ForgeTranscriptMapper.BuildKeepBoundary(seq));
-            sub.Rows.Insert(index, 1);
-            ShiftSubAgentRowIndicesForInsert(sub, index, 1);
+            if (sub.Turn is { } turn)
+            {
+                UpdateLiveTurnAfterStageSplit(turn, splitSource, splitBefore!, splitAfter!, splitStep);
+            }
+
+            if (sub.LastTurn is { } last && !ReferenceEquals(last, sub.Turn))
+            {
+                UpdateLiveTurnAfterStageSplit(last, splitSource, splitBefore!, splitAfter!, splitStep);
+            }
         }
     }
 
@@ -1213,15 +1238,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         if (!ReferenceEquals(sub.LastTurn, sub.Turn))
         {
             Shift(sub.LastTurn);
-        }
-
-        for (var i = 0; i < _questionBindings.Count; i++)
-        {
-            var binding = _questionBindings[i];
-            if (ReferenceEquals(binding.Owner, sub) && binding.RowIndex >= 0)
-            {
-                binding.RowIndex = map(binding.RowIndex);
-            }
         }
 
         foreach (var key in _backgroundJobRows.Keys.ToArray())
@@ -1249,13 +1265,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             if (turn.FootnoteRowIndex >= 0) turn.FootnoteRowIndex = map(turn.FootnoteRowIndex);
             if (turn.DividerRowIndex >= 0) turn.DividerRowIndex = map(turn.DividerRowIndex);
             if (turn.ActiveCompactionRowIndex >= 0) turn.ActiveCompactionRowIndex = map(turn.ActiveCompactionRowIndex);
-            for (var i = 0; i < turn.AllSteps.Count; i++)
-            {
-                if (turn.AllSteps[i].QuestionRowIndex >= 0)
-                {
-                    turn.AllSteps[i].QuestionRowIndex = map(turn.AllSteps[i].QuestionRowIndex);
-                }
-            }
         }
     }
 
@@ -1401,7 +1410,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         var sub = _liveSubAgentList[index];
-        if (!sub.IsRunning)
+        if (!sub.IsInFlight)
         {
             sub.IsReadOnly = true;
         }

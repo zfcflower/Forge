@@ -295,10 +295,24 @@ internal sealed partial class ForgeBackendService
         }
     }
 
-    private bool IsSubAgentPooled(string parentSessionId, string agentId) =>
-        !string.IsNullOrEmpty(parentSessionId)
-        && _hostBySession.TryGetValue(parentSessionId, out var host)
-        && host.IsSubAgentResumable(agentId);
+    private bool IsSubAgentPooled(string parentSessionId, string agentId)
+    {
+        if (string.IsNullOrEmpty(parentSessionId))
+        {
+            return false;
+        }
+
+        var hosts = HostsForSession(parentSessionId);
+        for (var i = 0; i < hosts.Length; i++)
+        {
+            if (hosts[i].IsSubAgentResumable(agentId))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private void TrimFinishedSubAgentMetricStatesLocked()
     {

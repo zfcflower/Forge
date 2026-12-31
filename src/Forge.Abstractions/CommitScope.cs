@@ -52,8 +52,8 @@ public sealed record SessionCommitScope(
 
 /// <summary>
 /// The one place that answers "where may this session commit, and over which paths". Implemented by the app over its session
-/// store, its turn checkpoints and git; the git tools of <c>Forge.Workspace</c> and the app's step committer both read the
-/// answer, so a commit and the gate that guards it can never disagree about the session's own changes.
+/// store, its turn checkpoints and git; the git commit tool and the review change-set source read the answer, so a commit
+/// and the gate that guards it can never disagree about the session's own changes.
 /// </summary>
 public interface ISessionCommitScopeSource
 {

@@ -235,6 +235,7 @@ internal static partial class StorageSchema
         ("todos", ["id"], ["updated_at"]),
         ("sub_agent_state", ["session_id"], ["finished_at"]),
         ("background_jobs", ["owner_session_id", "id"], ["started_at"]),
+        ("session_message_outbox", ["id"], ["created_at"]),
         ("run_claims", ["kind", "scope", "target"], ["started_at"]),
         ("ui_state", ["key"], ["updated_at"]),
         ("turn_checkpoints", ["session_id", "turn"], ["started_at", "ended_at"]),
@@ -418,6 +419,25 @@ internal static partial class StorageSchema
         await EnsureColumnAsync(connection, "background_jobs", "working_directory", "TEXT NOT NULL DEFAULT ''", ct).ConfigureAwait(false);
         await EnsureColumnAsync(connection, "background_jobs", "arguments_json", "TEXT NULL", ct).ConfigureAwait(false);
         await EnsureOwnedTimestampsAsync(connection, "background_jobs", ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Creates the durable synthetic-message outbox table when the file does not have it yet (a side table, not a ladder step).</summary>
+    public static async Task EnsureSessionMessageOutboxAsync(SqliteConnection connection, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            CREATE TABLE IF NOT EXISTS session_message_outbox (
+                id              TEXT PRIMARY KEY,
+                session_id      TEXT NOT NULL,
+                from_session_id TEXT NULL,
+                message_json    TEXT NOT NULL,
+                created_at      TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS ix_session_message_outbox_session ON session_message_outbox (session_id, created_at);
+            """;
+        await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        await EnsureOwnedTimestampsAsync(connection, "session_message_outbox", ct).ConfigureAwait(false);
     }
 
     /// <summary>

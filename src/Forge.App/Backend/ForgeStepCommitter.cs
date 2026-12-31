@@ -1,182 +1,731 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
-using System.Text;
 using Forge.Abstractions;
 using Forge.Logging;
 using Forge.Workspace;
 
-using Forge.App.Localization;
-
 namespace Forge.App.Backend;
 
 /// <summary>
-/// Commits one finished TODO step into the session's own worktree (forge-app spec, Loc.Instance["git.settings.stepCommits"]). It serves both callers of
-/// the contract: the <c>todo</c> tool (through <c>AgentHostOptions.StepCommitter</c>, when the agent marks an item done)
-/// and the TODO panel (when the user ticks an item or presses "Retry commit").
-/// <para>Outcome rules, in order. <see cref="StepCommitOutcome.Skipped"/>: the <c>gitStepCommits</c> preference is off,
-/// the session is not committable by its scope (a model-spawned sub-agent - it shares its parent's worktree, so the parent's
-/// own steps own those changes - or no worktree of its own: general <c>scratch/</c> sessions live inside the shared general
-/// repository and must never be committed into), the worktree directory is gone, or it is not a git repository. Root sessions
-/// and sessions opened by the user under a root commit by their own paths only, path-limited, so pre-existing WIP and another
-/// session's work in the same worktree are neither swept into a step nor able to trigger one. Both a commit attempt and the
-/// status read behind it use that same path set, so the two never disagree.
-/// <see cref="StepCommitOutcome.NoChanges"/>: <c>git status</c> (untracked files included) is empty, so no empty commit is
-/// made. <see cref="StepCommitOutcome.Failed"/>: a merge, rebase, cherry-pick or revert is in progress, HEAD is detached,
-/// or git refused the commit (a hook failed, no identity, ...); the reason is the tail of git's stderr. Otherwise
-/// <see cref="StepCommitOutcome.Committed"/>: those own paths are committed, path-limited - only an explicit
-/// <see cref="SessionCommitScopeKind.Root"/> scope commits everything uncommitted, untracked files included - with the
-/// item's commit subject (title when absent; first non-blank line, trimmed) and, after a blank line, its summary.
-/// The verification text is never part of the message.</para>
-/// <para>Persistence: the outcome is stored through <see cref="ITodoStore.SetCommitResultAsync"/> before returning -
-/// <c>(id, sha, null)</c> on a commit, <c>(id, null, reason)</c> on a failure. <c>NoChanges</c> and <c>Skipped</c> only
-/// clear an earlier failure (<c>(id, null, null)</c>), and only when the stored item still carries one, so a recorded
-/// commit id is never wiped. A store that cannot persist is traced and does not change the returned result.</para>
-/// <para>Failures: when git refuses or the commit otherwise fails, the index is reset to HEAD (a mixed <c>git reset</c>,
-/// working tree files untouched), so the rejected changes show up as unstaged again and neither the next retry nor the
-/// status display inherits a half-staged index; a reset that fails is traced only.</para>
-/// <para>Late cancellation: the HEAD of the worktree is read before the commit, and a cancellation that kills git after
-/// the commit object and ref were written (a slow <c>post-commit</c> hook) re-reads HEAD; when it moved, the new sha is
-/// persisted and reported as <see cref="StepCommitOutcome.Committed"/>, so a commit that exists is never lost. A
-/// cancellation before any commit could exist is rethrown.</para>
-/// <para>Concurrency: commits to the same worktree are serialized by a per-path gate held from the status read to the
-/// persisted result, so the agent and the user ticking two items at once cannot interleave <c>add</c> and <c>commit</c>
-/// (the second one then sees <c>NoChanges</c>). Expected failures are results, never exceptions; only cancellation
-/// throws, except the late cancellation above that is recovered into a result. Every git call is asynchronous and runs on
-/// whatever thread the caller is on, so callers off the UI thread keep the UI free.</para>
+/// Owns the per-step work window in a session's worktree (aligned with ThinkRail's step commit flow):
+/// <list type="bullet">
+/// <item>Starting a step (<c>in_progress</c>) captures the worktree's current uncommitted paths and HEAD. If any other
+/// session in the same worktree already has an open window, both windows are marked <c>shared</c> (sticky).</item>
+/// <item>Finishing a step (<c>done</c>) commits exactly the paths that appeared since the baseline — never everything dirty —
+/// and only when a baseline exists, every baseline path is clean again, the window was never shared, no other window is open,
+/// and the delta is non-empty. Commits that landed in the window are adopted into the step's commit artifacts first.</item>
+/// <item>When a commit cannot be proven safe, the delta is attached as path-list <c>change</c> artifacts instead, and the
+/// caller drops the step's review watermark because a path list cannot be watermarked by commit shas.</item>
+/// </list>
+/// The sidecar lives in the app data directory so it agrees across host restarts and never collides with the workspace's
+/// user-facing <c>.forge/context</c> deliverables.
 /// </summary>
 internal sealed class ForgeStepCommitter : IStepCommitter
 {
-    /// <summary>Longest failure text kept on a TODO row; git's hook output is cut to its tail.</summary>
-    internal const int MaxFailureCharacters = 800;
-
-    /// <summary>Subject used when an item has neither a commit subject nor a title.</summary>
-    internal const string FallbackSubject = "Complete step";
-
-    private const int ShortCommitLength = 7;
+    internal const int CommitListLimit = 200;
+    private const string FallbackSubject = "Complete step";
+    private const string AppStatePrefix = WorkspaceLayout.ContextDirectory + "/";
 
     private readonly GitCli git;
     private readonly ITodoStore store;
-    private readonly ISessionCommitScopeSource scopes;
+    private readonly ISessionStore sessions;
     private readonly ITurnCheckpointStore checkpoints;
     private readonly Func<bool> isEnabled;
+    private readonly ForgeStepWorkWindowStore windows;
     private readonly ConcurrentDictionary<string, SemaphoreSlim> gates = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <param name="git">The git wrapper every command goes through.</param>
-    /// <param name="store">Where the outcome is recorded.</param>
-    /// <param name="scopes">Session id to the worktree it may commit into and the paths of it that are its own.</param>
-    /// <param name="checkpoints">The write journal a committed path is released from, so it does not veto a later commit.</param>
-    /// <param name="isEnabled">Reads the <c>gitStepCommits</c> preference at the start of every commit.</param>
     public ForgeStepCommitter(
         GitCli git,
         ITodoStore store,
-        ISessionCommitScopeSource scopes,
+        ISessionStore sessions,
         ITurnCheckpointStore checkpoints,
-        Func<bool> isEnabled)
+        Func<bool> isEnabled,
+        string windowDirectory)
     {
         ArgumentNullException.ThrowIfNull(git);
         ArgumentNullException.ThrowIfNull(store);
-        ArgumentNullException.ThrowIfNull(scopes);
+        ArgumentNullException.ThrowIfNull(sessions);
         ArgumentNullException.ThrowIfNull(checkpoints);
         ArgumentNullException.ThrowIfNull(isEnabled);
+        ArgumentException.ThrowIfNullOrWhiteSpace(windowDirectory);
         this.git = git;
         this.store = store;
-        this.scopes = scopes;
+        this.sessions = sessions;
         this.checkpoints = checkpoints;
         this.isEnabled = isEnabled;
+        windows = new ForgeStepWorkWindowStore(windowDirectory);
+    }
+
+    public async Task StepStartedAsync(TodoItem item, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        try
+        {
+            var root = await ResolveWorktreeAsync(item.SessionId, ct).ConfigureAwait(false);
+            if (root is null)
+            {
+                return;
+            }
+
+            var gate = Gate(root);
+            await gate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                await CaptureWindowLockedAsync(item, root, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ForgeLog.Warn("step-window", $"could not capture the work window of step '{item.Id}': {exception.Message}");
+        }
     }
 
     public async Task<StepCommitResult> CommitStepAsync(TodoItem item, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(item);
-        var result = await CommitCoreAsync(item, ct).ConfigureAwait(false);
-        if (result.Outcome == StepCommitOutcome.Skipped)
+        ct.ThrowIfCancellationRequested();
+        try
         {
-            await TryRecordSkippedChangesAsync(item, ct).ConfigureAwait(false);
-        }
+            var root = await ResolveWorktreeAsync(item.SessionId, ct).ConfigureAwait(false);
+            if (root is null)
+            {
+                return new StepCommitResult(StepCommitOutcome.Skipped, null, "The session has no worktree to commit the step in.");
+            }
 
-        return result;
+            var gate = Gate(root);
+            await gate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                return await ReconcileLockedAsync(item, root, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            var message = "The step could not be committed: " + exception.Message;
+            ForgeLog.Warn("step-commit", $"step '{item.Id}' could not be committed: {exception.Message}");
+            await TryRecordFailureAsync(item.Id, message).ConfigureAwait(false);
+            return new StepCommitResult(StepCommitOutcome.Failed, null, message);
+        }
     }
 
-    private async Task<StepCommitResult> CommitCoreAsync(TodoItem item, CancellationToken ct)
+    private async Task TryRecordFailureAsync(string id, string message)
     {
-        ct.ThrowIfCancellationRequested();
-
-        if (!isEnabled())
-        {
-            return await NothingToCommitAsync(item, StepCommitOutcome.Skipped, "Step commits are switched off.", ct).ConfigureAwait(false);
-        }
-
-        SessionCommitScope scope;
         try
         {
-            scope = string.IsNullOrWhiteSpace(item.SessionId)
-                ? SessionCommitScope.None(ForgeSessionCommitScopeSource.UnknownSessionReason)
-                : await scopes.ResolveAsync(item.SessionId, ct).ConfigureAwait(false);
+            await store.SetCommitResultAsync(id, null, message, CancellationToken.None).ConfigureAwait(false);
         }
-        catch (Exception exception) when (IsExpected(exception))
+        catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            return await FailAsync(item, "Could not look up the session's worktree: " + exception.Message).ConfigureAwait(false);
+            ForgeLog.Warn("step-commit", $"could not record the failure of step '{id}': {exception.Message}");
         }
+    }
 
-        if (!scope.IsCommittable)
-        {
-            return await NothingToCommitAsync(
-                    item,
-                    StepCommitOutcome.Skipped,
-                    scope.Reason ?? ForgeSessionCommitScopeSource.NoWorktreeReason,
-                    ct)
-                .ConfigureAwait(false);
-        }
-
-        var directory = scope.WorktreePath;
-        if (string.IsNullOrWhiteSpace(directory))
-        {
-            return await NothingToCommitAsync(
-                    item,
-                    StepCommitOutcome.Skipped,
-                    ForgeSessionCommitScopeSource.NoWorktreeReason,
-                    ct)
-                .ConfigureAwait(false);
-        }
-
-        string key;
+    public async Task StepRemovedAsync(TodoItem item, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(item);
         try
         {
-            directory = Path.GetFullPath(directory);
-            key = Path.TrimEndingDirectorySeparator(directory);
+            var root = await ResolveWorktreeAsync(item.SessionId, ct).ConfigureAwait(false);
+            if (root is null)
+            {
+                return;
+            }
+
+            var gate = Gate(root);
+            await gate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                var file = windows.Read(item.SessionId, root);
+                if (!SameWorktree(file.WorktreePath, root) || !file.Items.ContainsKey(item.Id))
+                {
+                    return;
+                }
+
+                var items = new Dictionary<string, StepWorkWindow>(file.Items, StringComparer.Ordinal);
+                items.Remove(item.Id);
+                windows.Write(item.SessionId, root, items);
+            }
+            finally
+            {
+                gate.Release();
+            }
         }
-        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+        catch (OperationCanceledException)
         {
-            return await NothingToCommitAsync(item, StepCommitOutcome.Skipped, "The session's worktree path is not valid.", ct).ConfigureAwait(false);
+            throw;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ForgeLog.Warn("step-window", $"could not drop the work window of step '{item.Id}': {exception.Message}");
+        }
+    }
+
+    /// <summary>Drops a session's persisted work windows when the session leaves the workspace.</summary>
+    internal async Task RemoveSessionAsync(string sessionId, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            return;
         }
 
-        if (!Directory.Exists(directory))
+        var file = windows.Read(sessionId, string.Empty);
+        SemaphoreSlim? gate = null;
+        if (!string.IsNullOrWhiteSpace(file.WorktreePath))
         {
-            return await NothingToCommitAsync(item, StepCommitOutcome.Skipped, "The session's worktree no longer exists.", ct).ConfigureAwait(false);
+            try
+            {
+                gate = Gate(Path.GetFullPath(file.WorktreePath));
+            }
+            catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                ForgeLog.Warn("step-window", $"session '{sessionId}' has an invalid worktree path in its windows: {exception.Message}");
+            }
         }
 
-        StepCommitResult result;
-        var gate = gates.GetOrAdd(key, static _ => new SemaphoreSlim(1, 1));
+        if (gate is null)
+        {
+            windows.RemoveSession(sessionId);
+            return;
+        }
+
         await gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            result = await CommitLockedAsync(item, scope, directory, ct).ConfigureAwait(false);
+            windows.RemoveSession(sessionId);
         }
         finally
         {
             gate.Release();
         }
-
-        return result;
     }
 
-    internal static string BuildMessage(TodoItem item)
+    private async Task CaptureWindowLockedAsync(TodoItem item, string root, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(item);
-        return FirstLine(item.CommitSubject) ?? FirstLine(item.Title) ?? FallbackSubject;
+        ct.ThrowIfCancellationRequested();
+        var items = await store.ListAsync(item.SessionId, ct).ConfigureAwait(false);
+        var current = items.FirstOrDefault(candidate => string.Equals(candidate.Id, item.Id, StringComparison.Ordinal));
+        if (current is not { Status: TodoStatus.InProgress })
+        {
+            return;
+        }
+
+        var file = windows.Read(item.SessionId, root);
+        var map = SameWorktree(file.WorktreePath, root)
+            ? new Dictionary<string, StepWorkWindow>(file.Items, StringComparer.Ordinal)
+            : new Dictionary<string, StepWorkWindow>(StringComparer.Ordinal);
+        if (map.ContainsKey(item.Id))
+        {
+            return;
+        }
+
+        var paths = await ReadUncommittedPathsAsync(root, ct).ConfigureAwait(false);
+        var head = await git.RevParseAsync(root, "HEAD", ct).ConfigureAwait(false);
+        var shared = HasOtherOpenWindow(root, item.SessionId);
+        map[item.Id] = new StepWorkWindow(paths, head, shared);
+        windows.Write(item.SessionId, root, map);
+        if (shared)
+        {
+            MarkOtherSessionsShared(root, item.SessionId);
+        }
     }
 
-    /// <summary>The first non-blank line of <paramref name="text"/>, trimmed; null when there is none.</summary>
+    private async Task<StepCommitResult> ReconcileLockedAsync(TodoItem item, string root, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var items = await store.ListAsync(item.SessionId, ct).ConfigureAwait(false);
+        var existing = items.FirstOrDefault(candidate => string.Equals(candidate.Id, item.Id, StringComparison.Ordinal));
+        if (existing is null)
+        {
+            var stale = windows.Read(item.SessionId, root);
+            if (SameWorktree(stale.WorktreePath, root) && stale.Items.ContainsKey(item.Id))
+            {
+                var left = new Dictionary<string, StepWorkWindow>(stale.Items, StringComparer.Ordinal);
+                left.Remove(item.Id);
+                windows.Write(item.SessionId, root, left);
+            }
+
+            return new StepCommitResult(StepCommitOutcome.Skipped, null, "The TODO no longer exists.");
+        }
+
+        var file = windows.Read(item.SessionId, root);
+        var baselines = SameWorktree(file.WorktreePath, root)
+            ? new Dictionary<string, StepWorkWindow>(file.Items, StringComparer.Ordinal)
+            : new Dictionary<string, StepWorkWindow>(StringComparer.Ordinal);
+        PruneMissingBaselines(baselines, items);
+        if (await CaptureMissingWindowsLockedAsync(item.SessionId, root, items, baselines, ct).ConfigureAwait(false))
+        {
+            windows.Write(item.SessionId, root, baselines);
+        }
+
+        // The Thinkrail reconcile walks the whole plan: a done step can have a surviving baseline (for example when the
+        // process stopped between marking done and committing), and every such step is reconciled now. The window-id
+        // snapshot is taken before any baseline is consumed so `soleWindow` sees every window that was open together.
+        var windowIds = new HashSet<string>(baselines.Keys, StringComparer.Ordinal);
+        var owned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var todo in items)
+        {
+            foreach (var sha in todo.AllCommitIds())
+            {
+                owned.Add(sha);
+            }
+        }
+
+        StepCommitResult? current = null;
+        var pathFallbackIds = new List<string>();
+        foreach (var todo in items)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (todo.Status == TodoStatus.InProgress)
+            {
+                continue;
+            }
+
+            if (todo.Status != TodoStatus.Done)
+            {
+                if (baselines.Remove(todo.Id))
+                {
+                    windows.Write(item.SessionId, root, baselines);
+                }
+
+                continue;
+            }
+
+            baselines.TryGetValue(todo.Id, out var baseline);
+            baselines.Remove(todo.Id);
+            var result = await ReconcileTodoLockedAsync(todo, baseline, windowIds, owned, root, ct).ConfigureAwait(false);
+            windows.Write(item.SessionId, root, baselines);
+            if (result.ChangePathsAttached)
+            {
+                pathFallbackIds.Add(todo.Id);
+            }
+
+            if (string.Equals(todo.Id, item.Id, StringComparison.Ordinal))
+            {
+                current = result;
+            }
+        }
+
+        if (current is not null)
+        {
+            return current with { PathFallbackStepIds = pathFallbackIds };
+        }
+
+        return new StepCommitResult(
+            StepCommitOutcome.NoChanges,
+            existing.CommitId,
+            "The step is not done; no step commit was reconciled.");
+    }
+
+    private async Task<bool> CaptureMissingWindowsLockedAsync(
+        string sessionId,
+        string root,
+        IReadOnlyList<TodoItem> items,
+        Dictionary<string, StepWorkWindow> baselines,
+        CancellationToken ct)
+    {
+        var changed = false;
+        foreach (var todo in items)
+        {
+            if (todo.Status != TodoStatus.InProgress || baselines.ContainsKey(todo.Id))
+            {
+                continue;
+            }
+
+            var paths = await ReadUncommittedPathsAsync(root, ct).ConfigureAwait(false);
+            var head = await git.RevParseAsync(root, "HEAD", ct).ConfigureAwait(false);
+            var shared = HasOtherOpenWindow(root, sessionId);
+            baselines[todo.Id] = new StepWorkWindow(paths, head, shared);
+            changed = true;
+            if (shared)
+            {
+                MarkOtherSessionsShared(root, sessionId);
+            }
+        }
+
+        return changed;
+    }
+
+    private async Task<StepCommitResult> ReconcileTodoLockedAsync(
+        TodoItem existing,
+        StepWorkWindow? baseline,
+        HashSet<string> windowIds,
+        HashSet<string> owned,
+        string root,
+        CancellationToken ct)
+    {
+        if (baseline is null && HasChangeSet(existing.Artifacts))
+        {
+            return await NoChangesAsync(existing.Id, existing, "No fresh work window; the step's change set is unchanged.", ct).ConfigureAwait(false);
+        }
+
+        var currentEntries = await git.GetStatusAsync(root, includeUntracked: true, ct).ConfigureAwait(false);
+        var currentPaths = PathsOf(currentEntries);
+        var pathComparer = PathComparer;
+        var currentSet = new HashSet<string>(currentPaths, pathComparer);
+        IReadOnlyList<string> baselinePaths = baseline is null ? [] : baseline.Paths;
+        var baselineSet = new HashSet<string>(baselinePaths, pathComparer);
+        var deltaPaths = new List<string>();
+        foreach (var path in currentPaths)
+        {
+            if (baseline is not null && !baselineSet.Contains(path))
+            {
+                deltaPaths.Add(path);
+            }
+        }
+
+        var exclusive = baseline is not null
+                        && !baseline.Shared
+                        && !HasOtherOpenWindow(root, existing.SessionId);
+        var soleWindow = windowIds.Count == 1 && windowIds.Contains(existing.Id);
+
+        var adopted = new List<TodoArtifact>();
+        if (baseline?.Head is { Length: > 0 } baselineHead && exclusive && soleWindow)
+        {
+            foreach (var commit in await CommitsSinceOldestAsync(root, baselineHead, ct).ConfigureAwait(false))
+            {
+                if (owned.Add(commit.Sha))
+                {
+                    adopted.Add(new TodoArtifact(TodoArtifactKind.Commit, commit.Sha));
+                }
+            }
+        }
+
+        if (deltaPaths.Count == 0 && adopted.Count == 0)
+        {
+            return await NoChangesAsync(existing.Id, existing, "No uncommitted changes beyond this step's work window.", ct).ConfigureAwait(false);
+        }
+
+        var artifacts = new List<TodoArtifact>((existing.Artifacts?.Count ?? 0) + adopted.Count + deltaPaths.Count + 1);
+        if (existing.Artifacts is not null)
+        {
+            foreach (var artifact in existing.Artifacts)
+            {
+                if (artifact.Kind != TodoArtifactKind.Change)
+                {
+                    artifacts.Add(artifact);
+                }
+            }
+        }
+
+        artifacts.AddRange(adopted);
+
+        TodoArtifact? deltaCommit = null;
+        string? subject = null;
+        var commitAttempted = false;
+        if (isEnabled()
+            && baseline is not null
+            && deltaPaths.Count > 0
+            && baselinePaths.All(path => !currentSet.Contains(path))
+            && exclusive)
+        {
+            commitAttempted = true;
+            subject = BuildMessage(existing);
+            try
+            {
+                var commit = await git.TryCommitPathsExactAsync(root, deltaPaths, subject, ct).ConfigureAwait(false);
+                if (commit is not null)
+                {
+                    deltaCommit = new TodoArtifact(TodoArtifactKind.Commit, commit);
+                }
+            }
+            catch (GitException exception)
+            {
+                ForgeLog.Warn("step-commit", $"step '{existing.Id}' commit was refused: {exception.Message}");
+            }
+        }
+
+        var pathFallback = deltaCommit is null && deltaPaths.Count > 0;
+        if (deltaCommit is not null)
+        {
+            owned.Add(deltaCommit.Value);
+            artifacts.Add(deltaCommit);
+        }
+        else if (pathFallback)
+        {
+            foreach (var path in deltaPaths)
+            {
+                artifacts.Add(new TodoArtifact(TodoArtifactKind.Change, path));
+            }
+
+            if (commitAttempted)
+            {
+                ForgeLog.Warn("step-commit", $"step '{existing.Id}' attached its changed paths because git did not make the step commit.");
+            }
+        }
+
+        // The stored CommitId names the commit this reconcile produced (or adopted); a pure path-list fallback on a reopened
+        // step leaves it empty instead of re-pointing at an older revision's commit.
+        var newCommitId = deltaCommit?.Value
+                          ?? (adopted.Count > 0 ? adopted[^1].Value : existing.CommitId);
+        var updated = await store.SetStepArtifactsAsync(existing.Id, artifacts, newCommitId, null, ct).ConfigureAwait(false);
+        if (updated is null)
+        {
+            return new StepCommitResult(StepCommitOutcome.Skipped, null, "The TODO disappeared before its step result was stored.");
+        }
+
+        if (deltaCommit is not null)
+        {
+            await ReleaseCommittedClaimsAsync(root, deltaPaths).ConfigureAwait(false);
+            return new StepCommitResult(
+                StepCommitOutcome.Committed,
+                deltaCommit.Value,
+                $"Committed {Short(deltaCommit.Value)}: {subject}"
+                + (adopted.Count > 0 ? $" (adopted {adopted.Count} earlier commit{(adopted.Count == 1 ? string.Empty : "s")})" : string.Empty));
+        }
+
+        if (adopted.Count > 0)
+        {
+            return new StepCommitResult(
+                StepCommitOutcome.Committed,
+                newCommitId,
+                $"Adopted {adopted.Count} commit{(adopted.Count == 1 ? string.Empty : "s")} in the step window."
+                + (pathFallback ? " The remaining delta is attached as changed paths." : string.Empty))
+            {
+                ChangePathsAttached = pathFallback,
+            };
+        }
+
+        return new StepCommitResult(
+            StepCommitOutcome.NoChanges,
+            newCommitId,
+            $"Attached {deltaPaths.Count} changed path{(deltaPaths.Count == 1 ? string.Empty : "s")} for review instead of a commit.")
+        {
+            ChangePathsAttached = true,
+        };
+    }
+
+    private async Task<StepCommitResult> NoChangesAsync(string id, TodoItem existing, string message, CancellationToken ct)
+    {
+        if (existing.CommitError is not null)
+        {
+            await store.SetStepArtifactsAsync(id, existing.Artifacts, existing.CommitId, null, ct).ConfigureAwait(false);
+        }
+
+        return new StepCommitResult(StepCommitOutcome.NoChanges, existing.CommitId, message);
+    }
+
+    private async Task<string?> ResolveWorktreeAsync(string sessionId, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            return null;
+        }
+
+        var session = await sessions.GetSessionAsync(sessionId, ct).ConfigureAwait(false);
+        if (session is null
+            || !string.IsNullOrWhiteSpace(session.ParentSessionId)
+            || string.IsNullOrWhiteSpace(session.WorktreePath))
+        {
+            return null;
+        }
+
+        string root;
+        try
+        {
+            root = Path.GetFullPath(session.WorktreePath);
+        }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            ForgeLog.Warn("step-window", $"session '{sessionId}' has an invalid worktree path: {exception.Message}");
+            return null;
+        }
+
+        if (!Directory.Exists(root) || !await git.IsRepositoryAsync(root, ct).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        return root;
+    }
+
+    private async Task<IReadOnlyList<string>> ReadUncommittedPathsAsync(string root, CancellationToken ct)
+    {
+        var entries = await git.GetStatusAsync(root, includeUntracked: true, ct).ConfigureAwait(false);
+        return PathsOf(entries);
+    }
+
+    private static IReadOnlyList<string> PathsOf(IReadOnlyList<GitStatusEntry> entries)
+    {
+        var paths = new List<string>(entries.Count);
+        var seen = new HashSet<string>(PathComparer);
+        foreach (var entry in entries)
+        {
+            Add(entry.Path);
+            if (entry.Kind == GitStatusKind.Renamed && !string.IsNullOrWhiteSpace(entry.OriginalPath))
+            {
+                Add(entry.OriginalPath);
+            }
+        }
+
+        return paths;
+
+        void Add(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path) || IsAppStatePath(path))
+            {
+                return;
+            }
+
+            if (seen.Add(path))
+            {
+                paths.Add(path);
+            }
+        }
+    }
+
+    private static bool IsAppStatePath(string path) =>
+        string.Equals(path, WorkspaceLayout.ContextDirectory, PathComparison)
+        || path.StartsWith(AppStatePrefix, PathComparison);
+
+    private bool HasOtherOpenWindow(string root, string sessionId)
+    {
+        foreach (var file in windows.ReadAll())
+        {
+            if (IsOtherOpenWindow(file, root, sessionId))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsOtherOpenWindow(StepWorkWindowFile file, string root, string sessionId) =>
+        !string.Equals(file.SessionId, sessionId, StringComparison.Ordinal)
+        && file.Items.Count > 0
+        && SameWorktree(file.WorktreePath, root);
+
+    private void MarkOtherSessionsShared(string root, string sessionId)
+    {
+        foreach (var file in windows.ReadAll())
+        {
+            if (!IsOtherOpenWindow(file, root, sessionId)
+                || file.Items.Values.All(static window => window.Shared))
+            {
+                continue;
+            }
+
+            var updated = new Dictionary<string, StepWorkWindow>(StringComparer.Ordinal);
+            foreach (var (id, window) in file.Items)
+            {
+                updated[id] = window.Shared ? window : window with { Shared = true };
+            }
+
+            windows.Write(file.SessionId, root, updated);
+        }
+    }
+
+    private async Task<IReadOnlyList<GitCommitInfo>> CommitsSinceOldestAsync(
+        string root,
+        string sinceSha,
+        CancellationToken ct)
+    {
+        if (await git.RevParseAsync(root, sinceSha, ct).ConfigureAwait(false) is not { } resolved
+            || await git.RevParseAsync(root, "HEAD", ct).ConfigureAwait(false) is not { } head)
+        {
+            return [];
+        }
+
+        try
+        {
+            var commits = await git.GetCommitsAsync(root, resolved, head, CommitListLimit, ct).ConfigureAwait(false);
+            var oldest = new List<GitCommitInfo>(commits.Count);
+            for (var index = commits.Count - 1; index >= 0; index--)
+            {
+                oldest.Add(commits[index]);
+            }
+
+            return oldest;
+        }
+        catch (GitException exception)
+        {
+            ForgeLog.Warn("step-window", $"could not read the commits since {Short(sinceSha)}: {exception.Message}");
+            return [];
+        }
+    }
+
+    private async Task ReleaseCommittedClaimsAsync(string root, IReadOnlyList<string> paths)
+    {
+        if (paths.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            await checkpoints.ReleaseWrittenPathsAsync(root, paths, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ForgeLog.Warn("step-commit", $"could not release the write journal claims of '{root}': {exception.Message}");
+        }
+    }
+
+    private static void PruneMissingBaselines(Dictionary<string, StepWorkWindow> baselines, IReadOnlyList<TodoItem> items)
+    {
+        var live = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in items)
+        {
+            live.Add(item.Id);
+        }
+
+        List<string>? dead = null;
+        foreach (var id in baselines.Keys)
+        {
+            if (!live.Contains(id))
+            {
+                (dead ??= []).Add(id);
+            }
+        }
+
+        if (dead is null)
+        {
+            return;
+        }
+
+        foreach (var id in dead)
+        {
+            baselines.Remove(id);
+        }
+    }
+
+    private static bool HasChangeSet(IReadOnlyList<TodoArtifact>? artifacts)
+    {
+        if (artifacts is null)
+        {
+            return false;
+        }
+
+        foreach (var artifact in artifacts)
+        {
+            if (artifact.Kind is TodoArtifactKind.Commit or TodoArtifactKind.Change
+                && !string.IsNullOrWhiteSpace(artifact.Value))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string BuildMessage(TodoItem item) =>
+        FirstLine(item.CommitSubject) ?? FirstLine(item.Title) ?? FallbackSubject;
+
     private static string? FirstLine(string? text)
     {
         if (string.IsNullOrWhiteSpace(text))
@@ -196,351 +745,34 @@ internal sealed class ForgeStepCommitter : IStepCommitter
         return null;
     }
 
-    private async Task<StepCommitResult> CommitLockedAsync(TodoItem item, SessionCommitScope scope, string directory, CancellationToken ct)
+    private static bool SameWorktree(string left, string right)
     {
-        // Only a commit attempt can leave staged content behind (the commit stages exactly what it commits: `git add -A`
-        // over the whole worktree for a root scope, over the step's own paths otherwise); a failure earlier in the rule
-        // chain must not unstage changes the user had staged before the step.
-        var commitAttempted = false;
-
-        // The paths this step may commit: the session's own paths when scoped, otherwise the whole worktree (explicit root
-        // scope), narrowed to the ones that actually differ right now - `git add` refuses a path that matches nothing.
-        var paths = new List<string>();
-        var alsoCommitted = new List<string>();
-        try
+        if (string.IsNullOrWhiteSpace(left) || string.IsNullOrWhiteSpace(right))
         {
-            if (!await git.IsRepositoryAsync(directory, ct).ConfigureAwait(false))
-            {
-                return await NothingToCommitAsync(
-                        item,
-                        StepCommitOutcome.Skipped,
-                        "The session's worktree is not a git repository.",
-                        ct)
-                    .ConfigureAwait(false);
-            }
-
-            IReadOnlyList<GitStatusEntry> changes;
-            IReadOnlyList<string> landed;
-            if (scope.Kind == SessionCommitScopeKind.Own)
-            {
-                changes = await git.GetStatusAsync(directory, scope.Paths ?? [], ct).ConfigureAwait(false);
-                var commitPaths = GitCli.CommitPathsOf(changes);
-                paths.AddRange(commitPaths.Paths);
-                alsoCommitted.AddRange(commitPaths.AlsoCommitted);
-                landed = [.. paths, .. alsoCommitted];
-            }
-            else
-            {
-                changes = await git.GetStatusAsync(directory, includeUntracked: true, ct).ConfigureAwait(false);
-                landed = [.. changes.Select(static change => change.Path)];
-            }
-
-            if (changes.Count == 0)
-            {
-                return await NothingToCommitAsync(item, StepCommitOutcome.NoChanges, "No uncommitted changes to commit.", ct).ConfigureAwait(false);
-            }
-
-            var operation = await git.GetConflictStateAsync(directory, ct).ConfigureAwait(false);
-            if (operation.InProgress)
-            {
-                await TryRecordChangeFallbackAsync(item.Id, changes).ConfigureAwait(false);
-                return await FailAsync(
-                        item,
-                        $"A {OperationName(operation.Operation)} is in progress in the worktree; finish or abort it, then retry the commit.")
-                    .ConfigureAwait(false);
-            }
-
-            var branch = await git.GetBranchStatusAsync(directory, ct).ConfigureAwait(false);
-            if (branch.IsDetached)
-            {
-                await TryRecordChangeFallbackAsync(item.Id, changes).ConfigureAwait(false);
-                return await FailAsync(item, "HEAD is detached; check out a branch for the step to land on, then retry the commit.").ConfigureAwait(false);
-            }
-
-            // Remember where HEAD was: a cancellation that kills git after the commit object and the ref were written (a
-            // slow post-commit hook) is recognized by the new HEAD, so the commit that exists is not lost.
-            var previousHead = branch.HeadCommit ?? await git.RevParseAsync(directory, "HEAD", ct).ConfigureAwait(false);
-            commitAttempted = true;
-            GitCommit commit;
-            try
-            {
-                commit = paths.Count > 0
-                    ? await git.CommitPathsAsync(directory, paths, BuildMessage(item), alsoCommitted, noVerify: true, ct).ConfigureAwait(false)
-                    : await git.CommitAsync(directory, [], BuildMessage(item), noVerify: true, ct).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (!string.IsNullOrWhiteSpace(previousHead))
-            {
-                var head = await ReadHeadAsync(directory).ConfigureAwait(false);
-                if (string.IsNullOrWhiteSpace(head) || string.Equals(head, previousHead, StringComparison.Ordinal))
-                {
-                    // No commit of this step landed (for example the cancellation hit git add), so the cancellation stands.
-                    throw;
-                }
-
-                // The commit exists from here on: record it even though the caller's turn is cancelled.
-                await PersistAsync(item.Id, head, null, CancellationToken.None).ConfigureAwait(false);
-                await ReleaseCommittedClaimsAsync(directory, landed).ConfigureAwait(false);
-                return new StepCommitResult(StepCommitOutcome.Committed, head, CommittedMessage(item, head, null));
-            }
-
-            // The commit exists from here on: record it even if the caller's turn is cancelled a moment later.
-            await PersistAsync(item.Id, commit.Id, null, CancellationToken.None).ConfigureAwait(false);
-            await ReleaseCommittedClaimsAsync(directory, landed).ConfigureAwait(false);
-            return new StepCommitResult(StepCommitOutcome.Committed, commit.Id, CommittedMessage(item, commit.Id, FirstLine(commit.Subject)));
-        }
-        catch (GitException exception)
-        {
-            if (commitAttempted)
-            {
-                await UnstageAsync(directory, [.. paths, .. alsoCommitted]).ConfigureAwait(false);
-            }
-
-            await TryRecordChangePathsFallbackAsync(item.Id, paths).ConfigureAwait(false);
-            return await FailAsync(item, "git commit failed: " + FailureText(exception)).ConfigureAwait(false);
-        }
-        catch (Exception exception) when (IsExpected(exception))
-        {
-            if (commitAttempted)
-            {
-                await UnstageAsync(directory, [.. paths, .. alsoCommitted]).ConfigureAwait(false);
-            }
-
-            await TryRecordChangePathsFallbackAsync(item.Id, paths).ConfigureAwait(false);
-            return await FailAsync(item, "The step could not be committed: " + exception.Message).ConfigureAwait(false);
-        }
-    }
-
-    /// <summary>
-    /// Drops the write journal's claims over the paths this commit landed: a committed path must not veto a later step
-    /// commit of a session that edits it again. A journal that cannot be written costs attribution, never the commit.
-    /// </summary>
-    private async Task ReleaseCommittedClaimsAsync(string directory, IReadOnlyList<string> landed)
-    {
-        if (landed.Count == 0)
-        {
-            return;
+            return false;
         }
 
         try
         {
-            await checkpoints.ReleaseWrittenPathsAsync(directory, landed, CancellationToken.None).ConfigureAwait(false);
+            return string.Equals(
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(left)),
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(right)),
+                PathComparison);
         }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
         {
-            ForgeLog.Warn("commit", $"the write journal kept its claims over the paths {directory} just committed: {exception.Message}");
+            return false;
         }
     }
 
-    private async Task TryRecordSkippedChangesAsync(TodoItem item, CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(item.SessionId))
-        {
-            return;
-        }
+    private static StringComparer PathComparer =>
+        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
-        try
-        {
-            var scope = await scopes.ResolveAsync(item.SessionId, ct).ConfigureAwait(false);
-            if (!scope.IsCommittable
-                || string.IsNullOrWhiteSpace(scope.WorktreePath)
-                || !Directory.Exists(scope.WorktreePath)
-                || !await git.IsRepositoryAsync(scope.WorktreePath, ct).ConfigureAwait(false))
-            {
-                return;
-            }
+    private static StringComparison PathComparison =>
+        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
-            var changes = scope.Kind == SessionCommitScopeKind.Own
-                ? await git.GetStatusAsync(scope.WorktreePath, scope.Paths ?? [], ct).ConfigureAwait(false)
-                : await git.GetStatusAsync(scope.WorktreePath, includeUntracked: true, ct).ConfigureAwait(false);
-            var paths = GitCli.CommitPathsOf(changes).Paths;
-            if (paths.Count > 0)
-            {
-                await TryRecordChangePathsFallbackAsync(item.Id, paths).ConfigureAwait(false);
-            }
-        }
-        catch (Exception exception) when (IsExpected(exception))
-        {
-            ForgeLog.Warn("step-commit", $"could not record the changed paths of skipped step '{item.Id}': {exception.Message}");
-        }
-    }
+    private static string Short(string sha) => sha.Length <= 7 ? sha : sha[..7];
 
-    private async Task TryRecordChangeFallbackAsync(string itemId, IReadOnlyList<GitStatusEntry> changes)
-    {
-        var changedPaths = new List<string>(changes.Count);
-        for (var i = 0; i < changes.Count; i++)
-        {
-            if (!string.IsNullOrWhiteSpace(changes[i].Path))
-            {
-                changedPaths.Add(changes[i].Path);
-            }
-        }
-
-        await TryRecordChangePathsFallbackAsync(itemId, changedPaths).ConfigureAwait(false);
-    }
-
-    private async Task TryRecordChangePathsFallbackAsync(string itemId, IReadOnlyList<string> changedPaths)
-    {
-        if (changedPaths.Count == 0)
-        {
-            return;
-        }
-
-        try
-        {
-            for (var i = 0; i < changedPaths.Count; i++)
-            {
-                if (!string.IsNullOrWhiteSpace(changedPaths[i]))
-                {
-                    await store.AppendArtifactAsync(itemId, new TodoArtifact(TodoArtifactKind.Change, changedPaths[i]), CancellationToken.None).ConfigureAwait(false);
-                }
-            }
-        }
-        catch (NotSupportedException)
-        {
-            // Minimal test doubles without artifact persistence simply skip change fallback.
-        }
-        catch (Exception exception) when (IsExpected(exception))
-        {
-            ForgeLog.Warn("step-commit", $"could not record change artifact fallback for step '{itemId}': {exception.Message}");
-        }
-    }
-
-    /// <summary>The result text of a commit: short sha and the subject (the item title when git's subject was not read).</summary>
-    private static string CommittedMessage(TodoItem item, string commitId, string? subject)
-    {
-        var shortId = commitId.Length > ShortCommitLength ? commitId[..ShortCommitLength] : commitId;
-        return $"Committed {shortId}: {subject ?? FirstLine(item.Title) ?? FallbackSubject}";
-    }
-
-    /// <summary>
-    /// HEAD after a cancelled commit, read without the cancelled token; null when it cannot be read (the caller then
-    /// treats the cancellation as having landed before the commit).
-    /// </summary>
-    private async Task<string?> ReadHeadAsync(string directory)
-    {
-        try
-        {
-            return await git.RevParseAsync(directory, "HEAD", CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception exception) when (IsExpected(exception))
-        {
-            ForgeLog.Warn("step-commit", $"could not re-read HEAD in '{directory}' after a cancelled commit: {exception.Message}");
-            return null;
-        }
-    }
-
-    /// <summary>
-    /// Puts back what a refused commit staged: the given paths only when the commit was path-scoped (another session's staged
-    /// work and the user's own staged files keep their state), the whole index when the commit was the whole tree. Both are a
-    /// mixed reset, so working-tree files stay as they are. Best effort: a failure is only traced.
-    /// </summary>
-    private async Task UnstageAsync(string directory, IReadOnlyList<string> paths)
-    {
-        try
-        {
-            if (paths.Count > 0)
-            {
-                await git.ResetPathsAsync(directory, paths, CancellationToken.None).ConfigureAwait(false);
-                return;
-            }
-
-            var result = await git.RunAsync(directory, ["reset", "-q"], CancellationToken.None).ConfigureAwait(false);
-            if (!result.Success)
-            {
-                ForgeLog.Warn("step-commit", $"could not unstage '{directory}' (git reset -q exited {result.ExitCode}): {result.StandardError.Trim()}");
-            }
-        }
-        catch (Exception exception) when (IsExpected(exception))
-        {
-            ForgeLog.Warn("step-commit", $"could not unstage '{directory}' after a failed commit: {exception.Message}");
-        }
-    }
-
-    /// <summary><see cref="StepCommitOutcome.NoChanges"/> or <see cref="StepCommitOutcome.Skipped"/>: clears a recorded failure, nothing else.</summary>
-    private async Task<StepCommitResult> NothingToCommitAsync(TodoItem item, StepCommitOutcome outcome, string message, CancellationToken ct)
-    {
-        if (await HasRecordedFailureAsync(item, ct).ConfigureAwait(false))
-        {
-            await PersistAsync(item.Id, null, null, ct).ConfigureAwait(false);
-        }
-
-        return new StepCommitResult(outcome, null, message);
-    }
-
-    private async Task<StepCommitResult> FailAsync(TodoItem item, string reason)
-    {
-        await PersistAsync(item.Id, null, reason, CancellationToken.None).ConfigureAwait(false);
-        ForgeLog.Warn("step-commit", $"step commit failed for '{item.Id}': {reason}");
-        ForgeNotificationCenter.Current.Notify(
-            ForgeNotificationLevel.Error,
-            new LocText("notifications.title.stepCommitFailed"),
-            LocText.Literal(reason),
-            "step-commit:" + item.Id);
-        return new StepCommitResult(StepCommitOutcome.Failed, null, reason);
-    }
-
-    /// <summary>
-    /// Whether the stored item still carries a failure. The given snapshot can be stale (a retry clicked while the agent
-    /// committed the same step), so the store is read again; if it cannot be read, the snapshot decides.
-    /// </summary>
-    private async Task<bool> HasRecordedFailureAsync(TodoItem item, CancellationToken ct)
-    {
-        try
-        {
-            var items = await store.ListAsync(item.SessionId, ct).ConfigureAwait(false);
-            foreach (var stored in items)
-            {
-                if (string.Equals(stored.Id, item.Id, StringComparison.Ordinal))
-                {
-                    return stored.CommitError is not null;
-                }
-            }
-        }
-        catch (Exception exception) when (IsExpected(exception))
-        {
-            ForgeLog.Warn("step-commit", $"could not re-read the checklist of '{item.SessionId}': {exception.Message}");
-        }
-
-        return item.CommitError is not null;
-    }
-
-    private async Task PersistAsync(string id, string? commitId, string? commitError, CancellationToken ct)
-    {
-        try
-        {
-            await store.SetCommitResultAsync(id, commitId, commitError, ct).ConfigureAwait(false);
-        }
-        catch (Exception exception) when (IsExpected(exception))
-        {
-            ForgeLog.Warn("step-commit", $"could not record the commit result of '{id}': {exception.Message}");
-        }
-    }
-
-    /// <summary>The tail of git's stderr (a hook prints its verdict last), bounded; falls back to the exit code.</summary>
-    private static string FailureText(GitException exception)
-    {
-        var text = exception.StandardError.Replace("\r\n", "\n", StringComparison.Ordinal).Trim();
-        if (text.Length == 0)
-        {
-            return exception.Message.EndsWith("timed out.", StringComparison.Ordinal)
-                ? "the command timed out."
-                : $"git exited with code {exception.ExitCode} and no message.";
-        }
-
-        return text.Length <= MaxFailureCharacters ? text : "…" + text[^MaxFailureCharacters..].TrimStart();
-    }
-
-    private static string OperationName(GitOperationKind operation) => operation switch
-    {
-        GitOperationKind.Rebase => "rebase",
-        GitOperationKind.Merge => "merge",
-        GitOperationKind.CherryPick => "cherry-pick",
-        GitOperationKind.Revert => "revert",
-        _ => "git operation",
-    };
-
-    /// <summary>Everything except cancellation and process-fatal errors is an expected failure of the environment.</summary>
-    private static bool IsExpected(Exception exception) =>
-        exception is not (OperationCanceledException or OutOfMemoryException);
+    private SemaphoreSlim Gate(string root) =>
+        gates.GetOrAdd(Path.TrimEndingDirectorySeparator(root), static _ => new SemaphoreSlim(1, 1));
 }
-

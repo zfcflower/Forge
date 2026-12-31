@@ -137,7 +137,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             if (FindBottomSubAgent(tab.Id) is { } sub)
             {
-                return sub.IsRunning;
+                return sub.IsInFlight;
             }
 
             // Fixture running child: the live run's tab has no close box until it finishes.
@@ -315,7 +315,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         _bottomTabs.RemoveAt(index);
         if (removed.Kind == WorkbenchTabKind.Conversation &&
-            FindBottomSubAgent(removed.Id) is { IsReadOnly: true, IsRunning: false } closedSub)
+            FindBottomSubAgent(removed.Id) is { IsReadOnly: true, IsInFlight: false } closedSub)
         {
             // A closed read-only history tab drops its replayed transcript; reopening replays it again. Bumping the
             // generation discards an in-flight load that belongs to the closed tab instead of filling it behind the
@@ -408,7 +408,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     /// still docked stays on the roster, out of the menu, until it retires or its tab is closed.
     /// </summary>
     private bool IsInBottomHistoryMenu(ForgeLiveSubAgent sub) =>
-        sub.IsReadOnly || (!sub.IsRunning && !IsLiveSubAgentTabOpen(sub));
+        sub.IsReadOnly || (!sub.IsInFlight && !IsLiveSubAgentTabOpen(sub));
 
     private int GetBottomHistoryCount()
     {
@@ -1680,7 +1680,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             if (FindBottomSubAgent(tab.Id) is { } sub)
             {
-                return sub.IsRunning
+                return sub.IsInFlight
                     ? ForgeTabIconTone.Running
                     : sub.IsReadOnly
                         ? ForgeTabIconTone.History

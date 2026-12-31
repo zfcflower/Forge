@@ -7,7 +7,7 @@ namespace Forge.App.Backend;
 
 internal sealed record SidebarContextCleanup(string Directory, bool Whole, IReadOnlyList<string> Files);
 
-internal sealed record SidebarPurgeRecord(string SessionId, SidebarContextCleanup? Context = null);
+internal sealed record SidebarPurgeRecord(string SessionId, SidebarContextCleanup? Context = null, string WorkspacePath = "");
 
 internal sealed partial class ForgeBackendService
 {
@@ -214,7 +214,10 @@ internal sealed partial class ForgeBackendService
 
             for (var i = 0; i < members.Count; i++)
             {
-                records[members[i].Id] = new SidebarPurgeRecord(members[i].Id, cleanup);
+                records[members[i].Id] = new SidebarPurgeRecord(
+                    members[i].Id,
+                    cleanup,
+                    ResolveSessionWorkingDirectory(members[i]));
             }
         }
 
@@ -347,7 +350,6 @@ internal sealed partial class ForgeBackendService
         }
 
         List<AgentHost> hosts = [];
-        var prefix = sessionId + "|";
         lock (_sessionHostLifecycleLock)
         {
             if (IsSessionOpenInUi(sessionId) || HasLiveWork(sessionId))
@@ -355,24 +357,12 @@ internal sealed partial class ForgeBackendService
                 return false;
             }
 
-            foreach (var key in _hostByKey.Keys)
+            foreach (var candidate in HostsForSession(sessionId))
             {
-                if (!key.StartsWith(prefix, StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                if (_hostByKey.TryGetValue(key, out var candidate)
-                    && (candidate.HasLiveSubAgents || (SurfaceOf(candidate)?.ActiveLeases ?? 0) > 0))
+                if (candidate.HasLiveSubAgents || (SurfaceOf(candidate)?.ActiveLeases ?? 0) > 0)
                 {
                     return false;
                 }
-            }
-
-            if (_hostBySession.TryGetValue(sessionId, out var sessionHost)
-                && (sessionHost.HasLiveSubAgents || (SurfaceOf(sessionHost)?.ActiveLeases ?? 0) > 0))
-            {
-                return false;
             }
 
             DetachSessionHostsLocked(sessionId, hosts);
@@ -396,6 +386,17 @@ internal sealed partial class ForgeBackendService
     private void DetachSessionHostsLocked(string sessionId, List<AgentHost> hosts)
     {
         var prefix = sessionId + "|";
+        if (_sessionHosts.Remove(sessionId, out var tracked))
+        {
+            foreach (var host in tracked)
+            {
+                if (!hosts.Contains(host))
+                {
+                    hosts.Add(host);
+                }
+            }
+        }
+
         foreach (var key in _hostByKey.Keys)
         {
             if (key.StartsWith(prefix, StringComparison.Ordinal) && _hostByKey.TryRemove(key, out var host))
@@ -411,6 +412,15 @@ internal sealed partial class ForgeBackendService
         {
             hosts.Add(live);
         }
+
+        foreach (var key in _detachedHosts.Where(pair => string.Equals(pair.Value, sessionId, StringComparison.Ordinal))
+                     .Select(static pair => pair.Key)
+                     .ToArray())
+        {
+            _detachedHosts.Remove(key);
+        }
+
+        _sessionHostSnapshots.TryRemove(sessionId, out _);
 
         foreach (var key in _hostModels.Keys)
         {
@@ -488,7 +498,12 @@ internal sealed partial class ForgeBackendService
         List<Exception>? failures = null;
         try
         {
-            await _reviews.DeleteSessionAsync(record.SessionId, ct).ConfigureAwait(false);
+            await _stepCommitter.RemoveSessionAsync(record.SessionId, ct).ConfigureAwait(false);
+            await RunReviewMutationAsync(
+                    record.WorkspacePath,
+                    () => _reviews.DeleteSessionAsync(record.SessionId, ct),
+                    ct)
+                .ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException)
         {

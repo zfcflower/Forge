@@ -35,11 +35,17 @@ internal sealed partial class ForgeBackendService
         return fallback is { Status: SessionStatus.Active } ? fallback : null;
     }
 
-    public Task<int> ReassignReviewSessionAsync(
+    public async Task<int> ReassignReviewSessionAsync(
         IReadOnlyList<long> ids,
         string targetSessionId,
-        CancellationToken ct = default) =>
-        _reviews.ReassignSessionAsync(ids, targetSessionId, ct);
+        CancellationToken ct = default)
+    {
+        var workspaces = await ReviewWorkspaceOfIdsAsync(ids, ct).ConfigureAwait(false);
+        return await RunReviewMutationAsync(
+            workspaces,
+            () => _reviews.ReassignSessionAsync(ids, targetSessionId, ct),
+            ct).ConfigureAwait(false);
+    }
 
     private async Task<SessionInfo> ResolveReviewOwningRootAsync(SessionInfo current, CancellationToken ct)
     {

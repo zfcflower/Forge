@@ -43,6 +43,16 @@ public sealed partial class SubAgentScheduler
         foreach (var candidate in restorable)
         {
             var state = candidate.State;
+            if (!string.IsNullOrWhiteSpace(state.AgentId))
+            {
+                // Every stored id still moves the counter, including a child whose previous run is unfinished in another
+                // host: a new host of this session must never mint the same agent id while that run is still alive.
+                lock (gate)
+                {
+                    BumpCounterLocked(state.Kind, state.AgentId);
+                }
+            }
+
             if (!state.Reusable
                 || state.FinishedAt is not { } finishedAt
                 || finishedAt > now

@@ -90,4 +90,16 @@ public static class BuiltInAgents
         ToolPermissions.FromAllowList(["read", "grep", "find", "ls", "repo_map", .. CodeTools, "git_status", "git_log", "git_diff", "shell", "spec_get", "spec_graph", "spec_search", "run_code"]));
 
     public static IReadOnlyList<AgentDefinition> All { get; } = [Scout, Worker, Plan, Reviewer];
+
+    /// <summary>
+    /// The host owns the Reviewer's role prompt and read-only tool set: a template or external definition may choose its
+    /// model, thinking step or description, but never replace what it is told or which tools it may call.
+    /// </summary>
+    public static AgentDefinition WithFixedReviewerRole(AgentDefinition definition)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        return string.Equals(definition.Name, Reviewer.Name, StringComparison.OrdinalIgnoreCase)
+            ? definition with { Prompt = Reviewer.Prompt, Permissions = Reviewer.Permissions }
+            : definition;
+    }
 }

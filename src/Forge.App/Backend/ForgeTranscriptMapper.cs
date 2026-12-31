@@ -17,7 +17,9 @@ namespace Forge.App.Backend;
 internal sealed record ForgeCompactionBoundaryPlan(
     int[] KeepBoundaryIndices,
     int? InsertBeforeIndex,
-    long? KeepSeq);
+    long? KeepSeq,
+    int? SplitRowIndex = null,
+    int SplitStepIndex = -1);
 
 /// <summary>
 /// Replays stored session messages into the flat virtualized transcript row list, preserving the legacy
@@ -235,10 +237,16 @@ internal static class ForgeTranscriptMapper
             }
 
             ForgeQuestionPrompt? question = null;
-            var isAskUser = string.Equals(call.Name, AskUserTool.Name, StringComparison.Ordinal);
+            // Sub-agents cannot ask the user: only the root session's ask_user_question becomes an interactive card.
+            var isAskUser = !_subAgent && string.Equals(call.Name, AskUserTool.Name, StringComparison.Ordinal);
             if (isAskUser && result?.IsError != true)
             {
-                var prompt = ForgeQuestionParser.TryCreatePrompt("q_" + call.Id, sessionId, call.ArgumentsJson, workingDirectory);
+                var prompt = ForgeQuestionParser.TryCreatePrompt(
+                    "q_" + call.Id,
+                    sessionId,
+                    call.ArgumentsJson,
+                    workingDirectory,
+                    seq);
                 if (prompt is not null)
                 {
                     SealStage();
@@ -363,10 +371,10 @@ internal static class ForgeTranscriptMapper
             AddStep(step, at, isTool: true);
         }
 
-        private static void ApplyResultMetadata(ForgeStepItem step, string toolName, MappedToolResult result)
+        private void ApplyResultMetadata(ForgeStepItem step, string toolName, MappedToolResult result)
         {
             step.HasError = result.IsError;
-            if (string.Equals(toolName, AskUserTool.Name, StringComparison.Ordinal))
+            if (!_subAgent && string.Equals(toolName, AskUserTool.Name, StringComparison.Ordinal))
             {
                 // ask_user_question results stay inline for the receipt renderer.
                 step.NeedsStoreLoad = false;
@@ -1226,17 +1234,6 @@ internal static class ForgeTranscriptMapper
         {
             orderedCompactions = [.. compactions];
             Array.Sort(orderedCompactions, static (a, b) => a.Seq.CompareTo(b.Seq));
-            if (!latestCompletedCompactionSeq.HasValue)
-            {
-                for (var i = orderedCompactions.Length - 1; i >= 0; i--)
-                {
-                    if (orderedCompactions[i].Status == CompactionStatus.Completed)
-                    {
-                        latestCompletedCompactionSeq = orderedCompactions[i].Seq;
-                        break;
-                    }
-                }
-            }
         }
 
         // Pre-scan tool results by call id (text, error, images, footer) so assistant calls map in one pass.
@@ -2025,19 +2022,26 @@ internal static class ForgeTranscriptMapper
         bool promoteNewestCompleted = true)
     {
         ForgeTranscriptItem? lastCompleted = null;
+        ForgeTranscriptItem? existingDivider = null;
         for (var i = 0; i < items.Count; i++)
         {
             var item = items[i];
             if (IsCompletedCompaction(item))
             {
                 lastCompleted = item;
+                if (item.CompactionKind == ForgeCompactionKind.Divider)
+                {
+                    existingDivider = item;
+                }
             }
         }
 
         ForgeTranscriptItem? boundary = null;
         if (promoteNewestCompleted)
         {
-            boundary = lastCompleted;
+            // The caller may have already named the active divider (a replay whose newer completed row does not replay);
+            // keep that choice, and promote the last completed row only when none is marked as the divider.
+            boundary = existingDivider ?? lastCompleted;
             for (var i = 0; i < items.Count; i++)
             {
                 var item = items[i];
@@ -2095,19 +2099,35 @@ internal static class ForgeTranscriptMapper
 
         int? insertBefore = null;
         long? keepSeq = null;
+        int? splitRow = null;
+        var splitStep = -1;
         if (boundary?.CompactionKeepSeq is { } seq && seq > 0)
         {
-            insertBefore = FindKeepBoundaryTargetIndex(items, seq);
-            if (insertBefore is not null)
+            var target = FindKeepBoundaryTarget(items, seq);
+            if (target is { } match)
             {
                 keepSeq = seq;
+                if (match.SplitStepIndex > 0 && match.SplitStepIndex < (items[match.RowIndex].Steps?.Count ?? 0))
+                {
+                    // The retained message starts inside a multi-step stage card: split the card so the boundary sits
+                    // between the summarized earlier steps and the retained later steps.
+                    splitRow = match.RowIndex;
+                    splitStep = match.SplitStepIndex;
+                    insertBefore = match.RowIndex + 1;
+                }
+                else
+                {
+                    insertBefore = match.RowIndex;
+                }
             }
         }
 
         return new ForgeCompactionBoundaryPlan(
             keepIndices?.ToArray() ?? [],
             insertBefore,
-            keepSeq);
+            keepSeq,
+            splitRow,
+            splitStep);
     }
 
     internal static void NormalizeCompactionBoundaryRows(
@@ -2120,20 +2140,63 @@ internal static class ForgeTranscriptMapper
         }
 
         var plan = PlanCompactionBoundary(items, promoteNewestCompleted);
-        var insertAt = plan.InsertBeforeIndex;
+        ApplyCompactionBoundaryPlan(
+            plan,
+            items.RemoveAt,
+            static _ => { },
+            (index, row) => items.Insert(index, row),
+            static _ => { },
+            (index, stepIndex) =>
+            {
+                var (before, after) = SplitStageRow(items[index], stepIndex);
+                items[index] = before;
+                items.Insert(index + 1, after);
+            },
+            static _ => { });
+    }
+
+    /// <summary>
+    /// Splits the previous retain boundaries, the stage card a boundary lands inside, and inserts the planned boundary.
+    /// The list callbacks mutate the owning rows; the after callbacks move external row indexes for each one-row change.
+    /// </summary>
+    internal static void ApplyCompactionBoundaryPlan(
+        ForgeCompactionBoundaryPlan plan,
+        Action<int> removeAt,
+        Action<int> afterRemove,
+        Action<int, ForgeTranscriptItem> insertAt,
+        Action<int> afterInsert,
+        Action<int, int>? splitAt = null,
+        Action<int>? afterSplit = null)
+    {
+        var splitRow = plan.SplitRowIndex;
+        if (splitRow is { } split && plan.SplitStepIndex > 0)
+        {
+            if (splitAt is null)
+            {
+                throw new InvalidOperationException("A boundary plan that splits a stage card requires a split callback.");
+            }
+
+            splitAt(split, plan.SplitStepIndex);
+            afterSplit?.Invoke(split + 1);
+        }
+
+        var insertBefore = plan.InsertBeforeIndex;
         for (var i = plan.KeepBoundaryIndices.Length - 1; i >= 0; i--)
         {
-            var index = plan.KeepBoundaryIndices[i];
-            items.RemoveAt(index);
-            if (insertAt is { } at && index < at)
+            var original = plan.KeepBoundaryIndices[i];
+            var index = splitRow is { } splitIndex && original > splitIndex ? original + 1 : original;
+            removeAt(index);
+            afterRemove(index);
+            if (insertBefore is { } at && index < at)
             {
-                insertAt = at - 1;
+                insertBefore = at - 1;
             }
         }
 
-        if (insertAt is { } target && plan.KeepSeq is { } seq)
+        if (insertBefore is { } target && plan.KeepSeq is { } seq)
         {
-            items.Insert(Math.Clamp(target, 0, items.Count), BuildKeepBoundary(seq));
+            insertAt(target, BuildKeepBoundary(seq));
+            afterInsert(target);
         }
     }
 
@@ -2159,7 +2222,9 @@ internal static class ForgeTranscriptMapper
         item.CompactionTitle = ForgeTranscriptLocalization.CompactionTitle(ForgeCompactionKind.Divider);
     }
 
-    private static int? FindKeepBoundaryTargetIndex(IReadOnlyList<ForgeTranscriptItem> items, long seq)
+    private readonly record struct KeepBoundaryTarget(int RowIndex, int SplitStepIndex);
+
+    private static KeepBoundaryTarget? FindKeepBoundaryTarget(IReadOnlyList<ForgeTranscriptItem> items, long seq)
     {
         for (var i = 0; i < items.Count; i++)
         {
@@ -2169,11 +2234,6 @@ internal static class ForgeTranscriptMapper
                 continue;
             }
 
-            if (item.Kind != ForgeTranscriptRowKind.CompactionDivider && item.Seq == seq)
-            {
-                return i;
-            }
-
             if (item.Kind == ForgeTranscriptRowKind.TurnProcess && item.Steps is { } steps)
             {
                 for (var s = 0; s < steps.Count; s++)
@@ -2181,13 +2241,88 @@ internal static class ForgeTranscriptMapper
                     var step = steps[s];
                     if (step.ThinkingSeq == seq || step.ArgumentsSeq == seq || step.ResultSeq == seq)
                     {
-                        return i;
+                        return new KeepBoundaryTarget(i, s > 0 && s < steps.Count ? s : -1);
                     }
                 }
+            }
+
+            if (item.Kind != ForgeTranscriptRowKind.CompactionDivider && item.Seq == seq)
+            {
+                return new KeepBoundaryTarget(i, -1);
             }
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Splits a stage card at <paramref name="stepIndex"/> into two cards with the same stage number, preserving step
+    /// order and rebuilding each part's header and duration bar.
+    /// </summary>
+    internal static (ForgeTranscriptItem Before, ForgeTranscriptItem After) SplitStageRow(
+        ForgeTranscriptItem source,
+        int stepIndex)
+    {
+        var steps = source.Steps ?? [];
+        var beforeSteps = new List<ForgeStepItem>(stepIndex);
+        for (var i = 0; i < stepIndex && i < steps.Count; i++)
+        {
+            beforeSteps.Add(steps[i]);
+        }
+
+        var afterSteps = new List<ForgeStepItem>(Math.Max(0, steps.Count - stepIndex));
+        for (var i = stepIndex; i < steps.Count; i++)
+        {
+            afterSteps.Add(steps[i]);
+        }
+
+        return (CloneStagePart(source, beforeSteps, stepIndex, "before"),
+            CloneStagePart(source, afterSteps, stepIndex, "after"));
+    }
+
+    private static ForgeTranscriptItem CloneStagePart(
+        ForgeTranscriptItem source,
+        List<ForgeStepItem> steps,
+        int splitStepIndex,
+        string suffix)
+    {
+        var elapsed = SumStageDurationSeconds(steps);
+        var toolCount = 0;
+        for (var i = 0; i < steps.Count; i++)
+        {
+            if (steps[i].Family != ForgeStepFamily.Thinking)
+            {
+                toolCount++;
+            }
+        }
+
+        var row = new ForgeTranscriptItem
+        {
+            Id = source.Id + "_split" + splitStepIndex.ToString(CultureInfo.InvariantCulture) + "_" + suffix,
+            Kind = ForgeTranscriptRowKind.TurnProcess,
+            Seq = source.Seq,
+            Round = source.Round,
+            At = source.At,
+            Timestamp = source.Timestamp,
+            TurnStatus = source.TurnStatus,
+            TurnStatusBadge = source.TurnStatusBadge,
+            StageIndex = source.StageIndex,
+            StepSummaryText = ForgeTranscriptLocalization.StageHeaderText(
+                source.StageIndex,
+                ForgeTranscriptLocalization.DominantStageName(steps),
+                steps.Count,
+                toolCount,
+                elapsed),
+            ElapsedText = ForgeTranscriptLocalization.FormatDuration(elapsed),
+            Steps = steps,
+            Segments = BuildSegmentsFromSteps(steps, elapsed),
+            HasRailAbove = source.HasRailAbove || suffix == "after",
+            HasRailBelow = source.HasRailBelow || suffix == "before",
+            IsStageCurrent = false,
+        };
+        row.StageElapsedSeconds = elapsed;
+        row.SetRefresh(ForgeTranscriptRefreshKind.Stage);
+        return row;
     }
 
     private static ForgeTranscriptItem BuildCompactionRow(CompactionRecord record, long? latestCompletedSeq)
@@ -2198,7 +2333,7 @@ internal static class ForgeTranscriptMapper
                 ? ForgeCompactionKind.Divider
                 : ForgeCompactionKind.Superseded,
             CompactionStatus.Running => ForgeCompactionKind.Running,
-            CompactionStatus.Failed => string.Equals(record.ErrorType, "compaction.interrupted", StringComparison.Ordinal)
+            CompactionStatus.Failed => string.Equals(record.ErrorType, CompactionErrors.Interrupted, StringComparison.Ordinal)
                 ? ForgeCompactionKind.Interrupted
                 : ForgeCompactionKind.Failed,
             _ => ForgeCompactionKind.Failed,

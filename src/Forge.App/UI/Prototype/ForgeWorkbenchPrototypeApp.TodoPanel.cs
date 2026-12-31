@@ -687,7 +687,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     {
                         try
                         {
-                            await _backend!.DeleteTodoAsync(cancelledId).ConfigureAwait(false);
+                            await _backend!.DeleteTodoAsync(sessionId, cancelledId).ConfigureAwait(false);
                         }
                         catch (Exception ex)
                         {
@@ -798,7 +798,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             string? error = null;
             try
             {
-                await _backend.DeleteTodoAsync(todoId).ConfigureAwait(false);
+                await _backend.DeleteTodoAsync(sessionId, todoId).ConfigureAwait(false);
             }
             catch (Exception ex)
             {

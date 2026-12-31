@@ -240,7 +240,7 @@ public sealed partial class AgentLoop
         manualDrainCancellation.Cancel();
         foreach (var item in pending)
         {
-            SettlePending(item, CompactionStatus.Failed, "Compaction was interrupted", result: null, "compaction.interrupted");
+            SettlePending(item, CompactionStatus.Failed, CompactionErrors.InterruptedMessage, result: null, CompactionErrors.Interrupted);
         }
 
         foreach (var item in held)
@@ -1141,7 +1141,7 @@ public sealed partial class AgentLoop
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            const string error = "Compaction was interrupted";
+            const string error = CompactionErrors.InterruptedMessage;
             if (running is not null && !settled)
             {
                 var updated = await FailCompactionAsync(
@@ -1153,7 +1153,7 @@ public sealed partial class AgentLoop
                         error,
                         policy,
                         spend.Usage,
-                        "compaction.interrupted",
+                        CompactionErrors.Interrupted,
                         inputId)
                     .ConfigureAwait(false);
                 if (pending is not null && updated)
@@ -2226,30 +2226,18 @@ public sealed partial class AgentLoop
             return null;
         }
 
-        var compactions = await store.GetCompactionsAsync(instance.SessionId, ct).ConfigureAwait(false);
+        var settled = await SessionHistory.SettleRunningCompactionsAsync(
+                store,
+                instance.SessionId,
+                ct)
+            .ConfigureAwait(false);
         instance.CompactionsSettled = true;
-        for (var index = compactions.Count - 1; index >= 0; index--)
+        foreach (var row in settled.Settled)
         {
-            var row = compactions[index];
-            if (row.Status != CompactionStatus.Running)
-            {
-                continue;
-            }
-
-            const string error = "Compaction was interrupted";
-            await store.UpdateCompactionAsync(
-                row with
-                {
-                    Status = CompactionStatus.Failed,
-                    Error = error,
-                    ErrorType = "compaction.interrupted",
-                    At = CurrentCompaction.Clock.GetUtcNow(),
-                },
-                CancellationToken.None).ConfigureAwait(false);
             sink.Emit(new AgentCompactionInterrupted(instance.Id, row.Reason, row.InputId));
         }
 
-        return compactions;
+        return settled.Compactions;
     }
 
     private sealed partial class CompactionRetryState(

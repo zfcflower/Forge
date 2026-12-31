@@ -668,26 +668,20 @@ internal sealed partial class ForgeBackendService
     private AgentHost? DetachSessionHosts(string sessionId)
     {
         StopPromptWatcher(sessionId);
-        _hostBySession.TryRemove(sessionId, out var primary);
-        var prefix = sessionId + "|";
-        foreach (var key in _hostByKey.Keys)
+        List<AgentHost> hosts = [];
+        AgentHost? primary;
+        lock (_sessionHostLifecycleLock)
         {
-            if (key.StartsWith(prefix, StringComparison.Ordinal) && _hostByKey.TryRemove(key, out var host))
-            {
-                if (!ReferenceEquals(host, primary))
-                {
-                    ReleaseHostSurface(sessionId, host);
-                    host.Dispose();
-                }
-            }
+            _hostBySession.TryGetValue(sessionId, out primary);
+            DetachSessionHostsLocked(sessionId, hosts);
         }
 
-        _rootBySession.TryRemove(sessionId, out _);
-        foreach (var key in _hostModels.Keys)
+        for (var i = 0; i < hosts.Count; i++)
         {
-            if (key.StartsWith(prefix, StringComparison.Ordinal))
+            if (!ReferenceEquals(hosts[i], primary))
             {
-                _hostModels.TryRemove(key, out _);
+                ReleaseHostSurface(sessionId, hosts[i]);
+                hosts[i].Dispose();
             }
         }
 

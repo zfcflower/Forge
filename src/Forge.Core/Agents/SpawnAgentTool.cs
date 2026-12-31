@@ -12,7 +12,7 @@ namespace Forge.Core.Agents;
 /// One kind is not a spawn at all: <c>Reviewer</c> is the review pipeline's own child, so a call that names it runs
 /// <see cref="ReviewRunner"/> and never starts a bare read-only child whose text nobody would parse into a verdict,
 /// findings or a ledger entry. With a <c>review.stepId</c> it reviews that checklist step and binds the verdict to the
-/// worktree fingerprint the completion gate reads; without one it reviews the scope the <c>review</c> object names (branch
+/// step verdict the plan panel reads; without one it reviews the scope the <c>review</c> object names (branch
 /// by default, or a commit, range, steps or the uncommitted tree). A host without a review pipeline
 /// (<see cref="ReviewRunner"/> null) refuses the kind outright; while agent-triggered step reviews are switched off the scope
 /// fields stay offered and <c>review.stepId</c> is refused.
@@ -58,10 +58,10 @@ public sealed class SpawnAgentTool : ITool
         ""","model":{"type":"string","description":"Per-spawn model id from `models` (via `run_code` when active; incompatible with resumeId)."},"provider":{"type":"string","description":"Connected provider id or display name to disambiguate `model`."},"thinking":{"type":"string","description":"Reasoning effort: off, minimal, low, medium, high, xhigh, max (clamped)."}""";
 
     private const string ReviewScopeFields =
-        ""","review":{"type":"object","description":"Reviewer scope options (kind \"Reviewer\" only).","properties":{"base":{"type":"string","description":"Range start (single rev, not a range): with `to` = merge-base..to; alone = branch + working tree vs it (default: repo default branch)."},"to":{"type":"string","description":"Range end rev (needs `base`; merge-base..to, no working tree; need not be HEAD)."},"commit":{"type":"string","description":"Single commit/ref vs first parent (no working tree)."},"uncommitted":{"type":"boolean","description":"Uncommitted working-tree changes vs HEAD only."},"steps":{"type":"array","items":{"type":"string"},"description":"Checklist step ids for read-only scope review (no ledger/gate)."},"paths":{"type":"array","items":{"type":"string"},"description":"Restrict review to these paths."},"focus":{"type":"string","description":"Areas to focus on."}""";
+        ""","review":{"type":"object","description":"Reviewer scope options (kind \"Reviewer\" only).","properties":{"base":{"type":"string","description":"Range start (single rev, not a range): with `to` = merge-base..to; alone = branch + working tree vs it (default: repo default branch)."},"to":{"type":"string","description":"Range end rev (needs `base`; merge-base..to, no working tree; need not be HEAD)."},"commit":{"type":"string","description":"Single commit/ref vs first parent (no working tree)."},"uncommitted":{"type":"boolean","description":"Uncommitted working-tree changes vs HEAD only."},"steps":{"type":"array","items":{"type":"string"},"description":"Checklist step ids for read-only scope review (no step verdict)."},"paths":{"type":"array","items":{"type":"string"},"description":"Restrict review to these paths."},"focus":{"type":"string","description":"Areas to focus on."}""";
 
     private const string ReviewStepField =
-        ""","stepId":{"type":"string","description":"Checklist step id from `todo_list`; reviews committed step changes and records gating verdict."}""";
+        ""","stepId":{"type":"string","description":"Checklist step id from `todo_list`; reviews the completed step's committed or path-list change set and records its verdict."}""";
 
     private const string ReviewFieldsTail = """},"additionalProperties":false}""";
 
@@ -73,10 +73,10 @@ public sealed class SpawnAgentTool : ITool
     private const string ReviewScopeHelp =
         "\n\nReviewer (`kind: \"Reviewer\"`): runs the review pipeline, never a bare child (verdict + findings in review panel; no `review` = branch + uncommitted tree vs default branch, `task` = intent). "
         + "`review`: `base`+`to`, `commit`, `uncommitted`, `steps`, or `base` (+ `paths`/`focus`). "
-        + "Scope reviews never gate/record steps — re-request the same scope after fixes. Follow the next action in its report; supports `model`/`provider`/`thinking`, `resumeId`, `fresh`.";
+        + "Scope reviews never record a step verdict — re-request the same scope after fixes. Follow the next action in its report; supports `model`/`provider`/`thinking`, `resumeId`, `fresh`.";
 
     private const string ReviewStepHelp =
-        "\n\nStep reviews (`agentReviewEnabled`): marking a changed plan step `done` commits it without completing until `review.stepId` approves (records verdict & gates step), then call `todo_update` `done` again. No-change steps are not gated.";
+        "\n\nStep reviews (`agentReviewEnabled`): a step is completed first with `todo_update` `done`; a completed step that changed files (it has a commit or path-list change set) can then be reviewed with `review.stepId` (records the verdict and the review watermark). A scope/step review never decides whether the step is done: when it requests changes, reopen that same step with `todo_update` `in_progress`, fix, and mark it `done` again — the host automatically reviews the step again after a delivered automatic fix round. No-change steps have no change set to review.";
 
     private readonly SubAgentScheduler scheduler;
     private readonly Func<SpawnModelRequest, SpawnModelChoice>? spawnModels;
@@ -234,7 +234,7 @@ public sealed class SpawnAgentTool : ITool
 
         // The reviewer kind is the review pipeline's own child, not a spawn: its text has to be parsed into a verdict, its
         // findings recorded and its report shaped by the pipeline, which is exactly what a bare read-only child would skip.
-        // A step review is the pipeline's step mode (the ledger, the fingerprint and the gate are the runner's business).
+        // A step review is the pipeline's step mode (the ledger, the watermark and the verdict are the runner's business).
         if (string.Equals(kind, ReviewerKind, StringComparison.OrdinalIgnoreCase))
         {
             // The built-in Reviewer does not list this tool either, so this only catches an agent kind a user overrode that
@@ -309,7 +309,7 @@ public sealed class SpawnAgentTool : ITool
                     focus: review.Focus,
                     paths: review.Paths);
                 var started = await reviewRunner
-                    .RunAsync(request with { Model = reviewModel, ResumeId = resumeId, AllowAutoReuse = !fresh }, ct)
+                    .RunAsync(request with { Model = reviewModel, ResumeId = resumeId, AllowAutoReuse = false }, ct)
                     .ConfigureAwait(false);
                 return started.Status switch
                 {
@@ -328,7 +328,7 @@ public sealed class SpawnAgentTool : ITool
                 focus: review.Focus,
                 paths: review.Paths);
             var scoped = await reviewRunner
-                .RunAsync(scopeRequest with { Model = reviewModel, ResumeId = resumeId, AllowAutoReuse = !fresh }, ct)
+                .RunAsync(scopeRequest with { Model = reviewModel, ResumeId = resumeId, AllowAutoReuse = false }, ct)
                 .ConfigureAwait(false);
             return scoped.Status switch
             {

@@ -6,12 +6,10 @@ using Forge.Logging;
 namespace Forge.Core.Agents;
 
 /// <summary>
-/// Updates one checklist item by id (status, title, note or step fields). Marking a step done commits it when the host has a
-/// step committer; leaving done clears the step's done-time fields and its approving review verdict.
-/// <para>With agent-triggered step reviews on (and while this agent can start one), marking a step done first commits its
-/// changes and keeps the step not done until its step review approves: the finishing call answers that the step is not done
-/// yet and names the next action, and only a later call with an approval covering every step commit sets <c>done</c>. A
-/// step that changed nothing finishes without a review.</para>
+/// Updates one checklist item by id (status, title, note or step fields). Marking a step done completes it in the plan and
+/// reconciles the step's work window through the host's <see cref="IStepCommitter"/>; the step's review is a post-done
+/// state on the side, never a precondition of completing it. Leaving done clears the step's done-time fields so the next
+/// done is a new revision.
 /// </summary>
 public sealed class TodoUpdateTool : ITool
 {
@@ -21,28 +19,20 @@ public sealed class TodoUpdateTool : ITool
         """{"type":"object","properties":{"id":{"type":"string","description":"Item id."},"status":{"type":"string","enum":["pending","in_progress","done"],"description":"Setting in_progress resets any other in_progress item to pending."},"title":{"type":"string","description":"New imperative title."},"note":{"type":"string","description":"New note (empty clears)."},"summary":{"type":"string","description":"Done summary (Markdown; what/why not visible in diff; empty clears)."},"verification":{"type":"string","description":"status=done checks as `check → result` (bullet list if multiple, or \"not verified\"; never claim unrun checks; empty clears)."},"commitSubject":{"type":"string","description":"status=done imperative commit subject in repo style (check `git_log`; no todo/plan markers or ids; empty clears; defaults to title)."}},"required":["id"],"additionalProperties":false}""";
 
     private const string Description =
-        "Update one TODO item by id (status, title, note, or done-time summary/verification/commitSubject). Marking `done` keeps the item as history and commits the step's changes on repo sessions.";
-
-    private const string StepReviewHelp =
-        "\n\nWith agent-triggered step reviews on, marking a step `done` commits its changes but does not complete it: the status stays as it was until its step review approves. Request the committed step's review with `spawn_agent` (`kind: \"Reviewer\"`, `review.stepId`), then call `todo_update` with status `done` again after it approves. A step that changed nothing completes without a review.";
+        "Update one TODO item by id (status, title, note, or done-time summary/verification/commitSubject). Marking `done` completes the item and commits the step's own delta on repo sessions; a step that changed files is then reviewable.";
 
     private readonly ITodoStore store;
     private readonly ITodoGroupStore? groupStore;
     private readonly IPlanStore? planStore;
     private readonly IStepCommitter? committer;
     private readonly StepReviewLedger? ledger;
-    private readonly Func<ReviewFixPolicy>? reviewFix;
-    private readonly int maxSubAgentDepth;
-    private volatile bool stepReviews;
-    private volatile ToolDefinition definition;
+    private readonly Func<ToolContext, TodoItem, CancellationToken, ValueTask>? stepDone;
 
     public TodoUpdateTool(
         ITodoStore store,
         IStepCommitter? committer = null,
         StepReviewLedger? ledger = null,
-        bool stepReviews = false,
-        Func<ReviewFixPolicy>? reviewFix = null,
-        int maxSubAgentDepth = 2)
+        Func<ToolContext, TodoItem, CancellationToken, ValueTask>? stepDone = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         this.store = store;
@@ -50,35 +40,12 @@ public sealed class TodoUpdateTool : ITool
         planStore = store as IPlanStore;
         this.committer = committer;
         this.ledger = ledger;
-        this.stepReviews = stepReviews;
-        this.reviewFix = reviewFix;
-        this.maxSubAgentDepth = maxSubAgentDepth;
-        definition = BuildDefinition();
+        this.stepDone = stepDone;
     }
 
-    public ToolDefinition Definition => definition;
+    public ToolDefinition Definition => new(Name, Description, SchemaJson);
 
     public ToolSideEffect SideEffect => ToolSideEffect.Write;
-
-    /// <summary>
-    /// Switches the step-review gate (and its description paragraph) on a live host, so the next model request sees the
-    /// current surface. The host republishes the definitions after calling it.
-    /// </summary>
-    public void SetStepReviews(bool enabled)
-    {
-        if (stepReviews == enabled)
-        {
-            return;
-        }
-
-        stepReviews = enabled;
-        definition = BuildDefinition();
-    }
-
-    private ToolDefinition BuildDefinition() => new(
-        Name,
-        Description + (stepReviews ? StepReviewHelp : string.Empty),
-        SchemaJson);
 
     public async ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct)
     {
@@ -132,62 +99,66 @@ public sealed class TodoUpdateTool : ITool
             var step = commitSubject is null && summary is null && verification is null
                 ? null
                 : new TodoStepFields(commitSubject, summary, verification, null);
-            TodoUpdateOutcome? outcome;
-            if (status == TodoStatus.Done && before.Status != TodoStatus.Done && StepReviewGateActive(context))
+            var outcome = await store.UpdateAsync(id, title, status, note, step, ct).ConfigureAwait(false);
+            if (outcome is null)
             {
-                // Commit first, complete only after the step's review approves: the fields land without a status change, the
-                // commit gives the review an immutable change set, and the status stays as it was until an approval covers it.
-                outcome = await store.UpdateAsync(id, title, null, note, step, ct).ConfigureAwait(false);
-                if (outcome is null)
-                {
-                    return new ToolResult($"No TODO with id \"{id}\".", IsError: true);
-                }
-
-                StepCommitResult? commit = null;
-                if (committer is not null)
-                {
-                    commit = await CommitStepAsync(context.SessionId, committer, outcome.Item, ct).ConfigureAwait(false);
-                }
-
-                var afterCommit = await store.ListAsync(context.SessionId, ct).ConfigureAwait(false);
-                var current = afterCommit.FirstOrDefault(item => string.Equals(item.Id, id, StringComparison.Ordinal))
-                              ?? outcome.Item;
-                var refusal = await GateRefusalAsync(context, current, commit, ct).ConfigureAwait(false);
-                if (refusal is not null)
-                {
-                    return new ToolResult(refusal, IsError: true);
-                }
-
-                outcome = await store.UpdateAsync(id, null, TodoStatus.Done, null, null, ct).ConfigureAwait(false);
-                if (outcome is null)
-                {
-                    return new ToolResult($"No TODO with id \"{id}\".", IsError: true);
-                }
+                return new ToolResult($"No TODO with id \"{id}\".", IsError: true);
             }
-            else
-            {
-                outcome = await store.UpdateAsync(id, title, status, note, step, ct).ConfigureAwait(false);
-                if (outcome is null)
-                {
-                    return new ToolResult($"No TODO with id \"{id}\".", IsError: true);
-                }
 
-                // A step that leaves done loses an existing approval (code is changing again), while preserving a
-                // RequestChanges record, Rounds count, and ReviewedShas watermark so the agent's next review diffs only the
-                // unreviewed fix commits.
-                if (ledger is not null && before.Status == TodoStatus.Done && status is not null && status != TodoStatus.Done)
+            StepCommitResult? commitResult = null;
+            if (committer is not null)
+            {
+                if (outcome.Paused.Count > 0)
                 {
-                    await ledger.EnsureLoadedAsync(context.SessionId, ct).ConfigureAwait(false);
-                    var existingVerdict = ledger.Find(context.SessionId, outcome.Item.Id);
-                    if (existingVerdict is null || existingVerdict.Verdict == ReviewVerdict.Approve)
+                    for (var index = 0; index < outcome.Paused.Count; index++)
                     {
-                        ledger.Forget(context.SessionId, outcome.Item.Id);
+                        await TryStepRemovedAsync(committer, outcome.Paused[index], ct).ConfigureAwait(false);
                     }
                 }
 
-                if (committer is not null && finishes && outcome.Item.Status == TodoStatus.Done)
+                if (outcome.Item.Status == TodoStatus.InProgress)
                 {
-                    await CommitStepAsync(context.SessionId, committer, outcome.Item, ct).ConfigureAwait(false);
+                    if (before.Status == TodoStatus.Done)
+                    {
+                        // A stale window left by an earlier interrupted revision must not become this revision's baseline.
+                        await TryStepRemovedAsync(committer, outcome.Item, ct).ConfigureAwait(false);
+                    }
+
+                    await TryStepStartedAsync(committer, outcome.Item, ct).ConfigureAwait(false);
+                }
+                else if ((status != TodoStatus.InProgress
+                          && status != TodoStatus.Done
+                          && before.Status == TodoStatus.InProgress)
+                         || (status == TodoStatus.Pending && before.Status == TodoStatus.Done))
+                {
+                    await TryStepRemovedAsync(committer, outcome.Item, ct).ConfigureAwait(false);
+                }
+
+                if (outcome.Item.Status == TodoStatus.Done)
+                {
+                    // Reconcile on every update of a done step, not only the transition: a completion interrupted between
+                    // storing done and committing leaves its window behind for the next done update (or another step's
+                    // reconcile) to finish.
+                    commitResult = await CommitStepAsync(context.SessionId, committer, outcome.Item, ct).ConfigureAwait(false);
+                    var fallbackIds = new List<string>(commitResult.PathFallbackStepIds);
+                    if (commitResult.ChangePathsAttached
+                        && !fallbackIds.Contains(outcome.Item.Id, StringComparer.Ordinal))
+                    {
+                        fallbackIds.Add(outcome.Item.Id);
+                    }
+
+                    if (fallbackIds.Count > 0 && ledger is not null)
+                    {
+                        // A path-list delta cannot be watermarked by commit shas: drop the stale verdict/watermark while
+                        // keeping the auto-fix round count so a spent cycle cannot silently reopen.
+                        await ledger.EnsureLoadedAsync(context.SessionId, ct).ConfigureAwait(false);
+                        for (var index = 0; index < fallbackIds.Count; index++)
+                        {
+                            ledger.DropVerdict(context.SessionId, fallbackIds[index]);
+                        }
+
+                        await ledger.FlushAsync().WaitAsync(ct).ConfigureAwait(false);
+                    }
                 }
             }
 
@@ -210,6 +181,27 @@ public sealed class TodoUpdateTool : ITool
             }
 
             var itemsAfter = await store.ListAsync(context.SessionId, ct).ConfigureAwait(false);
+            var completed = itemsAfter.FirstOrDefault(item => string.Equals(item.Id, outcome.Item.Id, StringComparison.Ordinal))
+                ?? outcome.Item;
+            var commitSucceeded = commitResult is not { Outcome: StepCommitOutcome.Failed or StepCommitOutcome.Skipped }
+                && string.IsNullOrWhiteSpace(completed.CommitError);
+            if (outcome.Item.Status == TodoStatus.Done
+                && stepDone is not null
+                && commitSucceeded
+                && (finishes
+                    || commitResult is { Outcome: StepCommitOutcome.Committed }
+                    || commitResult is { ChangePathsAttached: true }))
+            {
+                try
+                {
+                    await stepDone(context, completed, ct).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException)
+                {
+                    ForgeLog.Warn("review", $"automatic review after step '{completed.Id}' could not be requested: {exception.Message}");
+                }
+            }
+
             var groupsAfter = groupStore is not null
                 ? await groupStore.ListGroupsAsync(context.SessionId, ct).ConfigureAwait(false)
                 : [];
@@ -238,126 +230,29 @@ public sealed class TodoUpdateTool : ITool
         }
     }
 
-    /// <summary>
-    /// Whether this call runs under the step-review gate: the host's step-review switch is on, this agent can start a review
-    /// (root within the sub-agent depth cap, holding <c>spawn_agent</c>), and a ledger exists to read verdicts from. Any of
-    /// those missing means gating would refuse a step the agent has no way to get reviewed, so the legacy path runs instead.
-    /// </summary>
-    private bool StepReviewGateActive(ToolContext context)
+    private static async ValueTask TryStepStartedAsync(IStepCommitter committer, TodoItem item, CancellationToken ct)
     {
-        if (!stepReviews || ledger is null || !AgentHost.CanSpawnSubAgent(context.AgentDepth, maxSubAgentDepth))
+        try
         {
-            return false;
+            await committer.StepStartedAsync(item, ct).ConfigureAwait(false);
         }
-
-        return context.Tools is not { } tools || tools.TryGet(SpawnAgentTool.Name, out _);
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            ForgeLog.Warn("step-window", $"could not start the work window of step '{item.Id}': {exception.Message}");
+        }
     }
 
-    /// <summary>The refusal text when the step cannot be marked done yet, or null when an approval covers it (or nothing changed).</summary>
-    private async ValueTask<string?> GateRefusalAsync(
-        ToolContext context,
-        TodoItem item,
-        StepCommitResult? commit,
-        CancellationToken ct)
+    private static async ValueTask TryStepRemovedAsync(IStepCommitter committer, TodoItem item, CancellationToken ct)
     {
-        if (ledger is null)
+        try
         {
-            return null;
+            await committer.StepRemovedAsync(item, ct).ConfigureAwait(false);
         }
-
-        if (commit is { Outcome: StepCommitOutcome.Failed })
+        catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            return $"Step \"{item.Id}\" is not done (status stays {StatusName(item.Status)}): {commit.Message}";
+            ForgeLog.Warn("step-window", $"could not drop the work window of step '{item.Id}': {exception.Message}");
         }
-
-        var required = new List<string>(item.AllCommitIds());
-        if (commit is { Outcome: StepCommitOutcome.Committed, CommitId: { Length: > 0 } committed }
-            && !required.Contains(committed, StringComparer.OrdinalIgnoreCase))
-        {
-            required.Add(committed);
-        }
-
-        if (required.Count == 0)
-        {
-            // Nothing changed (or step commits are skipped): no committed change set an approval could bind to.
-            return null;
-        }
-
-        await ledger.EnsureLoadedAsync(context.SessionId, ct).ConfigureAwait(false);
-        var record = ledger.Find(context.SessionId, item.Id);
-        var reviewed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (record is not null)
-        {
-            if (record.ReviewedShas is { } shas)
-            {
-                for (var index = 0; index < shas.Count; index++)
-                {
-                    if (!string.IsNullOrWhiteSpace(shas[index]))
-                    {
-                        reviewed.Add(shas[index].Trim());
-                    }
-                }
-            }
-
-            if (!string.IsNullOrWhiteSpace(record.CommitId))
-            {
-                reviewed.Add(record.CommitId.Trim());
-            }
-        }
-
-        var unreviewed = required.Count(sha => !reviewed.Contains(sha));
-        if (record is { Verdict: ReviewVerdict.Approve } && unreviewed == 0)
-        {
-            return null;
-        }
-
-        var limit = Math.Max(1, (reviewFix?.Invoke() ?? ReviewFixPolicy.Default).MaxRounds);
-        string next;
-        if (ledger.TryGetReviewPending(context.SessionId, item.Id, out _))
-        {
-            next = "its step review is in flight: wait for its `<background-result>` report, then retry todo_update status done.";
-        }
-        else if (ledger.BlockedRounds(context.SessionId, item.Id) > limit
-                 && commit is not { Outcome: StepCommitOutcome.Committed })
-        {
-            next = $"its step review has been blocked by open findings more than {limit} times: do not request another review; summarize the open findings and ask the user with ask_user_question how to proceed.";
-        }
-        else if (unreviewed > 0)
-        {
-            next = $"its unreviewed step changes have to pass a step review first: call spawn_agent (kind \"Reviewer\", review.stepId \"{item.Id}\"), then retry todo_update status done after the review approves."
-                + (ledger.Rounds(context.SessionId, item.Id) == StepReviewLedger.TerminalRounds
-                    ? " Its automatic rounds are over (terminal): an approving review clears that; otherwise ask the user with ask_user_question how to proceed."
-                    : string.Empty);
-        }
-        else if (ledger.Rounds(context.SessionId, item.Id) == StepReviewLedger.TerminalRounds)
-        {
-            next = "its automatic review rounds are over: do not start another review; summarize what still stands and ask the user with ask_user_question how to proceed.";
-        }
-        else if (record is { Verdict: ReviewVerdict.RequestChanges })
-        {
-            next = "its review asked for changes and no new commit covers them: fix the findings, resolve addressed ones as the review report says, then retry todo_update status done (it commits the fix) and request the step review again.";
-        }
-        else
-        {
-            next = $"it has no approving step review yet: call spawn_agent (kind \"Reviewer\", review.stepId \"{item.Id}\"), then retry todo_update status done after the review approves.";
-        }
-
-        var commitLine = commit switch
-        {
-            { Outcome: StepCommitOutcome.Committed } => (commit.Message ?? "Committed.") + " ",
-            { Outcome: StepCommitOutcome.NoChanges } => "No uncommitted changes to commit. ",
-            null => string.Empty,
-            _ => (commit.Message ?? string.Empty) + " ",
-        };
-        return $"{commitLine}Step \"{item.Id}\" is not done (status stays {StatusName(item.Status)}): {next}";
     }
-
-    private static string StatusName(TodoStatus status) => status switch
-    {
-        TodoStatus.InProgress => "in_progress",
-        TodoStatus.Done => "done",
-        _ => "pending",
-    };
 
     private static TodoItem? NextOpenStep(TodoPlanView plan, string id)
     {
@@ -449,9 +344,19 @@ public sealed class TodoUpdateTool : ITool
         {
             return await stepCommitter.CommitStepAsync(item, ct).ConfigureAwait(false);
         }
+        catch (OperationCanceledException)
+        {
+            await TryRecordFailureAsync(
+                    sessionId,
+                    item.Id,
+                    "The step commit was cancelled before it finished; retry it with todo_update status done.",
+                    CancellationToken.None)
+                .ConfigureAwait(false);
+            throw;
+        }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            await TryRecordFailureAsync(sessionId, item.Id, exception.Message, ct).ConfigureAwait(false);
+            await TryRecordFailureAsync(sessionId, item.Id, exception.Message, CancellationToken.None).ConfigureAwait(false);
             return new StepCommitResult(StepCommitOutcome.Failed, null, "The step could not be committed: " + exception.Message);
         }
     }

@@ -397,7 +397,9 @@ public sealed partial class SqliteSessionStore
 
                 // Pending queued inputs and the staged revert row belong to the removed suffix; the commit transaction clears
                 // the revert marker atomically with the tail so a crash cannot undo files after history was already cut (#2).
-                foreach (var table in new[] { "session_inbox", "session_reverts" })
+                // A rewind resets the whole session's delivery state too: clearing session_message_outbox drops synthetic
+                // deliveries queued for the discarded work instead of waking the rewound conversation with stale reports.
+                foreach (var table in new[] { "session_inbox", "session_message_outbox", "session_reverts" })
                 {
                     await using var clear = Command(connection, transaction, $"DELETE FROM {table} WHERE session_id = $id");
                     clear.Parameters.AddWithValue("$id", sessionId);

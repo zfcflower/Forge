@@ -1,6 +1,6 @@
 using System.Text.Json;
 using Forge.Abstractions;
-using Forge.Core.Storage;
+using Forge.Logging;
 
 namespace Forge.Core.Agents;
 
@@ -17,26 +17,20 @@ public sealed class TodoWriteTool : ITool
 
     private readonly ITodoStore store;
     private readonly ITodoGroupStore? groupStore;
-    private volatile bool stepReviews;
+    private readonly IStepCommitter? committer;
 
-    public TodoWriteTool(ITodoStore store, bool stepReviews = false)
+    public TodoWriteTool(ITodoStore store, IStepCommitter? committer = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         this.store = store;
         groupStore = store as ITodoGroupStore;
-        this.stepReviews = stepReviews;
+        this.committer = committer;
         Definition = new ToolDefinition(Name, Description, SchemaJson);
     }
 
     public ToolDefinition Definition { get; }
 
     public ToolSideEffect SideEffect => ToolSideEffect.Write;
-
-    /// <summary>
-    /// With agent-triggered step reviews on, a new step cannot start as <c>done</c>: steps are completed through
-    /// <c>todo_update</c>, which commits them and lets their step review approve the work.
-    /// </summary>
-    public void SetStepReviews(bool enabled) => stepReviews = enabled;
 
     public async ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct)
     {
@@ -107,17 +101,29 @@ public sealed class TodoWriteTool : ITool
 
         try
         {
-            if (stepReviews)
+            IReadOnlyList<TodoItem> beforeItems = committer is null
+                ? []
+                : await store.ListAsync(context.SessionId, ct).ConfigureAwait(false);
+            await store.ReplaceAllAsync(context.SessionId, groups, ct).ConfigureAwait(false);
+            var items = await store.ListAsync(context.SessionId, ct).ConfigureAwait(false);
+            if (committer is not null)
             {
-                var refusal = await NewDoneStepRefusalAsync(context.SessionId, groups, ct).ConfigureAwait(false);
-                if (refusal is not null)
+                var active = items.FirstOrDefault(static item => item.Status == TodoStatus.InProgress);
+                if (active is not null)
                 {
-                    return new ToolResult(refusal, IsError: true);
+                    await TryStepStartedAsync(committer, active, ct).ConfigureAwait(false);
+                }
+
+                foreach (var previous in beforeItems)
+                {
+                    if (previous.Status == TodoStatus.InProgress
+                        && !string.Equals(previous.Id, active?.Id, StringComparison.Ordinal))
+                    {
+                        await TryStepRemovedAsync(committer, previous, ct).ConfigureAwait(false);
+                    }
                 }
             }
 
-            await store.ReplaceAllAsync(context.SessionId, groups, ct).ConfigureAwait(false);
-            var items = await store.ListAsync(context.SessionId, ct).ConfigureAwait(false);
             var storedGroups = groupStore is not null
                 ? await groupStore.ListGroupsAsync(context.SessionId, ct).ConfigureAwait(false)
                 : [];
@@ -138,98 +144,28 @@ public sealed class TodoWriteTool : ITool
         }
     }
 
-    /// <summary>
-    /// The refusal when the write would create a new step directly as <c>done</c>: matched existing steps keep their status
-    /// (an echoed <c>status: "done"</c> on one is ignored, as the schema says), only an unmatched new one is refused.
-    /// </summary>
-    private async ValueTask<string?> NewDoneStepRefusalAsync(
-        string sessionId,
-        IReadOnlyList<TodoWriteGroup> groups,
-        CancellationToken ct)
+    private static async ValueTask TryStepStartedAsync(IStepCommitter committer, TodoItem item, CancellationToken ct)
     {
-        var wantsDone = false;
-        foreach (var group in groups)
+        try
         {
-            foreach (var item in group.Todos)
-            {
-                if (item.Status == TodoStatus.Done)
-                {
-                    wantsDone = true;
-                    break;
-                }
-            }
-
-            if (wantsDone)
-            {
-                break;
-            }
+            await committer.StepStartedAsync(item, ct).ConfigureAwait(false);
         }
-
-        if (!wantsDone)
+        catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            return null;
+            ForgeLog.Warn("step-window", $"could not start the work window of step '{item.Id}': {exception.Message}");
         }
+    }
 
-        var existing = await store.ListAsync(sessionId, ct).ConfigureAwait(false);
-        var storedGroups = groupStore is not null
-            ? await groupStore.ListGroupsAsync(sessionId, ct).ConfigureAwait(false)
-            : [];
-        var groupTitles = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var stored in storedGroups)
+    private static async ValueTask TryStepRemovedAsync(IStepCommitter committer, TodoItem item, CancellationToken ct)
+    {
+        try
         {
-            groupTitles[stored.Id] = SqliteTodoStore.FlattenTitle(stored.Title);
+            await committer.StepRemovedAsync(item, ct).ConfigureAwait(false);
         }
-
-        var available = new Dictionary<string, Queue<string>>(StringComparer.Ordinal);
-        foreach (var step in existing)
+        catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            if (step.Origin != TodoOrigin.Agent
-                || step.GroupId is not { } groupId
-                || !groupTitles.TryGetValue(groupId, out var groupTitle))
-            {
-                continue;
-            }
-
-            var key = groupTitle + "\0" + SqliteTodoStore.FlattenTitle(step.Title);
-            if (!available.TryGetValue(key, out var ids))
-            {
-                available[key] = ids = new Queue<string>();
-            }
-
-            ids.Enqueue(step.Id);
+            ForgeLog.Warn("step-window", $"could not drop the work window of step '{item.Id}': {exception.Message}");
         }
-
-        var consumed = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var group in groups)
-        {
-            var groupTitle = SqliteTodoStore.FlattenTitle(group.Title);
-            foreach (var item in group.Todos)
-            {
-                var key = groupTitle + "\0" + SqliteTodoStore.FlattenTitle(item.Title);
-                string? hit = null;
-                if (available.TryGetValue(key, out var ids))
-                {
-                    while (ids.Count > 0)
-                    {
-                        var id = ids.Dequeue();
-                        if (consumed.Add(id))
-                        {
-                            hit = id;
-                            break;
-                        }
-                    }
-                }
-
-                if (hit is null && item.Status == TodoStatus.Done)
-                {
-                    return ToolArgumentError.Refusal(
-                        Name,
-                        $"todo_write cannot create step \"{item.Title}\" with status \"done\" while step reviews are on: add it pending or in_progress and finish it with todo_update status done, which commits the step and needs its step review to approve.");
-                }
-            }
-        }
-
-        return null;
     }
 
     private static string RequiredTitle(JsonElement element, string location)

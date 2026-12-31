@@ -315,18 +315,10 @@ public sealed class SessionMemoryLeakTests
             var modelA = TestModel("p1", "model-a");
             var modelB = TestModel("p1", "model-b");
 
-            var (firstWeak, activeCountWhileLeased) = SwitchModelWhileFirstLeased(backend, sid, modelA, modelB, paths.WorkspaceDirectory);
+            var firstWeak = SwitchModelWhileFirstLeased(backend, sid, modelA, modelB, paths.WorkspaceDirectory);
             ForceFullGc();
 
-            Assert.Equal(2, activeCountWhileLeased);
-            Assert.True(firstWeak.IsAlive, "Leased host for model A must not be disposed while in use.");
-
-            // After lease release, switching to model A again and then model B should evict and collect model A.
-            _ = backend.AcquireSessionHostForTest(sid, modelA, paths.WorkspaceDirectory);
-            _ = backend.AcquireSessionHostForTest(sid, modelB, paths.WorkspaceDirectory);
-            ForceFullGc();
-
-            Assert.False(firstWeak.IsAlive, "Idle host for model A should be disposed once its lease is released.");
+            Assert.False(firstWeak.IsAlive, "Superseded host for model A should be disposed once its lease is released.");
             Assert.Equal(1, backend.CachedHostCountForTest);
             Assert.True(backend.HasCachedHostForTest(sid, modelB, paths.WorkspaceDirectory));
         }
@@ -363,7 +355,7 @@ public sealed class SessionMemoryLeakTests
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static (WeakReference FirstWeak, int HostCountWhileLeased) SwitchModelWhileFirstLeased(
+    private static WeakReference SwitchModelWhileFirstLeased(
         ForgeBackendService backend,
         string sid,
         ForgeConfiguredModel modelA,
@@ -373,7 +365,11 @@ public sealed class SessionMemoryLeakTests
         using var leaseA = backend.LeaseSessionHostForTest(sid, modelA, workspaceDir);
         var firstWeak = backend.AcquireSessionHostForTest(sid, modelA, workspaceDir);
         _ = backend.AcquireSessionHostForTest(sid, modelB, workspaceDir);
-        return (firstWeak, backend.CachedHostCountForTest);
+        ForceFullGc();
+
+        Assert.True(firstWeak.IsAlive, "Leased host for model A must not be disposed while in use.");
+        Assert.Equal(2, backend.CachedHostCountForTest);
+        return firstWeak;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

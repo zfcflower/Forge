@@ -689,8 +689,9 @@ public sealed class ToolsFacade
     /// wrong place. Naming the categories directly costs one line and saves the whole script it would otherwise re-send; the
     /// conditional tools stay unnamed so a session without them is not sent looking (`Tools.Names` is what lists the rest).
     /// </summary>
-    private const string NotCallable =
-        "Scripts cannot call `run_code`, `ask_user_question`, `mcp_tool_search`, or `extension` — call them directly instead.";
+    private static readonly string NotCallable =
+        "Scripts cannot call `" + string.Join("`, `", Forge.Abstractions.ScriptToolBoundary.NeverCallable)
+        + "` — call them directly instead.";
 
     private string AvailableNames()
     {

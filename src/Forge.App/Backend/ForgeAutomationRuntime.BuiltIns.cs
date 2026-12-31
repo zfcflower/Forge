@@ -402,6 +402,12 @@ internal sealed partial class ForgeAutomationRuntime
         var found = new List<WatchFinding>();
         foreach (var activity in activities)
         {
+            var title = activity.Title;
+            if (string.IsNullOrEmpty(title) && (activity.IsRunning || activity.WaitingSince is not null))
+            {
+                title = (await backend.LoadSessionAsync(activity.SessionId, ct).ConfigureAwait(false))?.Title ?? string.Empty;
+            }
+
             if (activity.IsRunning)
             {
                 var quiet = now - activity.LastActivityAt;
@@ -411,7 +417,7 @@ internal sealed partial class ForgeAutomationRuntime
                         activity.IsToolRunning ? WatchKind.ToolRunning : WatchKind.Stalled,
                         activity.SessionId,
                         (int)quiet.TotalMinutes,
-                        activity.Title);
+                        title);
                     var occurrence = (activity.IsToolRunning ? "watch:tool:" : "watch:stall:")
                         + activity.SessionId + ":"
                         + activity.LastActivityAt.UtcTicks.ToString(CultureInfo.InvariantCulture);
@@ -425,12 +431,6 @@ internal sealed partial class ForgeAutomationRuntime
                 var waited = now - since;
                 if (waited >= ApprovalWaitAfter)
                 {
-                    var title = activity.Title;
-                    if (string.IsNullOrEmpty(title))
-                    {
-                        title = (await backend.LoadSessionAsync(activity.SessionId, ct).ConfigureAwait(false))?.Title ?? string.Empty;
-                    }
-
                     var finding = new WatchFinding(WatchKind.Approval, activity.SessionId, (int)waited.TotalMinutes, title);
                     var occurrence = "watch:approval:" + activity.SessionId + ":" + since.UtcTicks.ToString(CultureInfo.InvariantCulture);
                     await StartWatchFindingAsync(finding, occurrence, ct).ConfigureAwait(false);
@@ -996,7 +996,7 @@ internal sealed partial class ForgeAutomationRuntime
 
         {analysis}
 
-        Fix the root cause through the plan: add or reopen the matching todo step, verify, review (when enabled), and mark it `done` (which commits it). Do not push — the automation pushes. If flaky/environment with no code change needed, say so and do not commit.
+        Fix the root cause through the plan: reopen the matching todo step with `todo_update` `in_progress`, fix it, verify, mark it `done` (which completes it and commits only its own delta), then review it when step reviews are enabled. Do not push — the automation pushes. If flaky/environment with no code change needed, say so and do not commit.
         """;
 
     private static string FormatCiPrompt(string template, params (string Key, string Value)[] values)

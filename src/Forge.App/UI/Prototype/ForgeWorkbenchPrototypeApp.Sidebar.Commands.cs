@@ -3534,6 +3534,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     _forkOperationRunning = false;
                     _statusMessage = "已分叉对话：" + created.Title;
                     ReloadLiveSidebarAsync(created.Id, openPreferred: true, _statusMessage, reuseStaleGitState: true);
+                    FlushPendingSessionMessages(source.Id);
                 });
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -3546,6 +3547,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                         new LocText("session.message.forkFailedTitle"),
                         LocText.Literal(exception.Message),
                         "fork-failed:" + source.Id);
+                    FlushPendingSessionMessages(source.Id);
                 });
             }
         });
@@ -4048,6 +4050,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                         }
 
                         SignalSessionIdle(previousActiveId);
+                        FlushPendingSessionMessages(previousActiveId);
                     }
 
                     if (_activeLiveSession is { } active

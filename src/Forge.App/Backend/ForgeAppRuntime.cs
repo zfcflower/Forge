@@ -41,6 +41,18 @@ internal sealed class ForgeAppRuntime : IDisposable
 
     public ForgeAppPaths Paths => _paths;
 
+    /// <summary>The running automation runtime's config revision; zero while it has not been created.</summary>
+    public long AutomationConfigRevision
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _automationRuntime?.ConfigRevision ?? 0;
+            }
+        }
+    }
+
     public event Action? McpChanged;
 
     public ForgePreferencesSnapshot CurrentPreferences => Volatile.Read(ref _preferences);

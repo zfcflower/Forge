@@ -1,5 +1,7 @@
 using Forge.Abstractions;
 using Forge.App.Backend;
+using Forge.Core.Storage;
+using Microsoft.Data.Sqlite;
 using Xunit;
 
 namespace Forge.App.Tests;
@@ -124,6 +126,75 @@ public sealed class SessionLiveStateTests
             {
                 Assert.Equal([sessionId, sessionId], changed);
             }
+        }
+        finally
+        {
+            TempDirectories.Delete(tempRoot);
+        }
+    }
+
+    [Fact]
+    public async Task Stopping_a_turn_keeps_the_session_busy_until_the_turn_unwinds()
+    {
+        var tempRoot = TempDirectories.Create("forge-live-work-stop-");
+        var ct = TestContext.Current.CancellationToken;
+        try
+        {
+            var paths = CreatePaths(tempRoot);
+            await using var backend = new ForgeBackendService(paths);
+            const string sessionId = "stopping-turn-session";
+            await backend.ListRunClaimsAsync(ct);
+            await using (var seed = new SqliteSessionStore(paths.UserDataDirectory))
+            {
+                await seed.ClaimTurnRunAsync(sessionId, ct);
+            }
+
+            var turn = backend.BeginActiveTurnForTest(sessionId);
+
+            backend.CancelActiveTurn(sessionId);
+
+            Assert.True(backend.HasActiveTurn(sessionId));
+            Assert.True(backend.GetSessionLiveState(sessionId).IsRunning);
+            turn.Dispose();
+            Assert.False(backend.HasActiveTurn(sessionId));
+            Assert.False(backend.GetSessionLiveState(sessionId).IsRunning);
+            await backend.DisposeAsync();
+            await using var verify = new SqliteSessionStore(paths.UserDataDirectory);
+            Assert.Empty(await verify.ListRunClaimsAsync(ct));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            TempDirectories.Delete(tempRoot);
+        }
+    }
+
+    [Fact]
+    public void Stopping_a_child_agent_clears_its_active_tool_from_watch_activity()
+    {
+        var tempRoot = TempDirectories.Create("forge-live-child-tool-");
+        try
+        {
+            using var backend = new ForgeBackendService(CreatePaths(tempRoot));
+            const string sessionId = "child-tool-session";
+            var turn = backend.BeginActiveTurnForTest(sessionId);
+            backend.NoteLiveTurnEventForTest(sessionId, new AgentToolStarted("child-1", new ToolCall("call-child", "shell", "{}")));
+
+            var running = Assert.Single(backend.LoadAutomationActivity(), activity => activity.SessionId == sessionId);
+            Assert.True(running.IsToolRunning);
+
+            backend.NoteLiveTurnEventForTest(
+                sessionId,
+                new AgentSubAgentFinished(
+                    "child-1",
+                    SubAgentStatus.Stopped,
+                    TokenUsage.Empty,
+                    TimeSpan.Zero,
+                    null,
+                    DateTimeOffset.UtcNow));
+            var stopped = Assert.Single(backend.LoadAutomationActivity(), activity => activity.SessionId == sessionId);
+            Assert.False(stopped.IsToolRunning);
+            turn.Dispose();
         }
         finally
         {

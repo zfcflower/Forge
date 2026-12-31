@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.ExceptionServices;
 using System.Text;
@@ -135,7 +135,7 @@ public sealed partial class SubAgentScheduler : ISubAgentControl
     /// outstanding background work of its own so an interim still-running report does not record a verdict early.
     /// Guarded by <see cref="gate"/>.
     /// </summary>
-    private readonly Dictionary<string, Func<SubAgentOutcome, ValueTask<string?>>> deferredShapeReports = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Func<SubAgentOutcome, string, ValueTask<string?>>> deferredShapeReports = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Bumped by every stop: one number for all sessions (teardown, a root's whole-tree stop) and one per parent session (an agent
@@ -362,6 +362,30 @@ public sealed partial class SubAgentScheduler : ISubAgentControl
             }
 
             return null;
+        }
+    }
+
+    /// <summary>
+    /// The live status of the child named by its agent id or child session id: queued or running while it owns a run in this
+    /// scheduler, null otherwise. A child whose run ended and only owes its report is not included: the session still has
+    /// live work through <see cref="HasLiveRuns"/>, but the child itself is no longer queued or running.
+    /// </summary>
+    public SubAgentStatus? LiveStatusFor(string id)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return null;
+        }
+
+        lock (gate)
+        {
+            if (!TryResolveInstanceLocked(id, out var instance)
+                || !runs.TryGetValue(instance.Id, out var run))
+            {
+                return null;
+            }
+
+            return run.IsAdmitted ? SubAgentStatus.Running : SubAgentStatus.Queued;
         }
     }
 
@@ -901,7 +925,7 @@ public sealed partial class SubAgentScheduler : ISubAgentControl
         string parentId,
         ModelSettings? model = null,
         bool reuse = true,
-        Func<SubAgentOutcome, ValueTask<string?>>? shapeReport = null,
+        Func<SubAgentOutcome, string, ValueTask<string?>>? shapeReport = null,
         Action? onCompleted = null,
         bool allowAutoReuse = true,
         CancellationToken ct = default)
@@ -943,7 +967,7 @@ public sealed partial class SubAgentScheduler : ISubAgentControl
         string parentId,
         ModelSettings? model = null,
         bool reuse = true,
-        Func<SubAgentOutcome, ValueTask<string?>>? shapeReport = null,
+        Func<SubAgentOutcome, string, ValueTask<string?>>? shapeReport = null,
         Action? onCompleted = null,
         bool allowAutoReuse = true,
         CancellationToken ct = default)
@@ -1005,11 +1029,32 @@ public sealed partial class SubAgentScheduler : ISubAgentControl
 
         if (stale)
         {
-            // Nothing was run. The instance keeps its gate free and is barred from the reuse pool, so a later spawn cannot pick up a
-            // child that never had a turn; its (empty) session row stays, the way any spawn that failed before its first turn leaves one.
+            // Nothing was run. A freshly prepared child (or one rebuilt from an unfinished row) had its unfinished state and
+            // durable claim written before the stale check: close that state now so a child the user stopped before it ever
+            // started is not resumed as interrupted work next startup, and drop its empty instance from the roster. A reused
+            // child already carries its previous run's end and only needs to stay out of the reuse pool. The (empty) session
+            // row stays, the way any spawn that failed before its first turn leaves one.
+            var needsStateCleanup = prepared.Created;
             lock (gate)
             {
+                needsStateCleanup |= !lastFinishedAt.ContainsKey(instance.Id);
                 notReusable.Add(instance.Id);
+                if (needsStateCleanup)
+                {
+                    instances.Remove(instance.Id);
+                    lastFinishedAt.Remove(instance.Id);
+                    lastTask.Remove(instance.Id);
+                }
+            }
+
+            if (needsStateCleanup)
+            {
+                await SaveStateAsync(instance, reusable: false, options.SubAgentReuseClock.GetUtcNow(), task, CancellationToken.None)
+                    .ConfigureAwait(false);
+                lock (gate)
+                {
+                    notReusable.Remove(instance.Id);
+                }
             }
 
             instance.Release();
@@ -1340,6 +1385,7 @@ public sealed partial class SubAgentScheduler : ISubAgentControl
         AgentInstance? instance = null;
         var reused = false;
         var restored = false;
+        var created = false;
         var watch = Stopwatch.StartNew();
         // Each host serves one session's tree: which conversation this spawn belongs to decides what it may continue.
         var owningSession = OwningSessionOf(parentId, context.SessionId);
@@ -1399,6 +1445,7 @@ public sealed partial class SubAgentScheduler : ISubAgentControl
             {
                 var sessionId = await CreateSessionAsync(definition, task, context, ct).ConfigureAwait(false);
                 instance = NewInstance(definition, sessionId, context.WorkingDirectory, context.AgentDepth + 1, owningSession);
+                created = true;
                 Register(instance);
                 if (!reuse)
                 {
@@ -1429,7 +1476,7 @@ public sealed partial class SubAgentScheduler : ISubAgentControl
             return new SubAgentOutcome(id, $"Sub-agent '{id}' failed: {exception.Message}", IsError: true);
         }
 
-        return new Prepared(instance, Refusal: null, reused, restored, watch);
+        return new Prepared(instance, Refusal: null, reused, restored, created, watch);
     }
 
     /// <summary>
@@ -1442,10 +1489,11 @@ public sealed partial class SubAgentScheduler : ISubAgentControl
         SubAgentOutcome? Refusal,
         bool Reused,
         bool Restored,
+        bool Created,
         Stopwatch Watch)
     {
         public static implicit operator Prepared(SubAgentOutcome refusal) =>
-            new(null, refusal, Reused: false, Restored: false, Stopwatch.StartNew());
+            new(null, refusal, Reused: false, Restored: false, Created: false, Stopwatch.StartNew());
     }
 
     /// <summary>

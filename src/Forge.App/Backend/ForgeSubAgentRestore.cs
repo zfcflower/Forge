@@ -1,3 +1,4 @@
+using Forge.Abstractions;
 using Forge.Core.Storage;
 
 namespace Forge.App.Backend;
@@ -41,16 +42,29 @@ public readonly record struct SubAgentRestore(SubAgentRestoreState State, string
 internal static class ForgeSubAgentRestore
 {
     /// <summary>
-    /// A live run wins, because its ending has not been written yet. Otherwise the last turn's stored record speaks, but only
-    /// while it covers the child's last message: messages written after that record belong to a later turn that never recorded
-    /// an ending, which is an interrupted run and not a verdict. A record from before <c>LastSeq</c> existed cannot be placed
-    /// against the message tail and is taken as it stands.
+    /// A live run wins, because its ending has not been written yet. Otherwise the child's stored state row is authoritative
+    /// about whether a run was left unfinished: <c>FinishedAt</c> is null while a run is in flight, so a finished row lets the
+    /// last turn's record speak regardless of messages appended after that turn (synthetic notices, leftover follow-ups),
+    /// while an unfinished row means the process died under the run. A finished row without a turn record leaves the outcome
+    /// unknown, never interrupted. A child without a state row (records written before that row existed) falls back to the
+    /// message-tail comparison: messages after the last recorded turn mean that turn never recorded an ending.
     /// </summary>
-    public static SubAgentRestoreState Decide(bool live, TurnMetric? lastTurn, long lastSeq)
+    public static SubAgentRestoreState Decide(bool live, SubAgentState? state, TurnMetric? lastTurn, long lastSeq)
     {
         if (live)
         {
             return SubAgentRestoreState.Running;
+        }
+
+        if (state is not null)
+        {
+            if (state.FinishedAt is null)
+            {
+                return lastTurn is not null || lastSeq > 0 ? SubAgentRestoreState.Interrupted : SubAgentRestoreState.Unknown;
+            }
+
+            // The state row says the run ended; without a turn record the outcome is unknown, never interrupted.
+            return lastTurn is null ? SubAgentRestoreState.Unknown : StatusOf(lastTurn);
         }
 
         if (lastTurn is null)
@@ -63,12 +77,14 @@ internal static class ForgeSubAgentRestore
             return SubAgentRestoreState.Interrupted;
         }
 
-        return lastTurn.Status switch
-        {
-            TurnMetricStatus.Completed or TurnMetricStatus.Limit => SubAgentRestoreState.Completed,
-            TurnMetricStatus.Stopped => SubAgentRestoreState.Stopped,
-            TurnMetricStatus.Failed => SubAgentRestoreState.Failed,
-            _ => SubAgentRestoreState.Failed,
-        };
+        return StatusOf(lastTurn);
     }
+
+    private static SubAgentRestoreState StatusOf(TurnMetric lastTurn) => lastTurn.Status switch
+    {
+        TurnMetricStatus.Completed or TurnMetricStatus.Limit => SubAgentRestoreState.Completed,
+        TurnMetricStatus.Stopped => SubAgentRestoreState.Stopped,
+        TurnMetricStatus.Failed => SubAgentRestoreState.Failed,
+        _ => SubAgentRestoreState.Failed,
+    };
 }

@@ -70,6 +70,40 @@ internal sealed partial class ForgeAutomationRuntime : IAsyncDisposable
 
     public ForgeModelCatalogRefreshService ModelCatalogRefresh => modelCatalogRefresh;
 
+    private long configRevision;
+
+    /// <summary>Changes whenever the automation definitions are (re)loaded, so cached per-session model lookups invalidate.</summary>
+    public long ConfigRevision => Interlocked.Read(ref configRevision);
+
+    /// <summary>The explicit model an automation definition pins for its sessions, or null when it follows the session/default model.</summary>
+    public ModelSettings? ExplicitModelForAutomation(string? automationId)
+    {
+        if (string.IsNullOrWhiteSpace(automationId))
+        {
+            return null;
+        }
+
+        var definitions = Config.Definitions;
+        for (var i = 0; i < definitions.Count; i++)
+        {
+            var definition = definitions[i];
+            if (string.Equals(definition.Id, automationId, StringComparison.Ordinal))
+            {
+                if (definition.Model is not { Model.Length: > 0 } explicitModel)
+                {
+                    return null;
+                }
+
+                var resolved = PickModel(explicitModel);
+                return resolved is null
+                    ? explicitModel
+                    : explicitModel with { Model = resolved.ModelId, ProviderId = resolved.ProviderId };
+            }
+        }
+
+        return null;
+    }
+
     public DateTimeOffset Now => time.GetUtcNow();
 
     public bool IsStarted => Volatile.Read(ref started) != 0;
@@ -147,6 +181,7 @@ internal sealed partial class ForgeAutomationRuntime : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(config);
         await EnsureStartedAsync(ct).ConfigureAwait(false);
         await engine!.UpdateConfigAsync(_ => config, ct).ConfigureAwait(false);
+        Interlocked.Increment(ref configRevision);
     }
 
     public async Task<AutomationStartResult> RunNowAsync(
@@ -242,6 +277,7 @@ internal sealed partial class ForgeAutomationRuntime : IAsyncDisposable
             watchTask = RunSessionWatchLoopAsync(schedulerCts.Token);
             ciWatchTask = RunCiWatchLoopAsync(schedulerCts.Token);
             catalogCatchUpTask = RunModelCatalogCatchUpAsync(schedulerCts.Token);
+            Interlocked.Increment(ref configRevision);
             Volatile.Write(ref started, 1);
         }
         finally

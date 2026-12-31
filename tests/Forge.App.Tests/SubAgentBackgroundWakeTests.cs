@@ -496,7 +496,7 @@ public sealed class SubAgentBackgroundWakeTests : IDisposable
             new ToolContext(root.Id, directory, 0) { AgentId = "root", AgentName = "root" },
             NoOpAgentEventSink.Instance,
             "root",
-            shapeReport: outcome =>
+            shapeReport: (outcome, _) =>
             {
                 Interlocked.Increment(ref shapeCalls);
                 return ValueTask.FromResult<string?>("shaped:" + outcome.Text);

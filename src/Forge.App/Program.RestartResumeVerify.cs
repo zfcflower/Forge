@@ -164,6 +164,7 @@ internal static partial class Program
             string archivedId;
             string budgetId;
             var resumedChildSessionId = string.Empty;
+            var reviewerChildSessionId = string.Empty;
             await using (var fixture = new SqliteSessionStore(dataDir))
             {
                 var crashClaim = (await fixture.ListRunClaimsAsync().ConfigureAwait(false))
@@ -232,6 +233,26 @@ internal static partial class Program
                     CancellationToken.None).ConfigureAwait(false);
                 await SetDeadOwnerAsync(paths.DatabasePath, RunClaimKind.SubAgent, child.Id, string.Empty, attempts: 0)
                     .ConfigureAwait(false);
+
+                // A reviewer that was mid-review when the worker died: the pipeline owns it, so startup must close its claim
+                // and unfinished state instead of resuming it as a bare "continue" sub-agent.
+                var reviewer = await ((ISessionCatalog)fixture).CreateAsync(
+                    new SessionCreate(repoDir, "reviewer: review the tree")
+                    {
+                        ParentSessionId = crashedSessionId,
+                        AgentKind = "Reviewer",
+                        Task = "review the tree",
+                    },
+                    CancellationToken.None).ConfigureAwait(false);
+                reviewerChildSessionId = reviewer.Id;
+                await fixture.SaveSubAgentStateAsync(
+                    new SubAgentState(reviewer.Id, "Reviewer-1", "Reviewer", new ModelSettings("fake-model"), FinishedAt: null)
+                    {
+                        Task = "review the tree",
+                    },
+                    CancellationToken.None).ConfigureAwait(false);
+                await SetDeadOwnerAsync(paths.DatabasePath, RunClaimKind.SubAgent, reviewer.Id, string.Empty, attempts: 0)
+                    .ConfigureAwait(false);
             }
 
             // Phase 2: the app boots over the same data directory - the startup sweep is what LoadProjectsAndSessions awaits.
@@ -279,6 +300,8 @@ internal static partial class Program
             var subAgentReported = false;
             var subAgentFinished = false;
             var subAgentClaimGone = false;
+            var reviewerCleaned = false;
+            var reviewerResumed = false;
             var jobReceipt = false;
             var jobClaimAttempts = -1;
             var relaunchDeadline = DateTime.UtcNow.AddSeconds(40);
@@ -298,11 +321,24 @@ internal static partial class Program
                     || pageNow.Page.Messages.Any(message =>
                         message.Message.Kind == MessageKind.Synthetic
                         && message.Message.Source == SyntheticSources.Subagent);
-                jobReceipt = pageNow.Page.Messages.Any(message =>
-                    message.Message.Kind == MessageKind.Synthetic
-                    && message.Message.Source == SyntheticSources.Shell
-                    && string.Concat(message.Message.Content.OfType<TextBlock>().Select(static block => block.Text))
-                        .Contains("relaunched-marker", StringComparison.Ordinal));
+                reviewerResumed = endpoint.Receipts.Any(receipt =>
+                        receipt.SessionId == crashedSessionId
+                        && receipt.Source == SyntheticSources.Subagent
+                        && receipt.Text.Contains("description=\"Reviewer\"", StringComparison.Ordinal))
+                    || pageNow.Page.Messages.Any(message =>
+                        message.Message.Kind == MessageKind.Synthetic
+                        && message.Message.Source == SyntheticSources.Subagent
+                        && string.Concat(message.Message.Content.OfType<TextBlock>().Select(static block => block.Text))
+                            .Contains("description=\"Reviewer\"", StringComparison.Ordinal));
+                jobReceipt = endpoint.Receipts.Any(receipt =>
+                        receipt.SessionId == crashedSessionId
+                        && receipt.Source == SyntheticSources.Shell
+                        && receipt.Text.Contains("relaunched-marker", StringComparison.Ordinal))
+                    || pageNow.Page.Messages.Any(message =>
+                        message.Message.Kind == MessageKind.Synthetic
+                        && message.Message.Source == SyntheticSources.Shell
+                        && string.Concat(message.Message.Content.OfType<TextBlock>().Select(static block => block.Text))
+                            .Contains("relaunched-marker", StringComparison.Ordinal));
                 if (resumedChildSessionId.Length > 0)
                 {
                     await using var check = new SqliteSessionStore(dataDir);
@@ -311,9 +347,15 @@ internal static partial class Program
                         state.State.SessionId == resumedChildSessionId && state.State.FinishedAt is not null);
                     subAgentClaimGone = !claimsNow.Any(claim =>
                         claim.Kind == RunClaimKind.SubAgent && claim.Scope == resumedChildSessionId);
+                    reviewerCleaned = states.Any(state =>
+                            state.State.SessionId == reviewerChildSessionId
+                            && state.State.FinishedAt is not null
+                            && !state.State.Reusable)
+                        && !claimsNow.Any(claim =>
+                            claim.Kind == RunClaimKind.SubAgent && claim.Scope == reviewerChildSessionId);
                 }
 
-                if (subAgentReported && subAgentFinished && subAgentClaimGone && jobReceipt)
+                if (subAgentReported && subAgentFinished && subAgentClaimGone && reviewerCleaned && jobReceipt)
                 {
                     break;
                 }
@@ -325,6 +367,12 @@ internal static partial class Program
             if (!subAgentReported || !subAgentFinished || !subAgentClaimGone)
             {
                 Fail("expected the interrupted sub-agent to be resumed through its scheduler and report to the parent");
+            }
+
+            sb.AppendLine($"[ReviewerRestart] Cleaned={reviewerCleaned}, Resumed={reviewerResumed}");
+            if (!reviewerCleaned || reviewerResumed)
+            {
+                Fail("expected the interrupted reviewer claim to be closed without resuming it as a bare sub-agent");
             }
 
             sb.AppendLine($"[JobRelaunch] Receipt={jobReceipt}, Attempts={jobClaimAttempts}");
@@ -461,9 +509,28 @@ internal static partial class Program
     /// <summary>Stands in for the window's receipt seam: records what the sweep hands over, runs nothing itself.</summary>
     private sealed class VerifyReceiptEndpoint : ISessionMessageEndpoint
     {
-        public List<(string SessionId, string Source, string Text, ChatMessage? Message)> Receipts { get; } = [];
+        private readonly Lock gate = new();
+        private readonly HashSet<string> busy = new(StringComparer.Ordinal);
+        private readonly List<(string SessionId, string Source, string Text, ChatMessage? Message)> receipts = [];
 
-        public bool IsBusy(string sessionId) => false;
+        public IReadOnlyList<(string SessionId, string Source, string Text, ChatMessage? Message)> Receipts
+        {
+            get
+            {
+                lock (gate)
+                {
+                    return [.. receipts];
+                }
+            }
+        }
+
+        public bool IsBusy(string sessionId)
+        {
+            lock (gate)
+            {
+                return busy.Contains(sessionId);
+            }
+        }
 
         public Task<SessionTurnOutcome?> RunSessionTurnAsync(SessionTurnRequest request, CancellationToken ct) =>
             Task.FromResult<SessionTurnOutcome?>(null);
@@ -471,7 +538,12 @@ internal static partial class Program
         public Task<bool> DeliverReceiptAsync(string initiatorSessionId, ChatMessage message, string? fromSessionId)
         {
             var text = string.Concat(message.Content.OfType<TextBlock>().Select(static block => block.Text));
-            Receipts.Add((initiatorSessionId, message.Source ?? string.Empty, text, message));
+            lock (gate)
+            {
+                busy.Add(initiatorSessionId);
+                receipts.Add((initiatorSessionId, message.Source ?? string.Empty, text, message));
+            }
+
             return Task.FromResult(true);
         }
     }

@@ -1,6 +1,8 @@
 using Forge.Abstractions;
 using Forge.Core.Agents;
+using Forge.Core.Prompts;
 using Forge.Core.Storage;
+using Forge.Core.Tools;
 using Forge.IO.Tools;
 using Forge.RunCodeHost;
 using Forge.Logging;
@@ -125,11 +127,23 @@ internal sealed partial class ForgeBackendService
             return;
         }
 
-        await endpoint.DeliverReceiptAsync(
+        var delivered = await endpoint.DeliverReceiptAsync(
                 sessionId,
                 ChatMessage.Synthetic(ResumeContinuationText, source: SyntheticSources.Resume),
                 fromSessionId: null)
             .ConfigureAwait(false);
+        if (!delivered)
+        {
+            // The window did not keep the continuation at all: leave the claim for a later startup that can.
+            return;
+        }
+
+        if (!HasActiveTurn(sessionId) && !endpoint.IsBusy(sessionId))
+        {
+            // The message was only kept in the session's history because nothing could run a turn now; the claim has
+            // done its job and must not append the same continuation again on every later startup.
+            await ReleaseClaimAsync(claim).ConfigureAwait(false);
+        }
     }
 
     /// <summary>
@@ -159,6 +173,42 @@ internal sealed partial class ForgeBackendService
         if (childState is null)
         {
             await ReleaseClaimAsync(claim).ConfigureAwait(false);
+            return;
+        }
+
+        if (string.Equals(childState.State.Kind, BuiltInAgents.Reviewer.Name, StringComparison.OrdinalIgnoreCase))
+        {
+            // A reviewer is a read-only one-shot child the review pipeline owns: resuming it as a bare "continue" task would
+            // bypass the pipeline's report shaping and record no verdict. Close the interrupted state instead so the next
+            // startup does not see it as unfinished work; the step stays unreviewed and can be reviewed again on demand.
+            if (!await _sessions.TakeRunClaimAsync(claim, CancellationToken.None).ConfigureAwait(false))
+            {
+                return;
+            }
+
+            try
+            {
+                await _sessions.SaveSubAgentStateAsync(
+                        new SubAgentState(
+                            childSessionId,
+                            childState.State.AgentId,
+                            childState.State.Kind,
+                            childState.State.Model,
+                            DateTimeOffset.UtcNow)
+                        {
+                            Reusable = false,
+                            Task = childState.State.Task,
+                        },
+                        CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                await ReleaseClaimAsync(claim).ConfigureAwait(false);
+                throw;
+            }
+
+            ForgeLog.Warn("resume", $"interrupted review '{childState.State.AgentId}' was not resumed; its step must be reviewed again");
             return;
         }
 
@@ -417,9 +467,10 @@ internal sealed partial class ForgeBackendService
     /// </summary>
     private async Task<(AgentHost Host, SessionHostLease? Lease)?> AcquireResumeHostAsync(SessionInfo session)
     {
-        if (_hostBySession.TryGetValue(session.Id, out var live))
+        if (_hostBySession.TryGetValue(session.Id, out var live)
+            && TryLeaseSessionHost(session.Id, live) is { } held)
         {
-            return (live, null);
+            return (live, held);
         }
 
         var model = PickConfiguredModel(session.Model) ?? PickConfiguredModel(null);
@@ -496,6 +547,99 @@ internal sealed partial class ForgeBackendService
 
     private Task ReleaseClaimAsync(RunClaim claim) =>
         _sessions.ReleaseRunClaimAsync(claim.Kind, claim.Scope, claim.Target, CancellationToken.None);
+
+    /// <summary>Replays the durable synthetic-message outbox once the window's delivery seam is available.</summary>
+    private Task FlushPendingMessageOutboxAsync() =>
+        FlushPendingOutboxThroughEndpointAsync(sessionId: null, CancellationToken.None);
+
+    private void OnSessionMessagesEndpointAttached()
+    {
+        var recovery = Volatile.Read(ref _startupRecovery);
+        if (recovery is null)
+        {
+            // Startup recovery has not run yet; its own outbox replay will see this endpoint.
+            return;
+        }
+
+        _ = FlushPendingOutboxAfterRecoveryAsync(recovery);
+    }
+
+    private async Task FlushPendingOutboxAfterRecoveryAsync(Task recovery)
+    {
+        try
+        {
+            await recovery.ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ForgeLog.Warn("message-outbox", $"startup recovery failed before the outbox replay: {exception.Message}");
+        }
+
+        try
+        {
+            await FlushPendingMessageOutboxAsync().ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ForgeLog.Warn("message-outbox", $"pending messages could not be flushed after the window attached: {exception.Message}");
+        }
+    }
+
+    private async Task FlushPendingOutboxThroughEndpointAsync(string? sessionId, CancellationToken ct)
+    {
+        if (_sessions is not ISessionMessageOutbox outbox)
+        {
+            return;
+        }
+
+        if (SessionMessagesEndpoint is not { } endpoint)
+        {
+            // Nothing can take them yet; the attach/startup flush retries once the window is available.
+            return;
+        }
+
+        using var lease = await SessionMessageOutboxGate.LockAsync(outbox, ct).ConfigureAwait(false);
+        IReadOnlyList<PendingSessionMessage> pending;
+        try
+        {
+            pending = sessionId is null
+                ? await outbox.ListAllPendingAsync(ct).ConfigureAwait(false)
+                : await outbox.ListPendingAsync(sessionId, ct).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
+        {
+            ForgeLog.Warn("message-outbox", $"pending messages could not be read: {exception.Message}");
+            return;
+        }
+
+        foreach (var item in pending)
+        {
+            try
+            {
+                if (SessionMessageOutboxGate.WasDelivered(outbox, item.Id))
+                {
+                    await SessionMessageOutboxGate.TryRemoveAsync(outbox, item.Id).ConfigureAwait(false);
+                    continue;
+                }
+
+                var session = await _sessions.GetSessionAsync(item.SessionId, ct).ConfigureAwait(false);
+                if (session is not { Status: SessionStatus.Active })
+                {
+                    await SessionMessageOutboxGate.TryRemoveAsync(outbox, item.Id, delivered: false).ConfigureAwait(false);
+                    continue;
+                }
+
+                if (await endpoint.DeliverReceiptAsync(item.SessionId, item.Message, item.FromSessionId).ConfigureAwait(false))
+                {
+                    await SessionMessageOutboxGate.TryRemoveAsync(outbox, item.Id).ConfigureAwait(false);
+                }
+            }
+            catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
+            {
+                ForgeLog.Warn("message-outbox", $"pending message '{item.Id}' of session '{item.SessionId}' could not be replayed: {exception.Message}");
+            }
+        }
+    }
 
     private Task AppendResumeNoticeAsync(string sessionId, string text) =>
         _sessions.AppendAsync(

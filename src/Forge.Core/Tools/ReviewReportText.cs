@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Forge.Abstractions;
 
 namespace Forge.Core.Tools;
 
@@ -63,7 +64,7 @@ public static class ReviewReportText
                     ? string.Empty
                     : " Its open review findings could not be read (" + openFindingsError.Trim() + "): repair the review store (reviews.db).";
                 return $"Review verdict: approve, but the {(stepReview ? "step" : "branch")} could not be settled: this approval has been blocked {blockedRounds} times, beyond the limit of {limit}.{readFailure} Stop requesting reviews: summarize the findings that still stand and ask the user with ask_user_question how to proceed."
-                    + (stepReview && !adoptedCommit ? " Do not mark the step done while any reviewer finding on it is open." : string.Empty);
+                    + (stepReview && !adoptedCommit ? " Do not report the step as approved while any reviewer finding on it is open." : string.Empty);
             }
 
             if (!string.IsNullOrWhiteSpace(openFindingsError))
@@ -72,7 +73,7 @@ public static class ReviewReportText
                     + " is NOT settled: its open review findings could not be read (" + openFindingsError.Trim()
                     + "). Repair the review store (reviews.db), then request this " + (stepReview ? "step" : "branch")
                     + "'s review again with spawn_agent (kind \"Reviewer\" and the same review request)."
-                    + (stepReview ? " Do not mark the step done while its open findings are unknown." : string.Empty);
+                    + (stepReview ? " Do not report the step as approved while its open findings are unknown." : string.Empty);
             }
 
             if (openFindings.Count > 0)
@@ -105,7 +106,7 @@ public static class ReviewReportText
 
                 if (awaiting == 0)
                 {
-                    return head + " Resolve each one you actually addressed with review_comment_resolve (commentId is the number in [#N] from the findings list or from review_comments; batch via run_code when resolving many), then request this step's review again with spawn_agent (kind \"Reviewer\" and the same review request). Do not mark the step done while any reviewer finding on it is open.";
+                    return head + " Resolve each one you actually addressed with review_comment_resolve (commentId is the number in [#N] from the findings list or from review_comments; batch via run_code when resolving many), then request this step's review again with spawn_agent (kind \"Reviewer\" and the same review request). Do not report the step as approved while any reviewer finding on it is open.";
                 }
 
                 var ask = " " + awaiting.ToString(CultureInfo.InvariantCulture)
@@ -116,12 +117,12 @@ public static class ReviewReportText
                         + (ordinary == 1 ? " other finding you actually addressed" : " other findings you actually addressed")
                         + " with review_comment_resolve (commentId is the number in [#N] from the findings list or from review_comments; batch via run_code when resolving many). After the user decides, request this step's review again with spawn_agent (kind \"Reviewer\" and the same review request)."
                     : " After the user decides, request this step's review again with spawn_agent (kind \"Reviewer\" and the same review request).";
-                return head + ask + rest + " Do not mark the step done while any reviewer finding on it is open.";
+                return head + ask + rest + " Do not report the step as approved while any reviewer finding on it is open.";
             }
 
             if (stepReview && !adoptedCommit)
             {
-                return "Nothing blocking was found. The step is approved: call `todo_update` with status `done` to finish it, and state in the step's verification (or in your reply) what was reviewed and that the review approved.";
+                return "Nothing blocking was found. The step is approved: do not request another review for it until the step changes again, and state in your reply (or the step's verification) what was reviewed and that the review approved.";
             }
 
             return stepReview
@@ -134,7 +135,7 @@ public static class ReviewReportText
             if (!policy.AutoFix)
             {
                 return "Do not fix these findings on your own. Report them to the user, with the verdict, and wait for their decision; do not start another review until they ask for it."
-                    + (stepReview && !adoptedCommit ? " Do not report the step as done." : string.Empty);
+                    + (stepReview && !adoptedCommit ? " The step is not settled until the findings are resolved or dismissed and it is reviewed again." : string.Empty);
             }
 
             if (!stepReview)
@@ -146,13 +147,13 @@ public static class ReviewReportText
             if (round < 0)
             {
                 return "The automatic fix rounds for this step are over (terminal): stop fixing and do not start another review. Summarize the findings that still stand and ask the user with ask_user_question how to proceed."
-                    + (adoptedCommit ? string.Empty : " Do not report the step as done.");
+                    + (adoptedCommit ? string.Empty : " The step is not settled (changes requested).");
             }
 
             if (round > limit)
             {
                 return $"This was review round {round}, beyond the limit of {limit} automatic fix rounds. Stop fixing and do not start another review: summarize the findings that still stand and ask the user with ask_user_question how to proceed."
-                    + (adoptedCommit ? string.Empty : " Do not report the step as done.");
+                    + (adoptedCommit ? string.Empty : " The step is not settled (changes requested).");
             }
 
             if (adoptedCommit)
@@ -160,12 +161,62 @@ public static class ReviewReportText
                 return "Address the findings in the working tree and resolve addressed findings via review_comment_resolve (commentId is the number in [#N] from the findings list or from review_comments; batch via run_code when resolving many). This commit belongs to no plan step, so there is nothing to reopen; make the fix and commit it, then review the follow-up commit when it appears as a new adopted entry.";
             }
 
-            return "Fix all reviewer findings of this review together in the working tree, resolve fixed findings via review_comment_resolve (commentId is the number in [#N] from the findings list or from review_comments; batch via run_code when resolving many), then mark the step done with todo_update to commit the fix (the step stays not done until its review approves) and dispatch the step review again yourself with spawn_agent (kind Reviewer and the same review request)"
+            return "Set this same step back to in_progress with todo_update (that opens a fresh work window for the fix), fix all reviewer findings of this review together, and resolve fixed findings via review_comment_resolve (commentId is the number in [#N] from the findings list or from review_comments; batch via run_code when resolving many). Then mark the step done with todo_update using a fresh summary, verification and commitSubject (the host commits only this step's new delta); the host automatically reviews the step again when you mark it done"
                 + (round > 0 ? $" (round {round} of {limit} used)" : string.Empty)
-                + ". Do not report the step as done while any reviewer finding on it remains open.";
+                + ". Do not report the step as approved while any reviewer finding on it remains open.";
         }
 
         return "The reviewer returned no valid report block, so this review has no verdict and is not an approval: ask for another review of the same change set before relying on it.";
+    }
+
+    /// <summary>
+    /// The fix package handed to the worker alongside a changes-requested verdict: the step it belongs to, what the worker
+    /// claimed, the reviewed change set, and the reviewer's note. The findings themselves follow in the report's findings
+    /// list; this block is what tells the worker which step revision the fixes attach to.
+    /// </summary>
+    public static string FixPackage(TodoItem step, ReviewChangeSet changeSet, string? reviewerNote)
+    {
+        ArgumentNullException.ThrowIfNull(step);
+        ArgumentNullException.ThrowIfNull(changeSet);
+        var builder = new StringBuilder(320);
+        builder.Append("Fix package: step #").Append(step.Id).Append(" \"").Append(step.Title).Append('"');
+        if (!string.IsNullOrWhiteSpace(step.Note))
+        {
+            builder.Append("\nStep note: ").Append(step.Note.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(step.Summary))
+        {
+            builder.Append("\nYour completion summary: ").Append(step.Summary.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(step.Verification))
+        {
+            builder.Append("\nYour verification claim: ").Append(step.Verification.Trim());
+        }
+
+        builder.Append("\nChange set under review: ");
+        if (changeSet.Commits.Count > 0)
+        {
+            builder.Append(changeSet.Commits.Count == 1 ? "commit " : "commits ")
+                .Append(string.Join(", ", changeSet.Commits.Select(static commit => ReviewPackageText.ShortSha(commit.Sha))));
+        }
+        else
+        {
+            builder.Append("working tree");
+        }
+
+        if (changeSet.Files.Count > 0)
+        {
+            builder.Append("; changed paths: ").Append(string.Join(", ", changeSet.Files));
+        }
+
+        if (!string.IsNullOrWhiteSpace(reviewerNote))
+        {
+            builder.Append("\nReviewer note: ").Append(reviewerNote.Trim());
+        }
+
+        return builder.ToString();
     }
 
     /// <summary>One finding line for the caller's report, carrying the review-comment id when the store kept one.</summary>

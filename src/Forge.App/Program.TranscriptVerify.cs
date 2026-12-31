@@ -323,17 +323,25 @@ internal static partial class Program
                 turnMetrics: replayMetrics);
             var replayUser = replayRows.FirstOrDefault(static row => row.Kind == ForgeTranscriptRowKind.UserMessage);
             var replayMeta = replayRows.FirstOrDefault(static row => row.Kind == ForgeTranscriptRowKind.TurnMeta);
-            var replayStage = replayRows.FirstOrDefault(static row => row.Kind == ForgeTranscriptRowKind.TurnProcess);
-            var replayToolStep = replayStage?.Steps?.FirstOrDefault(static step => step.Id == "call_replay_1");
+            var replayStages = replayRows.Where(static row => row.Kind == ForgeTranscriptRowKind.TurnProcess).ToList();
+            var replayToolStage = replayStages.FirstOrDefault(
+                static stage => stage.Steps?.Any(static step => step.Id == "call_replay_1") == true);
+            var replayToolStep = replayToolStage?.Steps?.FirstOrDefault(static step => step.Id == "call_replay_1");
             var replayCompactionRows = replayRows.Where(static row => row.Kind == ForgeTranscriptRowKind.CompactionDivider).ToList();
             var replayKeepRows = replayRows.Where(static row => row.Kind == ForgeTranscriptRowKind.KeepBoundary).ToList();
             Expect(replayMeta?.Round == 3 && replayUser?.Round == 3 &&
                    replayUser.RoundLabel.Contains('3'),
                 $"Expected metrics round 3 to shift the replayed round [meta={replayMeta?.Round}; user={replayUser?.Round}; label={replayUser?.RoundLabel}]");
-            Expect(replayStage is not null && replayStage.Steps?.Count == 2 && replayToolStep is not null &&
-                   Math.Abs(replayToolStep.DurationMs - 400.0) < 1.0 && replayStage.ElapsedText.Length > 0 &&
-                   replayStage.StepSummaryText.Contains("520", StringComparison.Ordinal),
-                $"Expected stored steps to rebuild the stage with its durations [steps={replayStage?.Steps?.Count}; toolMs={replayToolStep?.DurationMs}; header={replayStage?.StepSummaryText}]");
+            Expect(replayStages.Count == 2 &&
+                   replayStages[0].Steps?.Count == 1 && replayStages[1].Steps?.Count == 1 &&
+                   replayToolStep is not null && Math.Abs(replayToolStep.DurationMs - 400.0) < 1.0 &&
+                   replayStages[0].ElapsedText.Length > 0 && replayStages[1].ElapsedText.Length > 0 &&
+                   replayStages[0].StepSummaryText.Contains("120", StringComparison.Ordinal) &&
+                   replayStages[1].StepSummaryText.Contains("400", StringComparison.Ordinal) &&
+                   replayKeepRows.Count == 1 &&
+                   replayRows.IndexOf(replayKeepRows[0]) > replayRows.IndexOf(replayStages[0]) &&
+                   replayRows.IndexOf(replayKeepRows[0]) < replayRows.IndexOf(replayStages[1]),
+                $"Expected stored steps to split the stage at the retain boundary and keep each part's durations [stages={replayStages.Count}; steps={string.Join(",", replayStages.Select(static stage => stage.Steps?.Count))}; toolMs={replayToolStep?.DurationMs}; headers={string.Join(" | ", replayStages.Select(static stage => stage.StepSummaryText))}]");
             Expect(ForgeTranscriptLocalization.StageHeaderText(1, "edit", 1, 1, 0.01).Contains("ms", StringComparison.OrdinalIgnoreCase),
                 "Expected stage headers to keep sub-50ms durations");
             Expect(replayCompactionRows.Count == 2 &&
@@ -441,7 +449,7 @@ internal static partial class Program
                    blockInterleavedRows.IndexOf(blockInterleavedStages[0]) < blockInterleavedRows.IndexOf(blockInterleavedAnswers[0]),
                 $"Expected interleaved blocks to replay as one answer under one card [answers={blockInterleavedAnswers.Count}; text={blockInterleavedAnswers.FirstOrDefault()?.Text}; stages={blockInterleavedStages.Count}]");
 
-            sb.AppendLine($"[ReplayStats] Round={replayMeta?.Round}, Steps={replayStage?.Steps?.Count}, KeepSeq={replayKeepRows.FirstOrDefault()?.Seq}");
+            sb.AppendLine($"[ReplayStats] Round={replayMeta?.Round}, Stages={replayStages.Count}, Steps={replayStages.Sum(static stage => stage.Steps?.Count ?? 0)}, KeepSeq={replayKeepRows.FirstOrDefault()?.Seq}");
 
             var liveSelfCheck = app.RunLiveTranscriptSelfChecksForTest();
             sb.AppendLine($"[LiveStatsSelfCheck] Ok={liveSelfCheck.Length == 0}");
@@ -458,6 +466,18 @@ internal static partial class Program
                 sb.AppendLine("  - " + liveBarSelfCheck);
                 exitCode = 1;
             }
+
+            var (queuedQuestionSeq, standaloneQuestionSeq) = app.RunQuestionCardSeqParityForTest(42, "verify_question_seq");
+            sb.AppendLine($"[QuestionCardSeq] Queued={queuedQuestionSeq}, Standalone={standaloneQuestionSeq}");
+            Expect(queuedQuestionSeq == 42 && standaloneQuestionSeq == 42,
+                $"Expected queued and standalone question cards to bind the assistant message seq [queued={queuedQuestionSeq}; standalone={standaloneQuestionSeq}]");
+
+            var liveSplit = app.RunLiveStageKeepBoundarySplitForTest();
+            sb.AppendLine(
+                $"[LiveStageSplit] Stages={liveSplit.StageCount}, Before={liveSplit.BeforeSteps}, After={liveSplit.AfterSteps}, KeepBetween={liveSplit.KeepBetween}");
+            Expect(liveSplit.StageCount == 2 && liveSplit.BeforeSteps == 1 && liveSplit.AfterSteps == 1 &&
+                   liveSplit.BeforeStageIndex == liveSplit.AfterStageIndex && liveSplit.KeepBetween && liveSplit.LiveProcessSealed,
+                "Expected the live multi-step stage card to split at the retain boundary and keep the live stage sealed");
         }
         catch (Exception ex)
         {

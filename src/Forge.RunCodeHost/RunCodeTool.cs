@@ -14,8 +14,10 @@ public sealed class RunCodeTool : ITool, IToolChangesWorkingTree
 {
     public const string Name = "run_code";
 
-    private const string SchemaJson =
-        """{"type":"object","properties":{"code":{"type":"string","description":"C# script body (top-level await/var/return; final expression is result)."},"timeoutSeconds":{"type":"integer","minimum":1,"description":"Wall-clock timeout in whole seconds (clamped to max)."},"background":{"type":"boolean","description":"Run in background and return immediately; notifies via <background-result> (do not poll)."}},"required":["code"],"additionalProperties":false}""";
+    private static readonly string SchemaJson =
+        """{"type":"object","properties":{"code":{"type":"string","description":"C# script body (top-level await/var/return; final expression is result)."},"timeoutSeconds":{"type":"integer","minimum":1,"description":"Timeout in whole seconds (clamped to max); approval-card waits pause it, up to """
+        + RunBudget.ApprovalWaitCap.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture)
+        + """ s per run."},"background":{"type":"boolean","description":"Run in background and return immediately; notifies via <background-result> (do not poll)."}},"required":["code"],"additionalProperties":false}""";
 
     private readonly RunCodeService service;
     private readonly IToolRegistry registry;
@@ -175,9 +177,10 @@ public sealed class RunCodeTool : ITool, IToolChangesWorkingTree
                 if (timeoutElement.ValueKind != JsonValueKind.Number ||
                     !timeoutElement.TryGetDouble(out var seconds) ||
                     !double.IsFinite(seconds) ||
-                    seconds <= 0)
+                    seconds < 1 ||
+                    seconds != Math.Floor(seconds))
                 {
-                    error = "'timeoutSeconds' must be a positive number.";
+                    error = "'timeoutSeconds' must be a positive whole number.";
                     return false;
                 }
 

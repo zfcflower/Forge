@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Globalization;
 using CushtyUI;
 using Forge.Abstractions;
@@ -193,7 +192,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     /// </summary>
     private bool IsSidebarLiveSessionRunning(string sessionId) =>
         !string.IsNullOrEmpty(sessionId)
-        && (HasRunningUiView(sessionId) || (_backend?.HasLiveWork(sessionId) ?? false));
+        && (HasRunningUiView(sessionId)
+            || _backgroundTurnsRunning.ContainsKey(sessionId)
+            || (_backend?.HasLiveWork(sessionId) ?? false));
 
     /// <summary>
     /// Whether this window's own view of <paramref name="sessionId"/> is running a turn: the session on screen keeps it in
@@ -1225,7 +1226,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 : sub.Interrupted
                     ? Loc.Instance["subagent.interrupted"]
                     : SidebarAgentStatusText(state),
-            IsRunning = !sub.OutcomeUnknown && sub.Status is SubAgentStatus.Queued or SubAgentStatus.Running,
+            IsRunning = !sub.OutcomeUnknown && sub.IsInFlight,
             ProjectId = project.Id,
             RootPath = project.RootPath,
             LiveProject = project,
@@ -1376,25 +1377,56 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 continue;
             }
 
-            if (!HasLiveSidebarAgent(pair.Value) || hasLiveInBackend)
+            if (_backend is { } backend)
             {
-                continue;
-            }
-
-            List<string>? stale = null;
-            foreach (var agent in pair.Value)
-            {
-                if (agent.Value.Status is SubAgentStatus.Queued or SubAgentStatus.Running)
+                List<string>? stale = null;
+                foreach (var agent in pair.Value)
                 {
-                    (stale ??= []).Add(agent.Key);
+                    if (agent.Value.Status is not (SubAgentStatus.Queued or SubAgentStatus.Running))
+                    {
+                        continue;
+                    }
+
+                    var live = backend.LiveSubAgentStatus(pair.Key, agent.Value.ChildSessionId, agent.Key);
+                    if (live is null)
+                    {
+                        // The backend is authoritative per child: a missing finish event for one child must not leave its
+                        // row running while a sibling keeps the session's live count above zero.
+                        (stale ??= []).Add(agent.Key);
+                        continue;
+                    }
+
+                    if (live.Value is SubAgentStatus.Queued or SubAgentStatus.Running)
+                    {
+                        agent.Value.Status = live.Value;
+                    }
+                }
+
+                if (stale is not null)
+                {
+                    for (var i = 0; i < stale.Count; i++)
+                    {
+                        pair.Value.Remove(stale[i]);
+                    }
                 }
             }
-
-            if (stale is not null)
+            else if (HasLiveSidebarAgent(pair.Value) && !hasLiveInBackend)
             {
-                for (var i = 0; i < stale.Count; i++)
+                List<string>? stale = null;
+                foreach (var agent in pair.Value)
                 {
-                    pair.Value.Remove(stale[i]);
+                    if (agent.Value.Status is SubAgentStatus.Queued or SubAgentStatus.Running)
+                    {
+                        (stale ??= []).Add(agent.Key);
+                    }
+                }
+
+                if (stale is not null)
+                {
+                    for (var i = 0; i < stale.Count; i++)
+                    {
+                        pair.Value.Remove(stale[i]);
+                    }
                 }
             }
 
@@ -1480,7 +1512,15 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             if (string.Equals(live.ChildSessionId, childSessionId, StringComparison.Ordinal))
             {
-                return SidebarAgentStateOf(live.Status);
+                var state = SidebarAgentStateOf(live.Status);
+                if (state is SidebarAgentState.Queued or SidebarAgentState.Running
+                    && _backend is not null
+                    && _backend.LiveSubAgentStatus(rootSessionId, childSessionId) is null)
+                {
+                    return null;
+                }
+
+                return state;
             }
         }
 
@@ -1497,10 +1537,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         var children = new List<SidebarNode>();
         foreach (var child in byParent[parentSessionId])
         {
-            var title = string.IsNullOrWhiteSpace(child.AgentKind)
-                ? Loc.Instance["subagent.title"]
-                : child.AgentKind;
-            var recorded = SidebarAgentRecordedState(rootSessionId, child.Id);
+            var title = ForgeSessionTitles.NameFromTask(child.Task, child.AgentKind)
+                ?? (string.IsNullOrWhiteSpace(child.AgentKind) ? Loc.Instance["subagent.title"] : child.AgentKind);
+            var liveStatus = _backend?.LiveSubAgentStatus(rootSessionId, child.Id);
+            var recorded = liveStatus is { } status
+                ? SidebarAgentStateOf(status)
+                : SidebarAgentRecordedState(rootSessionId, child.Id);
             var node = new SidebarNode
             {
                 Kind = SidebarNodeKind.SubAgent,
@@ -1702,78 +1744,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
     }
 
-    private static string? SidebarSessionName(string? raw)
-    {
-        var text = FoldSidebarTitle(raw);
-        return text is null || text.Length <= 24 ? text : CutSidebarTitle(text, 24);
-    }
-
-    private static readonly char[] SidebarTitleEdges =
-        [' ', '\t', '.', ',', ':', ';', '!', '?', '(', ')', '[', ']', '"', '\'', '`', '，', '。', '、', '：', '；', '！', '？', '（', '）', '「', '」', '“', '”'];
-
-    private static readonly char[] SidebarTitleCutBreaks =
-        ['，', '。', '、', '；', '！', '？', ',', ';', '!', '?'];
-
-    private static readonly SearchValues<char> SidebarTitleCutBreakSet = SearchValues.Create(SidebarTitleCutBreaks);
-
-    private static string? FoldSidebarTitle(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            return null;
-        }
-
-        var parts = raw.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        var text = string.Join(' ', parts).Trim(SidebarTitleEdges);
-        if (text.Length == 0)
-        {
-            return null;
-        }
-
-        for (var i = 0; i < text.Length; i++)
-        {
-            if (char.IsLetterOrDigit(text[i]))
-            {
-                return text;
-            }
-        }
-
-        return null;
-    }
-
-    private static string CutSidebarTitle(string title, int maxLength)
-    {
-        var probe = title[..SafeSidebarPrefix(title, maxLength + 1)];
-        var clause = probe.AsSpan().IndexOfAny(SidebarTitleCutBreakSet);
-        if (clause > 1)
-        {
-            var trimmed = probe[..clause].TrimEnd(SidebarTitleEdges);
-            if (trimmed.Length > 0)
-            {
-                return trimmed;
-            }
-        }
-
-        var boundary = probe.LastIndexOf(' ');
-        var hard = title[..SafeSidebarPrefix(title, maxLength)];
-        var result = (boundary > 0 ? probe[..boundary] : hard).TrimEnd(SidebarTitleEdges);
-        return result.Length == 0 ? hard.TrimEnd(SidebarTitleEdges) : result;
-    }
-
-    private static int SafeSidebarPrefix(string text, int limit)
-    {
-        if (limit >= text.Length)
-        {
-            return text.Length;
-        }
-
-        if (limit <= 0)
-        {
-            return 0;
-        }
-
-        return char.IsHighSurrogate(text[limit - 1]) ? limit - 1 : limit;
-    }
+    private static string? SidebarSessionName(string? raw) => ForgeSessionTitles.Name(raw);
 
 }
 

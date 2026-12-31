@@ -17,12 +17,14 @@ public sealed class TodoRemoveTool : ITool
 
     private readonly ITodoStore store;
     private readonly StepReviewLedger? ledger;
+    private readonly IStepCommitter? committer;
 
-    public TodoRemoveTool(ITodoStore store, StepReviewLedger? ledger = null)
+    public TodoRemoveTool(ITodoStore store, StepReviewLedger? ledger = null, IStepCommitter? committer = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         this.store = store;
         this.ledger = ledger;
+        this.committer = committer;
         Definition = new ToolDefinition(Name, Description, SchemaJson);
     }
 
@@ -81,6 +83,18 @@ public sealed class TodoRemoveTool : ITool
             if (!await store.RemoveAsync(id, ct).ConfigureAwait(false))
             {
                 return new ToolResult($"No TODO with id \"{id}\".", IsError: true);
+            }
+
+            if (committer is not null)
+            {
+                try
+                {
+                    await committer.StepRemovedAsync(item, ct).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException)
+                {
+                    Forge.Logging.ForgeLog.Warn("step-window", $"could not drop the work window of step '{id}': {exception.Message}");
+                }
             }
 
             ledger?.Forget(context.SessionId, id);

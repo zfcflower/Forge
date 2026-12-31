@@ -264,6 +264,19 @@ public interface ITodoStore
     Task<TodoItem?> SetCommitResultAsync(string id, string? commitId, string? commitError, CancellationToken ct) =>
         throw new NotSupportedException("This todo store does not keep step commit results.");
 
+    /// <summary>
+    /// Replaces the step's artifact list and commit outcome in one write: the list carries what the step's work window
+    /// attached (commit artifacts, path-list fallback changes, or both) and the latest commit sha / failure. Does not touch
+    /// status or other fields. Returns null when the item does not exist.
+    /// </summary>
+    Task<TodoItem?> SetStepArtifactsAsync(
+        string id,
+        IReadOnlyList<TodoArtifact>? artifacts,
+        string? commitId,
+        string? commitError,
+        CancellationToken ct) =>
+        throw new NotSupportedException("This todo store does not keep step artifacts.");
+
     /// <summary>Appends a deduplicated artifact to the given todo item. Returns null when the item does not exist.</summary>
     Task<TodoItem?> AppendArtifactAsync(string id, TodoArtifact artifact, CancellationToken ct) =>
         throw new NotSupportedException("This todo store does not keep step artifacts.");
@@ -326,32 +339,52 @@ public interface IPlanStore
 
 public enum StepCommitOutcome
 {
-    /// <summary>The step's changes were committed; <see cref="StepCommitResult.CommitId"/> is the new commit.</summary>
+    /// <summary>The reconcile committed or adopted a commit for the step; <see cref="StepCommitResult.CommitId"/> names it.</summary>
     Committed,
 
-    /// <summary>The worktree had no uncommitted changes, so no (empty) commit was made.</summary>
+    /// <summary>The reconcile made no commit (nothing new, a safe commit was not possible, or commits are switched off) and attached any changed paths instead.</summary>
     NoChanges,
 
-    /// <summary>Step commits are switched off, or the session is not in a git repository.</summary>
+    /// <summary>The item or its worktree could not be reconciled, so nothing was committed or attached.</summary>
     Skipped,
 
-    /// <summary>The commit failed (hook, conflict in progress, detached HEAD, ...); the item stays done.</summary>
+    /// <summary>The reconcile failed unexpectedly; the item stays done and can be retried.</summary>
     Failed,
 }
 
 /// <summary><paramref name="Message"/> is a short English sentence describing the outcome for callers.</summary>
-public sealed record StepCommitResult(StepCommitOutcome Outcome, string? CommitId, string Message);
+public sealed record StepCommitResult(StepCommitOutcome Outcome, string? CommitId, string Message)
+{
+    /// <summary>
+    /// The reconcile attached a fresh path-list delta for the returned step (the commit could not be made or was not allowed),
+    /// so any review watermark based on commit shas no longer describes the step's change set and must be dropped.
+    /// </summary>
+    public bool ChangePathsAttached { get; init; }
+
+    /// <summary>
+    /// Every step of the same plan whose reconcile attached a fresh path-list delta in this call, including the returned
+    /// step when <see cref="ChangePathsAttached"/> is set.
+    /// </summary>
+    public IReadOnlyList<string> PathFallbackStepIds { get; init; } = [];
+}
 
 /// <summary>
-/// Commits one finished checklist step: everything uncommitted in the session's worktree (<c>add -A</c> + <c>commit</c>),
-/// with <see cref="TodoItem.CommitSubject"/> (or the title) as the subject and <see cref="TodoItem.Summary"/> as the body.
-/// Called when the agent marks an item done. Implementations persist the
-/// outcome through <see cref="ITodoStore.SetCommitResultAsync"/> before returning, never throw for an expected failure
-/// (only cancellation throws) and never roll the done status back.
+/// Owns the per-step work window in a session's worktree: captures the dirty baseline when the step starts, then on done
+/// reconciles the step's own delta into a commit artifact (or path-list change artifacts when a commit cannot be proven
+/// exclusive), adopts commits made while the step was open, and persists the result through <see cref="ITodoStore"/>.
+/// Implementations never throw for an expected git/environment failure (only cancellation throws) and never roll the done
+/// status back.
 /// </summary>
 public interface IStepCommitter
 {
+    /// <summary>Captures the work window when an item becomes <see cref="TodoStatus.InProgress"/>.</summary>
+    Task StepStartedAsync(TodoItem item, CancellationToken ct);
+
+    /// <summary>Reconciles a finished step's delta, artifacts and review watermark.</summary>
     Task<StepCommitResult> CommitStepAsync(TodoItem item, CancellationToken ct);
+
+    /// <summary>Drops an item's work window when it is removed from the plan.</summary>
+    Task StepRemovedAsync(TodoItem item, CancellationToken ct);
 }
 
 /// <summary>Opaque UI state blobs (layout snapshot, open tabs) keyed by name, each with a schema version.</summary>

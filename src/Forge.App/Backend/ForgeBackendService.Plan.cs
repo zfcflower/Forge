@@ -48,13 +48,19 @@ internal sealed partial class ForgeBackendService
     /// <summary>Step ids of this session that currently have a review in flight; empty when no host was built.</summary>
     public Task<IReadOnlySet<string>> LoadPlanReviewingStepIdsAsync(string sessionId, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(sessionId) || !_hostBySession.TryGetValue(sessionId, out var host))
+        if (string.IsNullOrWhiteSpace(sessionId))
         {
             return Task.FromResult<IReadOnlySet<string>>(new HashSet<string>(StringComparer.Ordinal));
         }
 
-        IReadOnlySet<string> ids = host.ReviewingStepIds(sessionId).ToHashSet(StringComparer.Ordinal);
-        return Task.FromResult(ids);
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        var hosts = HostsForSession(sessionId);
+        for (var i = 0; i < hosts.Length; i++)
+        {
+            ids.UnionWith(hosts[i].ReviewingStepIds(sessionId));
+        }
+
+        return Task.FromResult<IReadOnlySet<string>>(ids);
     }
 
     /// <summary>

@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Globalization;
 using System.Text;
 using Forge.Abstractions;
@@ -17,9 +18,13 @@ public readonly record struct RunCodeToolEntry(
 /// </summary>
 public static class RunCodeToolSurface
 {
+    private static readonly FrozenSet<string> NeverCallable =
+        ScriptToolBoundary.NeverCallable.ToFrozenSet(StringComparer.Ordinal);
+
     /// <summary>
     /// Callable tools of a live registry, ordinal-sorted by name. Every <see cref="RunCodeTool"/> is dropped by type before
-    /// any <c>Definition</c> is read; tools merely named <c>run_code</c> are dropped afterwards by name.
+    /// any <c>Definition</c> is read; tools named on the never-callable boundary (<c>run_code</c> included) are dropped
+    /// afterwards by name.
     /// </summary>
     public static List<RunCodeToolEntry> Snapshot(IReadOnlyList<ITool> tools)
     {
@@ -33,7 +38,7 @@ public static class RunCodeToolSurface
             }
 
             var definition = tool.Definition;
-            if (string.Equals(definition.Name, RunCodeTool.Name, StringComparison.Ordinal))
+            if (NeverCallable.Contains(definition.Name))
             {
                 continue;
             }
@@ -129,8 +134,7 @@ public static class RunCodeToolSurface
             }
 
             var definition = tool.Definition;
-            if (string.Equals(definition.Name, RunCodeTool.Name, StringComparison.Ordinal) ||
-                !IsHeld(definition.Name, held))
+            if (!IsHeld(definition.Name, held))
             {
                 continue;
             }
@@ -163,10 +167,11 @@ public static class RunCodeToolSurface
 
     /// <summary>
     /// The one rule both passes use - the declarations the script is told about and the control plane's resolution of each
-    /// inner call: the caller holds the tool. Fail closed when it holds nothing to compare with.
+    /// inner call: the caller holds the tool and it is not on the never-callable boundary. Fail closed when it holds
+    /// nothing to compare with.
     /// </summary>
     public static bool IsHeld(string name, IToolRegistry? held) =>
-        held is not null && held.TryGet(name, out _);
+        !NeverCallable.Contains(name) && held is not null && held.TryGet(name, out _);
 }
 
 /// <summary>
@@ -176,38 +181,35 @@ public static class RunCodeToolSurface
 /// </summary>
 public static class RunCodeDescription
 {
-    /// <summary>Tools a script can never call, whatever the agent holds (nesting and exclusive interactive UI).</summary>
-    public static readonly string[] NeverCallable =
-    [
-        "run_code",
-        "ask_user_question",
-    ];
-
     public static string Build(RunCodeProxyOptions options, CodeExecutionOptions execution)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(execution);
         var text = new StringBuilder(1600);
-        text.Append("Run a C# 15/.NET 11 top-level script in an isolated sandbox (`await`/`var`/`return`; last expression is the result; no direct file/network/process/reflection/env/console/thread/unsafe/`#r`/`#load` APIs; LINQ, collections, `System.Text.Json`, `Regex`, `Uri`, `Path` string helpers, local types available).\n")
-            .Append("Use for multi-call chains/loops/filters/parallel fan-outs/aggregates and Script catalog tools (callable directly by name too); call direct tools directly for single calls. `Tools.Names` is authoritative. Full API/landmines/recipes: skill `codemode`; standalone apps: skill `csharp-file-apps`.\n\n")
+        text.Append("Run a C# 15/.NET 11 top-level script in an isolated sandbox (`await`/`var`/`return`; last expression is the result; no direct file/network/process/reflection/env/console/thread/unsafe/`#r`/`#load` APIs; LINQ, collections, `System.Text.Json`, `Regex`, `Uri`, `Path` string helpers, top-level types available).\n")
+            .Append("Use for multi-call chains/loops/filters/parallel fan-outs/aggregates and Script catalog tools (callable directly by name too); call direct tools directly for single calls. `Tools.Names` is authoritative. Full API/landmines/recipes: skill `codemode` when `skill` is in your tools; otherwise `Tools.Describe(name)` plus compile-error `Correct structure:` hints cover the top-level requests. Standalone apps: skill `csharp-file-apps` when available.\n\n")
             .Append("Async API (`await` required — `Tools.CallAsync` for built-ins, `Tools.CallExternalAsync` for MCP/plugin tools, `Tools.WhenAll` for batches):\n")
             .Append("- Built-ins MUST use `Tools.CallAsync(new <PascalCase>Request(...))` (type = PascalCase(tool) + `Request`; ctor params = schema properties in order, required first, camelCase; properties are PascalCase — e.g. `new ReadRequest(\"a.cs\", offset: 1, limit: 50)` or `new GrepRequest { Pattern = \"x\" }`). Nested structs (`TodoWriteGroupRequest`/`TodoWriteItemRequest`, `SpawnReviewRequest`) and full signatures: skill `codemode`; `bool?` unset ≠ false, `IReadOnlyDictionary<string, …>?` (`spec_edit`), `StringOrArray` (`copy`/`move`/`delete`/`spec_search` accept `string`, `string[]`, or `List<string>`). Callability is checked at call time, not compile time.\n")
             .Append("- MCP/plugin tools (never built-ins): `Tools.CallExternalAsync(\"name\", new { arg = 1 })` (omit args for `{}`); check `Tools.Describe(name)` for arg names — never assume a casing.\n")
-            .Append("- Both return `ValueTask<ToolResult>`; tool failures set `IsSuccess == false` and `Error` (only cancellation/budget throws): `(await Tools.CallAsync(...)).ValueOrThrow()` or `(await Tools.CallExternalAsync(...)).ValueOrThrow()`, or check `IsSuccess`/`Value`/`Error`.\n")
+            .Append("- Both return `ValueTask<ToolResult>`; a failed call comes back as a result with `IsSuccess == false` and `Error` — the call itself throws only on cancellation/budget. `(await Tools.CallAsync(...)).ValueOrThrow()` / `(await Tools.CallExternalAsync(...)).ValueOrThrow()` returns the text or throws `ToolCallException` on failure, aborting the whole script; for fault-tolerant batches check `IsSuccess`/`Value`/`Error` on each item instead.\n")
             .Append("- `await Tools.WhenAll(ValueTask<ToolResult>…)`: parallel batch returning `IReadOnlyList<ToolResult>` in order (failed items stay `IsSuccess == false`), e.g. `await Tools.WhenAll(Tools.CallAsync(new ReadRequest(\"a.cs\")), Tools.CallAsync(new GrepRequest(\"x\")))`.\n")
             .Append("\nSync helpers (no `await`): `IReadOnlyList<string> Tools.Names`, `string Tools.Describe(name)` (`ToolCallException` if unknown), `ParseJson<T>(s)`/`JsonElement ParseJson(s)`, `void Log(value)`/`Log(result)`, `Cancellation.ThrowIfCancellationRequested()`.\n")
             .Append("\nLimits: timeout ")
             .Append(Seconds(options.DefaultTimeout))
             .Append("s default / ")
             .Append(Seconds(options.MaxTimeout))
-            .Append("s max; ")
+            .Append("s max (approval-card waits pause the timeout, up to ")
+            .Append(Seconds(RunBudget.ApprovalWaitCap))
+            .Append(" s per run); ")
             .Append(execution.MaxConcurrentToolCalls.ToString(CultureInfo.InvariantCulture))
             .Append(" concurrent calls; inner results cut at ")
             .Append(execution.MaxInnerResultBytes.ToString(CultureInfo.InvariantCulture))
             .Append(" UTF-8 bytes (+ note); script output hard transport cap ")
             .Append(execution.MaxResultBytes.ToString(CultureInfo.InvariantCulture))
-            .Append(" bytes (incl. note). Long scripts: pass `background: true` (returns `<background-result>`, do not poll).\n")
-            .Append("Tool-calling runs end with `[--- calls N total ... ---]` (and `[--- changed N files ---]` when files change). Never callable: `run_code`, `ask_user_question`, `mcp_tool_search`, `extension`.\n");
+            .Append(" bytes (incl. note). Long scripts: pass `background: true` (returns immediately with a job id; the result arrives later as `<background-result>` — do not poll).\n")
+            .Append("Tool-calling runs end with `[--- calls N total ... ---]` (and `[--- changed 1 file ---]` / `[--- changed N files ---]` when files change). Never callable: `")
+            .Append(string.Join("`, `", ScriptToolBoundary.NeverCallable))
+            .Append("`.\n");
         return text.ToString();
     }
 

@@ -349,6 +349,22 @@ public interface IToolCallRefusal
 }
 
 /// <summary>
+/// The tools a <c>run_code</c> script can never call, whatever the agent holds: the script tool itself, interactive
+/// questions, MCP tool search and extension authoring. The tool description, the script registry filter and the
+/// unknown-tool message all read this one list.
+/// </summary>
+public static class ScriptToolBoundary
+{
+    public static IReadOnlyList<string> NeverCallable { get; } =
+    [
+        "run_code",
+        "ask_user_question",
+        "mcp_tool_search",
+        "extension",
+    ];
+}
+
+/// <summary>
 /// Derives the typed script request struct name (<c>snake_case</c> → <c>PascalCaseRequest</c>) for built-in tool names.
 /// Rejects MCP names (<c>server__tool</c>) and plugin names containing hyphens, dots, or mixed casing so callers never
 /// fabricate invalid C# type names.

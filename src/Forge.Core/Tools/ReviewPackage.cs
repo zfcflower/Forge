@@ -31,7 +31,7 @@ public abstract record ReviewScope
     /// <summary>
     /// The changes of a set of checklist steps named by id, resolved by the review runner against the session's plan: their
     /// commits (one <see cref="CommitSet"/>) or, for a step with no commit, its changed paths in the working tree. Read-only
-    /// scope review: no step ledger, no completion gate.
+    /// scope review: no step ledger, no step verdict.
     /// </summary>
     public sealed record StepSet(IReadOnlyList<string> StepIds) : ReviewScope;
 }
@@ -62,6 +62,13 @@ public sealed record ReviewChangeSetRequest
 
     /// <summary>Compare only these paths; empty means the whole change set.</summary>
     public IReadOnlyList<string> Paths { get; init; } = [];
+
+    /// <summary>
+    /// Uncommitted working-tree changes that belong to the change set alongside <see cref="Scope"/>'s committed range:
+    /// a step that has both commit artifacts and path-list change artifacts (a shared or foreign-dirty window falls back
+    /// to paths) is reviewed as its commits plus those working-tree paths. Empty means the scope alone.
+    /// </summary>
+    public IReadOnlyList<string> WorktreePaths { get; init; } = [];
 }
 
 /// <summary>One commit of a change set: the full sha and its subject line.</summary>
@@ -114,6 +121,12 @@ public sealed record ReviewChangeSet
     /// read" and would report missing call sites that were simply filtered out.
     /// </summary>
     public IReadOnlyList<string> Paths { get; init; } = [];
+
+    /// <summary>
+    /// The uncommitted working-tree paths this change set additionally includes, when the request named any; empty when
+    /// the working tree is either fully included by <see cref="Scope"/> or not part of the review at all.
+    /// </summary>
+    public IReadOnlyList<string> WorktreePaths { get; init; } = [];
 
     /// <summary>The changed paths, in git's order; untracked files are included for a working-tree scope.</summary>
     public IReadOnlyList<string> Files { get; init; } = [];

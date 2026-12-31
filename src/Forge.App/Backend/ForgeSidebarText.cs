@@ -194,6 +194,7 @@ internal static class ForgeSidebarText
     public static string BusyRewind() => Loc.Instance["lifecycle.handover.busy.rewind"];
     public static string BusyCompacting() => Loc.Instance["lifecycle.handover.busy.compacting"];
     public static string BusySubAgents() => Loc.Instance["lifecycle.handover.busy.subAgents"];
+    public static string BusyBackgroundJobs() => Loc.Instance["lifecycle.handover.busy.backgroundJobs"];
     public static string BusyQueued() => Loc.Instance["lifecycle.handover.busy.queued"];
     public static string BusyInterjections() => Loc.Instance["lifecycle.handover.busy.interjections"];
     public static string BusyHandingOver() => Loc.Instance["lifecycle.handover.busy.handingOver"];

@@ -57,20 +57,23 @@ internal sealed partial class ForgeBackendService
             }
         }
 
-        return await _reviews.AddAsync(
-            new NewReviewComment
-            {
-                WorkspacePath = workspacePath,
-                SessionId = sessionId,
-                FilePath = filePath,
-                NewLineStart = start,
-                NewLineEnd = end,
-                Body = body,
-                Anchor = anchor,
-                StepId = stepId,
-                Side = side,
-                BaseCommit = side == ReviewCommentSide.Base ? baseCommit : null,
-            },
+        return await RunReviewMutationAsync(
+            workspacePath,
+            () => _reviews.AddAsync(
+                new NewReviewComment
+                {
+                    WorkspacePath = workspacePath,
+                    SessionId = sessionId,
+                    FilePath = filePath,
+                    NewLineStart = start,
+                    NewLineEnd = end,
+                    Body = body,
+                    Anchor = anchor,
+                    StepId = stepId,
+                    Side = side,
+                    BaseCommit = side == ReviewCommentSide.Base ? baseCommit : null,
+                },
+                ct),
             ct).ConfigureAwait(false);
     }
 
@@ -100,25 +103,37 @@ internal sealed partial class ForgeBackendService
             }
         }
 
-        return await _reviews.AddAsync(
-            new NewReviewComment
-            {
-                WorkspacePath = workspacePath,
-                SessionId = sessionId,
-                FilePath = filePath,
-                NewLineStart = 0,
-                Body = body.Trim(),
-                Region = region,
-                StepId = stepId,
-            },
+        return await RunReviewMutationAsync(
+            workspacePath,
+            () => _reviews.AddAsync(
+                new NewReviewComment
+                {
+                    WorkspacePath = workspacePath,
+                    SessionId = sessionId,
+                    FilePath = filePath,
+                    NewLineStart = 0,
+                    Body = body.Trim(),
+                    Region = region,
+                    StepId = stepId,
+                },
+                ct),
             ct).ConfigureAwait(false);
     }
 
-    public Task<bool> UpdateReviewDraftBodyAsync(long id, string body, CancellationToken ct = default) =>
-        _reviews.UpdateDraftBodyAsync(id, body, ct);
+    public async Task<bool> UpdateReviewDraftBodyAsync(long id, string body, CancellationToken ct = default)
+    {
+        var workspace = await ReviewWorkspaceOfIdAsync(id, ct).ConfigureAwait(false);
+        return await RunReviewMutationAsync(workspace, () => _reviews.UpdateDraftBodyAsync(id, body, ct), ct).ConfigureAwait(false);
+    }
 
-    public Task<bool> UpdateReviewDraftLocationAsync(long id, int lineStart, int lineEnd, DiffAnchor? anchor, CancellationToken ct = default) =>
-        _reviews.UpdateLocationAsync(id, Math.Max(1, lineStart), Math.Max(Math.Max(1, lineStart), lineEnd), anchor, ct);
+    public async Task<bool> UpdateReviewDraftLocationAsync(long id, int lineStart, int lineEnd, DiffAnchor? anchor, CancellationToken ct = default)
+    {
+        var workspace = await ReviewWorkspaceOfIdAsync(id, ct).ConfigureAwait(false);
+        return await RunReviewMutationAsync(
+            workspace,
+            () => _reviews.UpdateLocationAsync(id, Math.Max(1, lineStart), Math.Max(Math.Max(1, lineStart), lineEnd), anchor, ct),
+            ct).ConfigureAwait(false);
+    }
 
     public async Task<StoredReviewGuide?> LoadLatestReviewGuideAsync(
         string workspacePath,

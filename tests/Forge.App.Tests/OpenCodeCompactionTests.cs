@@ -1284,6 +1284,35 @@ public sealed class OpenCodeCompactionTests : IDisposable
     }
 
     [Fact]
+    public async Task Resuming_then_running_a_turn_settles_the_running_compaction_with_an_event()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var ct = TestContext.Current.CancellationToken;
+        var row = await store.CreateSessionAsync(directory, "resume stale", ct);
+        await store.AppendAsync(row.Id, ChatMessage.User("old"), null, ct);
+        var running = await store.AppendCompactionAsync(
+            row.Id,
+            new CompactionRecord(row.Id, 0, CompactionStatus.Running, CompactionReason.Auto, string.Empty),
+            ct);
+        var provider = new ScriptedProvider(_ => new ScriptedResponse("ok"));
+        using var host = CreateHost(store, provider, Policy(window: 200_000));
+
+        var root = await host.ResumeRootAsync(row.Id, directory, ct);
+        var before = Assert.Single(await store.GetCompactionsAsync(row.Id, ct));
+        Assert.Equal(CompactionStatus.Running, before.Status);
+
+        var events = await Drain(host.RunAsync(root, "go", ct));
+
+        var record = Assert.Single(await store.GetCompactionsAsync(row.Id, ct));
+        Assert.Equal(running, record.Seq);
+        Assert.Equal(CompactionStatus.Failed, record.Status);
+        Assert.Equal("Compaction was interrupted", record.Error);
+        Assert.Equal("compaction.interrupted", record.ErrorType);
+        Assert.Contains(events, static value => value is AgentCompactionInterrupted);
+    }
+
+    [Fact]
     public async Task Stale_running_compaction_is_settled_as_failed_before_the_turn()
     {
         Directory.CreateDirectory(directory);

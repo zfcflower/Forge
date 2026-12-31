@@ -402,6 +402,16 @@ public sealed partial class SqliteSessionStore
             await inbox.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
         }
 
+        if (await TableExistsAsync(connection, transaction, "session_message_outbox").ConfigureAwait(false))
+        {
+            await using var outbox = Command(
+                connection,
+                transaction,
+                TreeCte + "\nDELETE FROM session_message_outbox WHERE session_id IN (SELECT id FROM tree)");
+            outbox.Parameters.AddWithValue("$ids", idsJson);
+            await outbox.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+
         return changed;
     }
 
@@ -672,8 +682,9 @@ public sealed partial class SqliteSessionStore
             foreach (var table in new[]
                      {
                          "session_compactions", "session_usage", "todos", "todo_groups", "plan_summaries",
-                         "turn_checkpoints", "background_jobs", "session_inbox", "session_reverts", "session_reads",
-                         "api_inputs", "media_blobs", "remote_notifications", "typed_forms",
+                         "turn_checkpoints", "background_jobs", "session_message_outbox", "session_inbox",
+                         "session_reverts", "session_reads", "api_inputs", "media_blobs", "remote_notifications",
+                         "typed_forms",
                      })
             {
                 await DeleteSessionRowsAsync(connection, transaction, table, json).ConfigureAwait(false);

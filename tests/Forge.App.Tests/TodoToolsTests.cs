@@ -43,6 +43,10 @@ public sealed class TodoToolsTests : IDisposable
     {
         public List<TodoItem> Committed { get; } = [];
 
+        public Task StepStartedAsync(TodoItem item, CancellationToken ct) => Task.CompletedTask;
+
+        public Task StepRemovedAsync(TodoItem item, CancellationToken ct) => Task.CompletedTask;
+
         public async Task<StepCommitResult> CommitStepAsync(TodoItem item, CancellationToken ct)
         {
             Committed.Add(item);
@@ -461,7 +465,9 @@ public sealed class TodoToolsTests : IDisposable
         Assert.Null(afterReopen.Verification);
         Assert.Equal("feat: fresh", afterReopen.CommitSubject);
         Assert.Null(afterReopen.CommitId);
-        Assert.Null(ledger.Find(Session, step.Id));
+        // The review verdict is a post-completion state: reopening to fix work does not erase it; the new commit is the
+        // unreviewed delta and a path-list fallback is what drops the watermark.
+        Assert.Equal(ReviewVerdict.Approve, ledger.Find(Session, step.Id)?.Verdict);
 
         // Another completed step reopened with no fresh values loses all three done-time fields.
         var other = await todos.AddAsync(new TodoAddRequest(Session, "Other done", GroupId: group.Id), ct);

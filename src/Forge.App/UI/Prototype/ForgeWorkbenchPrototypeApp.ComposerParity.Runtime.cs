@@ -106,9 +106,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         try
         {
             var settings = ForgeSettingsStore.LoadCompactionSettings(_backend.Paths.SettingsPath);
-            if (!string.IsNullOrWhiteSpace(settings.Buffer) && CompactionBuffer.TryParse(settings.Buffer.Trim(), out var buffer))
+            if (!string.IsNullOrWhiteSpace(settings.Buffer)
+                && ForgeSettingsStore.TryParseCompactionBuffer(settings.Buffer, out var buffer)
+                && buffer is { } parsed)
             {
-                _composerCompactionBuffer = buffer;
+                _composerCompactionBuffer = parsed;
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
@@ -1246,7 +1248,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             }
 
             entry.InterjectionHandle = null;
+            RemoveComposerQueueInbox(entry);
             queue.Entries.RemoveAt(i);
+            DisposeComposerQueueViews(entry);
             return;
         }
     }

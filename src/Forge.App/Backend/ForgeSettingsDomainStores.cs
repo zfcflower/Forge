@@ -865,9 +865,9 @@ internal static partial class ForgeSettingsStore
             if (c.TryGetProperty("buffer", out var bufEl))
             {
                 if (bufEl.ValueKind == JsonValueKind.String && bufEl.GetString() is { } bs &&
-                    CompactionBuffer.TryParse(bs.Trim(), out var parsedPercent) && parsedPercent.IsValid)
+                    CompactionBuffer.TryParse(bs, out var parsedString) && parsedString.IsValid)
                 {
-                    buffer = parsedPercent.Format();
+                    buffer = parsedString.Format();
                 }
                 else if (bufEl.ValueKind == JsonValueKind.Number && bufEl.TryGetDouble(out var real) &&
                          real == Math.Floor(real) && real is >= 0 and <= int.MaxValue)
@@ -956,20 +956,9 @@ internal static partial class ForgeSettingsStore
             return true;
         }
 
-        if (trimmed.EndsWith('%'))
+        if (CompactionBuffer.TryParse(trimmed, out var parsed) && parsed.IsValid)
         {
-            if (CompactionBuffer.TryParse(trimmed, out var percent) && percent.IsValid)
-            {
-                buffer = percent;
-                return true;
-            }
-
-            return false;
-        }
-
-        if (int.TryParse(trimmed, NumberStyles.None, CultureInfo.InvariantCulture, out var tokens) && tokens >= 0)
-        {
-            buffer = new CompactionBuffer { Tokens = tokens };
+            buffer = parsed;
             return true;
         }
 
@@ -2360,7 +2349,7 @@ internal static partial class ForgeSettingsStore
 
             {analysis}
 
-            Fix the root cause through the plan: add or reopen the matching todo step, verify, review (when enabled), and mark it `done` (which commits it). Do not push — the automation pushes. If flaky/environment with no code change needed, say so and do not commit.
+            Fix the root cause through the plan: reopen the matching todo step with `todo_update` `in_progress`, fix it, verify, mark it `done` (which completes it and commits only its own delta), then review it when step reviews are enabled. Do not push — the automation pushes. If flaky/environment with no code change needed, say so and do not commit.
             """,
             "pr",
             "analysis"),

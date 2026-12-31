@@ -54,6 +54,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return;
         }
 
+        // Every window turn is marked busy from launch until its run finishes, including one that starts on the active
+        // tab and later becomes a parked background turn; IsBusy and the sidebar running mark read this table.
+        _backgroundTurnsRunning.TryAdd(session.Id, 0);
         var ended = new DeliveredTurnResult(SessionReplyStatus.Completed, null);
         _ = Task.Run(async () =>
         {
@@ -218,6 +221,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     // The session reads idle again from here: anyone waiting to hand it a turn looks now, and a delivered
                     // turn's own caller is answered.
                     SignalSessionIdle(session.Id);
+                    FlushPendingSessionMessages(session.Id);
                     completion?.TrySetResult(ended);
                 });
             }

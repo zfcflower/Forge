@@ -28,11 +28,18 @@ public readonly partial record struct CompactionBuffer
     public static bool TryParse(string text, out CompactionBuffer buffer)
     {
         ArgumentNullException.ThrowIfNull(text);
-        if (PercentPattern().IsMatch(text)
-            && double.TryParse(text[..^1], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var percent))
+        var trimmed = text.Trim();
+        if (PercentPattern().IsMatch(trimmed)
+            && double.TryParse(trimmed[..^1], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var percent))
         {
             buffer = new CompactionBuffer { Percent = percent };
             return buffer.IsValid;
+        }
+
+        if (int.TryParse(trimmed, NumberStyles.None, CultureInfo.InvariantCulture, out var tokens) && tokens >= 0)
+        {
+            buffer = new CompactionBuffer { Tokens = tokens };
+            return true;
         }
 
         buffer = default;

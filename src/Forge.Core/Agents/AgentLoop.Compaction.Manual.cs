@@ -131,7 +131,7 @@ public sealed partial class AgentLoop
 
             if (discardedAfterReserve)
             {
-                await SettleReservedFailureAsync(pending, "Compaction was interrupted", "compaction.interrupted").ConfigureAwait(false);
+                await SettleReservedFailureAsync(pending, CompactionErrors.InterruptedMessage, CompactionErrors.Interrupted).ConfigureAwait(false);
                 pending.Dispose();
                 throw new ObjectDisposedException(typeof(AgentLoop).FullName);
             }
@@ -296,9 +296,9 @@ public sealed partial class AgentLoop
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            await SettleReservedFailureAsync(pending, "Compaction was interrupted", "compaction.interrupted").ConfigureAwait(false);
+            await SettleReservedFailureAsync(pending, CompactionErrors.InterruptedMessage, CompactionErrors.Interrupted).ConfigureAwait(false);
             RemovePending(pending);
-            SettlePending(pending, CompactionStatus.Failed, "Compaction was interrupted", result: null, "compaction.interrupted");
+            SettlePending(pending, CompactionStatus.Failed, CompactionErrors.InterruptedMessage, result: null, CompactionErrors.Interrupted);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -439,8 +439,8 @@ public sealed partial class AgentLoop
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             status = CompactionStatus.Failed;
-            error = "Compaction was interrupted";
-            errorType = "compaction.interrupted";
+            error = CompactionErrors.InterruptedMessage;
+            errorType = CompactionErrors.Interrupted;
             throw;
         }
         catch (CompactionFailedException exception)

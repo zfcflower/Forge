@@ -196,6 +196,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
     private readonly SqliteTodoStore _todos;
     private readonly SqliteTurnMetricsStore _turnMetrics;
     private readonly ReviewStore _reviews;
+    private readonly ReviewWorkspaceLock _reviewLock = new();
     private readonly ForgeStepReviewStore _stepReviewStore;
     private readonly record struct ModelCatalogKey(string ProviderId, string ProviderLabel, string ModelId);
 
@@ -224,6 +225,10 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
     private readonly ConcurrentDictionary<AgentHost, Lazy<Task>> _hostRestoreTasks = new();
     private readonly ConcurrentDictionary<string, ForgeConfiguredModel> _hostModels = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, AgentHost> _hostBySession = new(StringComparer.Ordinal);
+    private readonly Lock _sessionHostLifecycleLock = new();
+    private readonly Dictionary<string, HashSet<AgentHost>> _sessionHosts = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, AgentHost[]> _sessionHostSnapshots = new(StringComparer.Ordinal);
+    private readonly Dictionary<AgentHost, string> _detachedHosts = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>
     /// Sessions whose hosts have to be released as soon as their running turn ends: an archive or a purge that arrived
@@ -250,6 +255,8 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
     private int _lastTermRows = 24;
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _activeTurnCtsBySession = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, long> _activeTurnUserSeqBySession = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, ModelSettings> _activeTurnModelBySession = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, (long LatestSeq, string ResolutionKey, long? ActiveSeq)> _activeCompactionSeqCache = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Turn sources whose durable run claim is not theirs to release when they end: a turn the closing app cancels keeps
@@ -257,6 +264,87 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
     /// deletes its claim.
     /// </summary>
     private readonly ConcurrentDictionary<CancellationTokenSource, byte> _turnSourcesKeepingClaim = new();
+    private readonly ConcurrentDictionary<CancellationTokenSource, byte> _turnSourcesStoppedByUser = new();
+    private readonly ConcurrentDictionary<CancellationTokenSource, TurnClaimGate> _turnClaimGates = new();
+
+    /// <summary>
+    /// Serializes one turn's durable claim write, its stop-time release and its end release, so a stop can never leave a
+    /// claim that a racing write queued after the stop's delete.
+    /// </summary>
+    private sealed class TurnClaimGate
+    {
+        private readonly record struct Pending(Func<Task> Action, bool SkipWhenStopped, TaskCompletionSource Completion);
+
+        private readonly Lock gate = new();
+        private readonly Queue<Pending> queue = new();
+        private bool running;
+        private bool stopped;
+
+        public Task WriteClaimAsync(Func<Task> write) => EnqueueAsync(write, skipWhenStopped: true, stop: false);
+
+        public Task StopAsync(Func<Task> release) => EnqueueAsync(release, skipWhenStopped: false, stop: true);
+
+        public Task ReleaseAsync(Func<Task> release) => EnqueueAsync(release, skipWhenStopped: false, stop: false);
+
+        private Task EnqueueAsync(Func<Task> action, bool skipWhenStopped, bool stop)
+        {
+            var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (gate)
+            {
+                if (stop)
+                {
+                    stopped = true;
+                }
+
+                queue.Enqueue(new Pending(action, skipWhenStopped, completion));
+                if (running)
+                {
+                    return completion.Task;
+                }
+
+                running = true;
+            }
+
+            _ = PumpAsync();
+            return completion.Task;
+        }
+
+        private async Task PumpAsync()
+        {
+            while (true)
+            {
+                Pending item;
+                bool skip;
+                lock (gate)
+                {
+                    if (queue.Count == 0)
+                    {
+                        running = false;
+                        return;
+                    }
+
+                    item = queue.Dequeue();
+                    skip = item.SkipWhenStopped && stopped;
+                }
+
+                if (skip)
+                {
+                    item.Completion.TrySetResult();
+                    continue;
+                }
+
+                try
+                {
+                    await item.Action().ConfigureAwait(false);
+                    item.Completion.TrySetResult();
+                }
+                catch (Exception exception)
+                {
+                    item.Completion.TrySetException(exception);
+                }
+            }
+        }
+    }
     private readonly ConcurrentDictionary<string, byte> _uiOpenSessions = new(StringComparer.Ordinal);
     private readonly SessionActivityTracker _sessionActivity = new();
     private int _disposed;
@@ -304,6 +392,11 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                         return;
                     }
                 }
+            }
+
+            public void RemoveToolsFor(string agentId)
+            {
+                ActiveTools.RemoveAll(tool => string.Equals(tool.AgentId, agentId, StringComparison.Ordinal));
             }
         }
 
@@ -359,37 +452,64 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             {
                 if (!_entries.TryGetValue(sessionId, out var entry))
                 {
-                    return;
+                    entry = new Entry();
+                    _entries[sessionId] = entry;
+                }
+
+                NoteLocked(entry, ev);
+            }
+        }
+
+        /// <summary>Records that a session's running work changed, keeping its idle clock current.</summary>
+        public void Touch(string sessionId)
+        {
+            lock (_gate)
+            {
+                if (!_entries.TryGetValue(sessionId, out var entry))
+                {
+                    entry = new Entry();
+                    _entries[sessionId] = entry;
                 }
 
                 entry.LastActivityAt = DateTimeOffset.UtcNow;
-                var isRoot = string.Equals(ev.AgentId, "root", StringComparison.Ordinal);
-                switch (ev)
-                {
-                    case AgentToolStarted started:
-                        entry.NoteTool(started.AgentId, started.Call);
-                        break;
-                    case AgentToolRunning running:
-                        entry.NoteTool(running.AgentId, running.Call);
-                        break;
-                    case AgentToolFinished finished:
-                        entry.RemoveTool(finished.Call.Id);
-                        break;
-                    case AgentApprovalDenied denied:
-                        entry.RemoveTool(denied.Call.Id);
-                        break;
-                    case AgentTextDelta text when isRoot:
-                        entry.PartialText.Append(text.Text);
-                        break;
-                    case AgentThinkingDelta thinking when isRoot:
-                        entry.PartialThinking.Append(thinking.Text);
-                        break;
-                    case AgentAssistantPersisted when isRoot:
-                        // The answer is in the store now: a reopened transcript reads it there and must not draw it twice.
-                        entry.PartialText.Clear();
-                        entry.PartialThinking.Clear();
-                        break;
-                }
+            }
+        }
+
+        private static void NoteLocked(Entry entry, AgentEvent ev)
+        {
+            entry.LastActivityAt = DateTimeOffset.UtcNow;
+            var isRoot = string.Equals(ev.AgentId, "root", StringComparison.Ordinal);
+            switch (ev)
+            {
+                case AgentToolStarted started:
+                    entry.NoteTool(started.AgentId, started.Call);
+                    break;
+                case AgentToolRunning running:
+                    entry.NoteTool(running.AgentId, running.Call);
+                    break;
+                case AgentToolFinished finished:
+                    entry.RemoveTool(finished.Call.Id);
+                    break;
+                case AgentApprovalDenied denied:
+                    entry.RemoveTool(denied.Call.Id);
+                    break;
+                case AgentSubAgentFinished finished:
+                    entry.RemoveToolsFor(finished.AgentId);
+                    break;
+                case AgentFailed failed:
+                    entry.RemoveToolsFor(failed.AgentId);
+                    break;
+                case AgentTextDelta text when isRoot:
+                    entry.PartialText.Append(text.Text);
+                    break;
+                case AgentThinkingDelta thinking when isRoot:
+                    entry.PartialThinking.Append(thinking.Text);
+                    break;
+                case AgentAssistantPersisted when isRoot:
+                    // The answer is in the store now: a reopened transcript reads it there and must not draw it twice.
+                    entry.PartialText.Clear();
+                    entry.PartialThinking.Clear();
+                    break;
             }
         }
 
@@ -438,7 +558,24 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                 entry.LastActivityAt = DateTimeOffset.UtcNow;
                 if (entry.ActiveTurns == 0)
                 {
-                    entry.ActiveTools.Clear();
+                    entry.ActiveTools.RemoveAll(static tool => string.Equals(tool.AgentId, "root", StringComparison.Ordinal));
+                    entry.PartialText.Clear();
+                    entry.PartialThinking.Clear();
+                    entry.Steps = null;
+                    entry.TurnNumber = 0;
+                    entry.TurnStartedAt = default;
+                }
+            }
+        }
+
+        public void PruneIdle(string sessionId, Func<bool> hasLiveWork)
+        {
+            lock (_gate)
+            {
+                if (_entries.TryGetValue(sessionId, out var entry)
+                    && entry.ActiveTurns <= 0
+                    && !hasLiveWork())
+                {
                     _entries.Remove(sessionId);
                 }
             }
@@ -446,16 +583,20 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
 
         public IReadOnlyList<ForgeAutomationSessionActivity> Snapshot(
             IReadOnlyList<(string SessionId, DateTimeOffset CreatedAt)> pendingApprovals,
-            IReadOnlyList<(string SessionId, DateTimeOffset CreatedAt)> pendingQuestions)
+            IReadOnlyList<(string SessionId, DateTimeOffset CreatedAt)> pendingQuestions,
+            Func<string, bool> hasLiveWork)
         {
             lock (_gate)
             {
                 var list = new List<ForgeAutomationSessionActivity>(_entries.Count + pendingApprovals.Count);
+                List<string>? stale = null;
                 foreach (var pair in _entries)
                 {
                     var entry = pair.Value;
-                    if (entry.ActiveTurns <= 0)
+                    var live = entry.ActiveTurns > 0 || hasLiveWork(pair.Key);
+                    if (!live)
                     {
+                        (stale ??= []).Add(pair.Key);
                         continue;
                     }
 
@@ -467,6 +608,14 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                         entry.LastActivityAt,
                         entry.ActiveTools.Count > 0,
                         waitingSince));
+                }
+
+                if (stale is not null)
+                {
+                    for (var i = 0; i < stale.Count; i++)
+                    {
+                        _entries.Remove(stale[i]);
+                    }
                 }
 
                 CollectPendingWithoutTurn(list, pendingApprovals, pendingQuestions);
@@ -556,9 +705,10 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         _stepCommitter = new ForgeStepCommitter(
             _git,
             _todos,
-            _commitScopes,
+            _sessions,
             _turnCheckpoints,
-            () => ForgeSettingsStore.LoadPreferencesSnapshot(_paths.SettingsPath).GitStepCommits);
+            () => ForgeSettingsStore.LoadPreferencesSnapshot(_paths.SettingsPath).GitStepCommits,
+            Path.Combine(_paths.UserDataDirectory, "step-windows"));
         _turnCheckpointService = new ForgeTurnCheckpointService(
             _git,
             _turnCheckpoints,
@@ -603,12 +753,26 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
 
     public Action<string, AgentEvent>? SessionOwnedEvents { get; set; }
 
+    private ISessionMessageEndpoint? sessionMessagesEndpoint;
+
     /// <summary>
     /// The window's side of session delivery (<see cref="ISessionMessageEndpoint"/>): Core hands every receipt, every
     /// sub-agent report and every <c>message_session</c> turn to it. Set by the window when it is built; null leaves the
-    /// host with nobody to hand a receipt to, which is what a headless run looks like.
+    /// host with nobody to hand a receipt to, which is what a headless run looks like. Setting it after startup recovery
+    /// replays the durable outbox that startup could not hand over yet.
     /// </summary>
-    public ISessionMessageEndpoint? SessionMessagesEndpoint { get; set; }
+    public ISessionMessageEndpoint? SessionMessagesEndpoint
+    {
+        get => Volatile.Read(ref sessionMessagesEndpoint);
+        set
+        {
+            var previous = Interlocked.Exchange(ref sessionMessagesEndpoint, value);
+            if (value is not null && !ReferenceEquals(previous, value))
+            {
+                OnSessionMessagesEndpointAttached();
+            }
+        }
+    }
 
     private void OnBackgroundJobsMembershipChanged(string sessionId)
     {
@@ -619,14 +783,36 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             RetryPendingHostRelease(pendingRelease);
         }
 
-        NotifySessionLiveWorkChanged(sessionId);
+        _sessionActivity.Touch(sessionId);
+        // A job leaving can be the last work of the session (a cancelled job suppresses delivery, so no receipt settles
+        // it): announce it as settled so automation idle waiters and window idle waiters wake up.
+        if (HasLiveWork(sessionId))
+        {
+            ReleaseIdleDetachedHosts(sessionId);
+            ReleaseIdleSupersededHosts(sessionId);
+            NotifySessionLiveWorkChanged(sessionId);
+        }
+        else
+        {
+            NotifySessionLiveWorkSettled(sessionId);
+        }
     }
 
     /// <summary>Tells the window a session's live work ended, so its waiters re-read it.</summary>
     private void NotifySessionLiveWorkSettled(string sessionId)
     {
+        if (!string.IsNullOrEmpty(sessionId))
+        {
+            ReleaseIdleDetachedHosts(sessionId);
+            ReleaseIdleSupersededHosts(sessionId);
+        }
+
         SessionLiveWorkSettled?.Invoke(sessionId);
         NotifySessionLiveWorkChanged(sessionId);
+        if (!string.IsNullOrEmpty(sessionId))
+        {
+            _sessionActivity.PruneIdle(sessionId, () => HasLiveWork(sessionId));
+        }
     }
 
     /// <summary>Tells the window a session's running mark may have changed.</summary>
@@ -656,6 +842,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             return;
         }
 
+        _sessionActivity.Note(sessionId, ev);
         SessionOwnedEvents?.Invoke(sessionId, ev);
     }
 
@@ -699,7 +886,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
 
     /// <summary>Snapshot of active turns and waiting approvals/questions for the session-watch automation.</summary>
     public IReadOnlyList<ForgeAutomationSessionActivity> LoadAutomationActivity() =>
-        _sessionActivity.Snapshot(_approvalHandler.PendingSnapshots(), _questionHandler.PendingSnapshots());
+        _sessionActivity.Snapshot(_approvalHandler.PendingSnapshots(), _questionHandler.PendingSnapshots(), HasLiveWork);
 
     /// <summary>
     /// Whether this session still has work: a turn of its own, a background shell or script job, a spawned child still
@@ -733,11 +920,33 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         return HasLiveSubAgents(sessionId);
     }
 
-    /// <summary>Whether a child agent of this session is still running (a spawned one, or a user session opened under it).</summary>
-    public bool HasLiveSubAgents(string sessionId) =>
-        !string.IsNullOrEmpty(sessionId)
-        && _hostBySession.TryGetValue(sessionId, out var host)
-        && host.HasLiveSubAgents;
+    /// <summary>Whether any host of this session still has a live child agent (or a spawn/report still owed).</summary>
+    public bool HasLiveSubAgents(string sessionId)
+    {
+        if (string.IsNullOrEmpty(sessionId))
+        {
+            return false;
+        }
+
+        var hosts = HostsForSession(sessionId);
+        for (var i = 0; i < hosts.Length; i++)
+        {
+            if (hosts[i].HasLiveSubAgents)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Whether this session still has a running background shell/script job.</summary>
+    public bool HasOutstandingBackgroundJobs(string sessionId) =>
+        !string.IsNullOrEmpty(sessionId) && _backgroundJobTracker.HasOutstanding(sessionId);
+
+    /// <summary>Whether this backend is compacting the session right now.</summary>
+    public bool IsCompacting(string sessionId) =>
+        !string.IsNullOrEmpty(sessionId) && _compactionsBySession.ContainsKey(sessionId);
 
     /// <summary>
     /// Hands one message to a session outside a turn: a running turn takes it at its next tool-batch boundary, an idle one
@@ -846,35 +1055,316 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
 
     public void ClearAgentHostCache()
     {
-        foreach (var key in _hostByKey.Keys)
+        List<(string SessionId, AgentHost Host)> removed = [];
+        lock (_sessionHostLifecycleLock)
         {
-            if (!_hostByKey.TryRemove(key, out var host))
+            foreach (var key in _hostByKey.Keys.ToArray())
             {
+                if (_hostByKey.TryRemove(key, out var host))
+                {
+                    _hostModels.TryRemove(key, out _);
+                    removed.Add((SessionOfHostKey(key), host));
+                }
+            }
+        }
+
+        foreach (var (sessionId, host) in removed)
+        {
+            var current = _hostBySession.TryGetValue(sessionId, out var live) && ReferenceEquals(live, host);
+            if (host.HasLiveSubAgents
+                || (SurfaceOf(host)?.ActiveLeases ?? 0) > 0
+                || (current && HasLiveWork(sessionId)))
+            {
+                // A host that still carries work stays alive and tracked after its cache key leaves, so live status,
+                // sub-agent control and its own callbacks keep reaching it. It is disposed once it turns idle.
+                lock (_sessionHostLifecycleLock)
+                {
+                    _detachedHosts[host] = sessionId;
+                }
+
                 continue;
             }
 
-            var sessionId = SessionOfHostKey(key);
-            // A session with work in flight still owns this host: it stays reachable through _hostBySession and
-            // ReleaseSidebarSessionHosts takes it when the session goes away.
-            if (HasLiveWork(sessionId))
+            lock (_sessionHostLifecycleLock)
             {
-                continue;
+                _detachedHosts.Remove(host);
             }
 
+            var wasCurrent = current && _hostBySession.TryGetValue(sessionId, out var still) && ReferenceEquals(still, host);
             ReleaseHostSurface(sessionId, host);
             host.Dispose();
-            _hostModels.TryRemove(key, out _);
-            if (_hostBySession.TryGetValue(sessionId, out var current) && ReferenceEquals(current, host))
+            if (wasCurrent)
             {
-                _hostBySession.TryRemove(sessionId, out _);
-                _rootBySession.TryRemove(sessionId, out _);
+                lock (_sessionHostLifecycleLock)
+                {
+                    if (_hostBySession.TryGetValue(sessionId, out var pointer) && ReferenceEquals(pointer, host))
+                    {
+                        _hostBySession.TryRemove(sessionId, out _);
+                        _rootBySession.TryRemove(sessionId, out _);
+                    }
+                }
             }
+        }
+
+        ReleaseAllIdleDetachedHosts();
+    }
+
+    private AgentHost[] HostsForSession(string sessionId) =>
+        !string.IsNullOrEmpty(sessionId) && _sessionHostSnapshots.TryGetValue(sessionId, out var hosts)
+            ? hosts
+            : [];
+
+    private bool IsHostUnderSessionKeyLocked(string sessionId, AgentHost host)
+    {
+        var prefix = sessionId + "|";
+        foreach (var pair in _hostByKey)
+        {
+            if (pair.Key.StartsWith(prefix, StringComparison.Ordinal) && ReferenceEquals(pair.Value, host))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void PublishSessionHostsLocked(string sessionId, HashSet<AgentHost> hosts)
+    {
+        if (hosts.Count == 0)
+        {
+            _sessionHostSnapshots.TryRemove(sessionId, out _);
+            return;
+        }
+
+        var snapshot = new AgentHost[hosts.Count];
+        hosts.CopyTo(snapshot);
+        _sessionHostSnapshots[sessionId] = snapshot;
+    }
+
+    private void TrackHostLocked(string sessionId, AgentHost host)
+    {
+        if (!_sessionHosts.TryGetValue(sessionId, out var hosts))
+        {
+            hosts = new HashSet<AgentHost>(ReferenceEqualityComparer.Instance);
+            _sessionHosts[sessionId] = hosts;
+        }
+
+        if (hosts.Add(host))
+        {
+            PublishSessionHostsLocked(sessionId, hosts);
         }
     }
 
-    private readonly Lock _sessionHostLifecycleLock = new();
+    private void UntrackHostLocked(string sessionId, AgentHost host)
+    {
+        if (_sessionHosts.TryGetValue(sessionId, out var hosts) && hosts.Remove(host))
+        {
+            if (hosts.Count == 0)
+            {
+                _sessionHosts.Remove(sessionId);
+            }
 
-    private readonly struct SessionHostLease(ForgeBackendService owner, ForgeHostSurface? surface, AgentHost host) : IDisposable
+            PublishSessionHostsLocked(sessionId, hosts);
+        }
+    }
+
+    private void ReleaseAllIdleDetachedHosts()
+    {
+        HashSet<string>? sessions = null;
+        lock (_sessionHostLifecycleLock)
+        {
+            foreach (var sessionId in _detachedHosts.Values)
+            {
+                (sessions ??= new HashSet<string>(StringComparer.Ordinal)).Add(sessionId);
+            }
+        }
+
+        if (sessions is null)
+        {
+            return;
+        }
+
+        foreach (var sessionId in sessions)
+        {
+            ReleaseIdleDetachedHosts(sessionId);
+        }
+    }
+
+    private AgentHost[] AllTrackedHosts()
+    {
+        List<AgentHost>? hosts = null;
+        lock (_sessionHostLifecycleLock)
+        {
+            foreach (var set in _sessionHosts.Values)
+            {
+                foreach (var host in set)
+                {
+                    (hosts ??= []).Add(host);
+                }
+            }
+        }
+
+        return hosts is null ? [] : [.. hosts];
+    }
+
+    private void ReleaseIdleDetachedHosts(string sessionId)
+    {
+        if (string.IsNullOrEmpty(sessionId))
+        {
+            return;
+        }
+
+        List<AgentHost>? toDispose = null;
+        lock (_sessionHostLifecycleLock)
+        {
+            if (_detachedHosts.Count == 0)
+            {
+                return;
+            }
+
+            List<AgentHost>? candidates = null;
+            foreach (var pair in _detachedHosts)
+            {
+                if (string.Equals(pair.Value, sessionId, StringComparison.Ordinal))
+                {
+                    (candidates ??= []).Add(pair.Key);
+                }
+            }
+
+            if (candidates is null)
+            {
+                return;
+            }
+
+            foreach (var host in candidates)
+            {
+                if (!_detachedHosts.TryGetValue(host, out var owner) || !string.Equals(owner, sessionId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (host.HasLiveSubAgents || (SurfaceOf(host)?.ActiveLeases ?? 0) > 0)
+                {
+                    continue;
+                }
+
+                var isCurrent = _hostBySession.TryGetValue(sessionId, out var live) && ReferenceEquals(live, host);
+                if (isCurrent && HasLiveWork(sessionId))
+                {
+                    continue;
+                }
+
+                _detachedHosts.Remove(host);
+                UntrackHostLocked(sessionId, host);
+                if (isCurrent)
+                {
+                    _hostBySession.TryRemove(sessionId, out _);
+                    _rootBySession.TryRemove(sessionId, out _);
+                }
+
+                (toDispose ??= []).Add(host);
+            }
+        }
+
+        if (toDispose is null)
+        {
+            return;
+        }
+
+        for (var i = 0; i < toDispose.Count; i++)
+        {
+            ReleaseHostSurface(sessionId, toDispose[i]);
+            toDispose[i].Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Disposes old hosts superseded by a newer host of the same session once they have no live child or active lease, and
+    /// removes their stale cache keys. The current host and a host that is merely between leases are left alone.
+    /// </summary>
+    private void ReleaseIdleSupersededHosts(string sessionId)
+    {
+        if (string.IsNullOrEmpty(sessionId))
+        {
+            return;
+        }
+
+        var hosts = HostsForSession(sessionId);
+        if (hosts.Length == 0)
+        {
+            return;
+        }
+
+        List<AgentHost>? toDispose = null;
+        lock (_sessionHostLifecycleLock)
+        {
+            foreach (var host in hosts)
+            {
+                if ((_hostBySession.TryGetValue(sessionId, out var live) && ReferenceEquals(live, host))
+                    || !_sessionHosts.TryGetValue(sessionId, out var tracked)
+                    || !tracked.Contains(host)
+                    || host.HasLiveSubAgents
+                    || (SurfaceOf(host)?.ActiveLeases ?? 0) > 0)
+                {
+                    continue;
+                }
+
+                var prefix = sessionId + "|";
+                foreach (var key in _hostByKey.Keys)
+                {
+                    if (key.StartsWith(prefix, StringComparison.Ordinal)
+                        && _hostByKey.TryGetValue(key, out var mapped)
+                        && ReferenceEquals(mapped, host)
+                        && _hostByKey.TryRemove(key, out _))
+                    {
+                        _hostModels.TryRemove(key, out _);
+                    }
+                }
+
+                _detachedHosts.Remove(host);
+                UntrackHostLocked(sessionId, host);
+                (toDispose ??= []).Add(host);
+            }
+        }
+
+        if (toDispose is null)
+        {
+            return;
+        }
+
+        for (var i = 0; i < toDispose.Count; i++)
+        {
+            ReleaseHostSurface(sessionId, toDispose[i]);
+            toDispose[i].Dispose();
+        }
+    }
+
+    private SessionHostLease? TryLeaseSessionHost(string sessionId, AgentHost host)
+    {
+        if (string.IsNullOrEmpty(sessionId))
+        {
+            return null;
+        }
+
+        lock (_sessionHostLifecycleLock)
+        {
+            if (!_sessionHosts.TryGetValue(sessionId, out var tracked) || !tracked.Contains(host))
+            {
+                return null;
+            }
+
+            var surface = SurfaceOf(host);
+            if (surface is null)
+            {
+                return null;
+            }
+
+            surface.ActiveLeases++;
+            return new SessionHostLease(this, sessionId, surface, host);
+        }
+    }
+
+    private readonly struct SessionHostLease(ForgeBackendService owner, string sessionId, ForgeHostSurface? surface, AgentHost host) : IDisposable
     {
         public AgentHost Host => host;
 
@@ -892,6 +1382,9 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                     surface.ActiveLeases--;
                 }
             }
+
+            owner.ReleaseIdleDetachedHosts(sessionId);
+            owner.ReleaseIdleSupersededHosts(sessionId);
         }
     }
 
@@ -910,6 +1403,18 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                 var keep = string.Equals(sessionId, activeSessionId, StringComparison.Ordinal) ? 1 : 0;
                 host.TrimIdleSubAgents(keepPerSession: keep);
             }
+        }
+
+        foreach (var sessionId in _sessionHostSnapshots.Keys.ToArray())
+        {
+            ReleaseIdleSupersededHosts(sessionId);
+        }
+
+        ReleaseAllIdleDetachedHosts();
+
+        foreach (var sessionId in _pendingHostReleases.Keys.ToArray())
+        {
+            RetryPendingHostRelease(sessionId);
         }
     }
 
@@ -933,6 +1438,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                     continue;
                 }
 
+                TrackHostLocked(sessionId, candidate);
                 surface = SurfaceOf(candidate);
                 if (surface is not null)
                 {
@@ -953,6 +1459,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                         && (SurfaceOf(other)?.ActiveLeases ?? 0) == 0
                         && _hostByKey.TryRemove(key, out var removed))
                     {
+                        UntrackHostLocked(sessionId, removed);
                         (toDispose ??= []).Add(removed);
                         _hostModels.TryRemove(key, out _);
                     }
@@ -965,7 +1472,16 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                         && (SurfaceOf(previous)?.ActiveLeases ?? 0) == 0
                         && (toDispose is null || !toDispose.Contains(previous)))
                     {
+                        UntrackHostLocked(sessionId, previous);
                         (toDispose ??= []).Add(previous);
+                    }
+                    else
+                    {
+                        TrackHostLocked(sessionId, previous);
+                        if (!IsHostUnderSessionKeyLocked(sessionId, previous))
+                        {
+                            _detachedHosts[previous] = sessionId;
+                        }
                     }
                 }
 
@@ -981,7 +1497,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                 }
             }
 
-            return new SessionHostLease(this, surface, candidate);
+            return new SessionHostLease(this, sessionId, surface, candidate);
         }
     }
 
@@ -1861,31 +2377,6 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         }
     }
 
-    public async Task<(IReadOnlyList<CompactionRecord> Compactions, long? LatestCompletedSeq)> LoadSessionCompactionsAsync(
-        string sessionId,
-        long fromSeq,
-        long toSeq,
-        CancellationToken ct = default)
-    {
-        if (fromSeq <= 0 || toSeq < fromSeq)
-        {
-            return ([], null);
-        }
-
-        var list = await _sessions.GetCompactionSummariesAsync(sessionId, fromSeq, toSeq, ct).ConfigureAwait(false);
-        long? latestSeq = null;
-        for (var i = 0; i < list.Count; i++)
-        {
-            if (list[i].Status == CompactionStatus.Completed)
-            {
-                latestSeq = await _sessions.GetLatestCompletedCompactionSeqAsync(sessionId, ct).ConfigureAwait(false);
-                break;
-            }
-        }
-
-        return (list, latestSeq);
-    }
-
     public async Task<StoredMessage?> ReadMessageAsync(string sessionId, long seq, CancellationToken ct = default)
     {
         if (string.IsNullOrEmpty(sessionId) || seq <= 0)
@@ -1909,8 +2400,8 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
     }
 
     /// <summary>
-    /// Reads one backward page of a session (messages, metrics, compactions, and the newest completed boundary) with
-    /// the alignment rule: a page that lands inside a turn is moved back to the turn's opening user message.
+    /// Reads one backward page of a session (messages, metrics, compactions, and the newest replayable completed boundary)
+    /// with the alignment rule: a page that lands inside a turn is moved back to the turn's opening user message.
     /// </summary>
     public async Task<ForgeSessionPageLoad> LoadSessionPageAsync(
         string sessionId,
@@ -1920,6 +2411,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         IReadOnlyList<TurnMetric>? cachedMetrics = null,
         CancellationToken ct = default)
     {
+        await SettleStaleCompactionsForReadAsync(sessionId, beforeSeq, ct).ConfigureAwait(false);
         IReadOnlyList<TurnMetric> metrics;
         var metricsKnown = true;
         if (cachedMetrics is not null)
@@ -1959,16 +2451,249 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             ? (IReadOnlyList<CompactionRecord>)[]
             : await _sessions.GetCompactionSummariesAsync(sessionId, page.Messages[0].Seq, beforeSeq, ct).ConfigureAwait(false);
         long? latestCompleted = null;
-        for (var i = 0; i < compactions.Count; i++)
+        if (beforeSeq == long.MaxValue)
         {
-            if (compactions[i].Status == CompactionStatus.Completed)
+            // Prime the session's active-compaction resolution when the session opens, so scrolling older pages only reads
+            // this cache instead of resolving the model credentials and the latest full compaction row again.
+            latestCompleted = await ResolveActiveCompactionSeqAsync(sessionId, metrics, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            for (var i = 0; i < compactions.Count; i++)
             {
-                latestCompleted = await _sessions.GetLatestCompletedCompactionSeqAsync(sessionId, ct).ConfigureAwait(false);
-                break;
+                if (compactions[i].Status == CompactionStatus.Completed)
+                {
+                    latestCompleted = await ResolveActiveCompactionSeqAsync(sessionId, metrics, ct).ConfigureAwait(false);
+                    break;
+                }
             }
         }
 
         return new ForgeSessionPageLoad(page, metrics, compactions, latestCompleted, metricsKnown);
+    }
+
+    /// <summary>
+    /// Opening a session without live work must not leave a crashed process's Running compaction row marked active: only
+    /// the first page read settles the session's still-running rows, and only while neither this backend nor another live
+    /// process holds a claim on the session. The store's status-guarded update leaves a compaction completed meanwhile intact.
+    /// </summary>
+    private async Task SettleStaleCompactionsForReadAsync(string sessionId, long beforeSeq, CancellationToken ct)
+    {
+        if (beforeSeq != long.MaxValue
+            || string.IsNullOrEmpty(sessionId)
+            || HasActiveTurn(sessionId)
+            || _compactionsBySession.ContainsKey(sessionId)
+            || HasLiveSubAgents(sessionId))
+        {
+            return;
+        }
+
+        var claims = await _sessions.ListRunClaimsAsync(ct).ConfigureAwait(false);
+        foreach (var claim in claims)
+        {
+            if (claim.Owner.IsAlive()
+                && (string.Equals(claim.Scope, sessionId, StringComparison.Ordinal)
+                    || string.Equals(claim.Target, sessionId, StringComparison.Ordinal)))
+            {
+                return;
+            }
+        }
+
+        await _sessions.SettleRunningCompactionsAsync(sessionId, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The completed compaction the session's current model and credential actually replay. A text checkpoint always
+    /// replays; a provider-native window only replays for the provider/model/credential that produced it, so the marker
+    /// must follow the same rule the history loader uses instead of only taking the newest completed row.
+    /// </summary>
+    private async Task<long?> ResolveActiveCompactionSeqAsync(
+        string sessionId,
+        IReadOnlyList<TurnMetric> metrics,
+        CancellationToken ct)
+    {
+        var latestSeq = await _sessions.GetLatestCompletedCompactionSeqAsync(sessionId, ct).ConfigureAwait(false);
+        if (latestSeq is null)
+        {
+            _activeCompactionSeqCache.TryRemove(sessionId, out _);
+            return null;
+        }
+
+        var (resolutionKey, session) = await BuildReplayResolutionKeyAsync(sessionId, metrics, ct).ConfigureAwait(false);
+        if (_activeCompactionSeqCache.TryGetValue(sessionId, out var cached)
+            && cached.LatestSeq == latestSeq.Value
+            && string.Equals(cached.ResolutionKey, resolutionKey, StringComparison.Ordinal))
+        {
+            return cached.ActiveSeq;
+        }
+
+        var latest = await _sessions.GetLatestCompletedCompactionAsync(sessionId, ct).ConfigureAwait(false);
+        if (latest is null)
+        {
+            _activeCompactionSeqCache.TryRemove(sessionId, out _);
+            return null;
+        }
+
+        var model = ResolveReplayModel(sessionId, session, metrics);
+        if (model is not null
+            && string.IsNullOrEmpty(model.ProviderId)
+            && !string.IsNullOrEmpty(latest.Model)
+            && string.Equals(model.Model, latest.Model, StringComparison.Ordinal))
+        {
+            // An automation definition naming only a model lets the provider follow the model; when no configured provider
+            // matched, the native record's own provider is the one that produced the window being checked.
+            model = model with { ProviderId = latest.ProviderId };
+        }
+
+        long? active;
+        if (string.IsNullOrEmpty(latest.NativeJson))
+        {
+            active = latest.Seq;
+        }
+        else if (model is null)
+        {
+            // A text checkpoint replays without any model or credential; only native windows need them.
+            var allText = await _sessions.GetCompactionsAsync(sessionId, ct).ConfigureAwait(false);
+            active = null;
+            for (var index = allText.Count - 1; index >= 0; index--)
+            {
+                if (allText[index].Status == CompactionStatus.Completed
+                    && string.IsNullOrEmpty(allText[index].NativeJson))
+                {
+                    active = allText[index].Seq;
+                    break;
+                }
+            }
+        }
+        else
+        {
+            var credentialId = CreateModelRuntime().CredentialId(model);
+            if (CompactionReplay.IsReplayable(latest, model, credentialId))
+            {
+                active = latest.Seq;
+            }
+            else
+            {
+                var all = await _sessions.GetCompactionsAsync(sessionId, ct).ConfigureAwait(false);
+                active = CompactionReplay.LatestReplayableCompletedSeq(all, model, credentialId);
+            }
+        }
+
+        _activeCompactionSeqCache[sessionId] = (latest.Seq, resolutionKey, active);
+        return active;
+    }
+
+    private async Task<(string ResolutionKey, SessionInfo? Session)> BuildReplayResolutionKeyAsync(
+        string sessionId,
+        IReadOnlyList<TurnMetric> metrics,
+        CancellationToken ct)
+    {
+        // A running turn uses the root definition it was launched with (for example an automation agent's explicit model).
+        if (_activeTurnModelBySession.TryGetValue(sessionId, out var activeModel) && activeModel.Model.Length > 0)
+        {
+            return (string.Concat("active\u001f", ModelIdentity(activeModel)), null);
+        }
+
+        var session = await _sessions.GetSessionAsync(sessionId, ct).ConfigureAwait(false);
+        var key = new StringBuilder("session\u001f");
+        key.Append(ModelIdentity(session?.Model));
+        key.Append('\u001f').Append(session?.AutomationId ?? string.Empty);
+        if (!string.IsNullOrEmpty(session?.AutomationId))
+        {
+            // Automation definitions are outside the session row: their config revision changes the explicit model.
+            key.Append('\u001f').Append(_runtime.AutomationConfigRevision.ToString(CultureInfo.InvariantCulture));
+        }
+
+        key.Append('\u001f').Append(LatestMetricModelIdentity(metrics));
+        return (key.ToString(), session);
+    }
+
+    private static string ModelIdentity(ModelSettings? model) =>
+        model is null
+            ? string.Empty
+            : string.Concat(
+                model.ProviderId,
+                "\u001f",
+                model.Model,
+                "\u001f",
+                ((int)model.Thinking).ToString(CultureInfo.InvariantCulture));
+
+    private static string LatestMetricModelIdentity(IReadOnlyList<TurnMetric> metrics)
+    {
+        for (var index = metrics.Count - 1; index >= 0; index--)
+        {
+            var metric = metrics[index];
+            if (!string.IsNullOrWhiteSpace(metric.Model))
+            {
+                return string.Concat(
+                    metric.Provider,
+                    "\u001f",
+                    metric.Model,
+                    "\u001f",
+                    ((int)(metric.Effort ?? ThinkingEffort.Off)).ToString(CultureInfo.InvariantCulture));
+            }
+        }
+
+        return string.Empty;
+    }
+
+    private ModelSettings? ResolveReplayModel(
+        string sessionId,
+        SessionInfo? session,
+        IReadOnlyList<TurnMetric> metrics)
+    {
+        if (_activeTurnModelBySession.TryGetValue(sessionId, out var activeModel) && activeModel.Model.Length > 0)
+        {
+            return activeModel;
+        }
+
+        // An automation session whose definition pins a model always replays that explicit model, even before/after a run.
+        if (session?.AutomationId is { Length: > 0 } automationId &&
+            _runtime.EnsureAutomationRuntime().ExplicitModelForAutomation(automationId) is { Model.Length: > 0 } automationModel)
+        {
+            return automationModel;
+        }
+
+        if (session?.Model is { Model.Length: > 0 } stored)
+        {
+            return stored;
+        }
+
+        for (var index = metrics.Count - 1; index >= 0; index--)
+        {
+            var metric = metrics[index];
+            if (!string.IsNullOrWhiteSpace(metric.Model))
+            {
+                return new ModelSettings(
+                    Model: metric.Model,
+                    Thinking: metric.Effort ?? ThinkingEffort.Off,
+                    ProviderId: metric.Provider);
+            }
+        }
+
+        var loaded = LoadProviders();
+        if (loaded.Models.Count == 0)
+        {
+            return null;
+        }
+
+        var configured = loaded.Models[Math.Clamp(loaded.DefaultModelIndex, 0, loaded.Models.Count - 1)];
+        if (!configured.IsConfigured)
+        {
+            for (var index = 0; index < loaded.Models.Count; index++)
+            {
+                if (loaded.Models[index].IsConfigured)
+                {
+                    configured = loaded.Models[index];
+                    break;
+                }
+            }
+        }
+
+        return new ModelSettings(
+            Model: configured.ModelId,
+            Thinking: configured.DefaultThinking,
+            ProviderId: configured.ProviderId);
     }
 
     private async Task<SessionPage> AlignPageToOpeningTurnAsync(
@@ -2065,18 +2790,61 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         _sessions.LoadSubAgentStatesAsync(rootSessionId, ct);
 
     /// <summary>The scheduler's agent id for the child session's live run; null when no run of it is in flight in this process.</summary>
-    public string? LiveAgentIdForChildSession(string rootSessionId, string childSessionId) =>
-        !string.IsNullOrEmpty(rootSessionId)
-        && !string.IsNullOrEmpty(childSessionId)
-        && _hostBySession.TryGetValue(rootSessionId, out var host)
-            ? host.SubAgents.LiveAgentIdForSession(childSessionId)
-            : null;
+    public string? LiveAgentIdForChildSession(string rootSessionId, string childSessionId)
+    {
+        if (string.IsNullOrEmpty(rootSessionId) || string.IsNullOrEmpty(childSessionId))
+        {
+            return null;
+        }
+
+        var hosts = HostsForSession(rootSessionId);
+        for (var i = 0; i < hosts.Length; i++)
+        {
+            if (hosts[i].SubAgents.LiveAgentIdForSession(childSessionId) is { } liveAgentId)
+            {
+                return liveAgentId;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The live status of the child named by its child session id (or, when that is unknown, its agent id) across every host
+    /// that belongs to the root session; null when no run of it is in flight.
+    /// </summary>
+    public SubAgentStatus? LiveSubAgentStatus(string rootSessionId, string? childSessionId, string? agentId = null)
+    {
+        if (string.IsNullOrEmpty(rootSessionId))
+        {
+            return null;
+        }
+
+        var hosts = HostsForSession(rootSessionId);
+        for (var i = 0; i < hosts.Length; i++)
+        {
+            var scheduler = hosts[i].SubAgents;
+            if (!string.IsNullOrEmpty(childSessionId)
+                && scheduler.LiveStatusFor(childSessionId) is { } bySession)
+            {
+                return bySession;
+            }
+
+            if (!string.IsNullOrEmpty(agentId)
+                && scheduler.LiveStatusFor(agentId) is { } byAgent)
+            {
+                return byAgent;
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>
     /// What a sub-agent row rebuilt from storage may say about the child's run. The scheduler's live run comes first (with the
-    /// agent id that run's events name); without one the child's own stored turn records decide, and only while the last of
-    /// them covers the child's last message. The message tail never decides: a turn still running ends its stored history
-    /// with a tool call, which is not an ending.
+    /// agent id that run's events name); without one the child's stored state row says whether a run was left unfinished, and
+    /// the last recorded turn decides the outcome. The message tail never decides for a child with a state row: a turn still
+    /// running ends its stored history with a tool call, and a finished child can receive later synthetic notices.
     /// </summary>
     public async Task<SubAgentRestore> DeriveSubAgentStateAsync(string rootSessionId, string childSessionId, CancellationToken ct = default)
     {
@@ -2093,8 +2861,9 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
 
         var lastSeq = await _sessions.LastSeqAsync(childSessionId, ct).ConfigureAwait(false);
         var metrics = await _turnMetrics.ListAsync(childSessionId, ct).ConfigureAwait(false);
+        var state = await _sessions.FindSubAgentStateAsync(rootSessionId, childSessionId, ct).ConfigureAwait(false);
         return new SubAgentRestore(
-            ForgeSubAgentRestore.Decide(live: false, metrics.Count > 0 ? metrics[^1] : null, lastSeq),
+            ForgeSubAgentRestore.Decide(live: false, state?.State, metrics.Count > 0 ? metrics[^1] : null, lastSeq),
             LiveAgentId: null);
     }
 
@@ -2172,21 +2941,42 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
     /// <summary>Cancels the active turn's pending background sub-agents and root loop of one session.</summary>
     public void StopSubAgent(string sessionId, string agentId, string? reason = null)
     {
-        if (_hostBySession.TryGetValue(sessionId, out var host))
+        var hosts = HostsForSession(sessionId);
+        for (var i = 0; i < hosts.Length; i++)
         {
-            host.SubAgentControl.Stop(agentId, reason ?? "stopped by user");
+            if (hosts[i].SubAgentControl.Stop(agentId, reason ?? "stopped by user") == SubAgentControlResult.Accepted)
+            {
+                return;
+            }
         }
     }
 
     public SubAgentControlResult SteerSubAgent(string sessionId, string agentId, string instruction) =>
-        _hostBySession.TryGetValue(sessionId, out var host)
-            ? host.SubAgentControl.Steer(agentId, instruction)
-            : SubAgentControlResult.NotFound;
+        RouteSubAgentControl(sessionId, host => host.SubAgentControl.Steer(agentId, instruction));
 
     public SubAgentControlResult FollowUpSubAgent(string sessionId, string agentId, string instruction) =>
-        _hostBySession.TryGetValue(sessionId, out var host)
-            ? host.SubAgentControl.FollowUp(agentId, instruction)
-            : SubAgentControlResult.NotFound;
+        RouteSubAgentControl(sessionId, host => host.SubAgentControl.FollowUp(agentId, instruction));
+
+    private SubAgentControlResult RouteSubAgentControl(string sessionId, Func<AgentHost, SubAgentControlResult> action)
+    {
+        var hosts = HostsForSession(sessionId);
+        var finished = false;
+        for (var i = 0; i < hosts.Length; i++)
+        {
+            var result = action(hosts[i]);
+            if (result == SubAgentControlResult.Accepted)
+            {
+                return result;
+            }
+
+            if (result == SubAgentControlResult.AlreadyFinished)
+            {
+                finished = true;
+            }
+        }
+
+        return finished ? SubAgentControlResult.AlreadyFinished : SubAgentControlResult.NotFound;
+    }
 
     private const string ForkNoticeText = """
         <fork-notice>
@@ -2405,11 +3195,59 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
     public async Task ToggleTodoStatusAsync(string sessionId, TodoItem item, CancellationToken ct = default)
     {
         var next = item.Status == TodoStatus.Done ? TodoStatus.Pending : TodoStatus.Done;
-        await _todos.UpdateAsync(item.Id, title: null, status: next, note: item.Note, ct).ConfigureAwait(false);
+        var outcome = await _todos.UpdateAsync(item.Id, title: null, status: next, note: item.Note, ct).ConfigureAwait(false);
+        if (outcome is null)
+        {
+            return;
+        }
+
+        if (next == TodoStatus.Done)
+        {
+            StepCommitResult? commit = null;
+            if (item.Status == TodoStatus.InProgress)
+            {
+                commit = await _stepCommitter.CommitStepAsync(outcome.Item, ct).ConfigureAwait(false);
+                await DropStepReviewVerdictsAsync(sessionId, PathFallbackStepIds(commit, outcome.Item.Id), ct).ConfigureAwait(false);
+            }
+
+            if (commit is not { Outcome: StepCommitOutcome.Failed or StepCommitOutcome.Skipped })
+            {
+                await TryTriggerAutoStepReviewFromPanelAsync(sessionId, item.Id, ct).ConfigureAwait(false);
+            }
+        }
+        else
+        {
+            // A done item toggled back drops any stale window left by an interrupted commit; the review watermark stays.
+            await _stepCommitter.StepRemovedAsync(outcome.Item, ct).ConfigureAwait(false);
+        }
     }
 
-    public Task<bool> DeleteTodoAsync(string todoId, CancellationToken ct = default) =>
-        _todos.RemoveAsync(todoId, ct);
+    public async Task<bool> DeleteTodoAsync(string sessionId, string todoId, CancellationToken ct = default)
+    {
+        var items = await _todos.ListAsync(sessionId, ct).ConfigureAwait(false);
+        var item = items.FirstOrDefault(candidate => string.Equals(candidate.Id, todoId, StringComparison.Ordinal));
+        if (item is null || !await _todos.RemoveAsync(todoId, ct).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        await _stepCommitter.StepRemovedAsync(item, ct).ConfigureAwait(false);
+        var workspace = await ReviewWorkspaceOfSessionAsync(sessionId, ct).ConfigureAwait(false);
+        await RunReviewMutationAsync(
+                workspace,
+                async () =>
+                {
+                    foreach (var host in HostsForSession(sessionId))
+                    {
+                        await host.ForgetStepReviewAsync(sessionId, todoId, ct).ConfigureAwait(false);
+                    }
+
+                    await _reviews.DeleteStepVerdictAsync(sessionId, todoId, ct).ConfigureAwait(false);
+                },
+                ct)
+            .ConfigureAwait(false);
+        return true;
+    }
 
     public Task<IReadOnlyList<TodoGroup>> LoadTodoGroupsAsync(string sessionId, CancellationToken ct = default) =>
         _todos.ListGroupsAsync(sessionId, ct);
@@ -2447,13 +3285,78 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         }
 
         var result = await _stepCommitter.CommitStepAsync(item, ct).ConfigureAwait(false);
+        await DropStepReviewVerdictsAsync(sessionId, PathFallbackStepIds(result, item.Id), ct).ConfigureAwait(false);
+        if (result.Outcome is StepCommitOutcome.Committed or StepCommitOutcome.NoChanges)
+        {
+            await TryTriggerAutoStepReviewFromPanelAsync(sessionId, item.Id, ct).ConfigureAwait(false);
+        }
+
         return result.Outcome switch
         {
             StepCommitOutcome.Committed => (true, Loc.Instance.Format("backend.todo.committed", ShortCommit(result.CommitId))),
+            StepCommitOutcome.NoChanges when result.ChangePathsAttached => (true, Loc.Instance["backend.todo.pathsAttached"]),
             StepCommitOutcome.NoChanges => (true, Loc.Instance["backend.todo.noChanges"]),
             StepCommitOutcome.Failed => (false, Loc.Instance.Format("backend.commitFailed", result.Message)),
             _ => (false, result.Message),
         };
+    }
+
+    private static IReadOnlyList<string> PathFallbackStepIds(StepCommitResult result, string currentStepId)
+    {
+        var ids = new List<string>(result.PathFallbackStepIds);
+        if (result.ChangePathsAttached && !ids.Contains(currentStepId, StringComparer.Ordinal))
+        {
+            ids.Add(currentStepId);
+        }
+
+        return ids;
+    }
+
+    private async Task DropStepReviewVerdictsAsync(string sessionId, IReadOnlyList<string> stepIds, CancellationToken ct)
+    {
+        if (stepIds.Count == 0)
+        {
+            return;
+        }
+
+        var workspace = await ReviewWorkspaceOfSessionAsync(sessionId, ct).ConfigureAwait(false);
+        await RunReviewMutationAsync(
+                workspace,
+                async () =>
+                {
+                    var hosts = HostsForSession(sessionId);
+                    for (var index = 0; index < stepIds.Count; index++)
+                    {
+                        var stepId = stepIds[index];
+                        if (hosts.Length > 0)
+                        {
+                            foreach (var host in hosts)
+                            {
+                                await host.DropStepReviewVerdictAsync(sessionId, stepId, ct).ConfigureAwait(false);
+                            }
+                        }
+
+                        var rows = await _reviews.GetStepVerdictsAsync(sessionId, ct).ConfigureAwait(false);
+                        foreach (var row in rows)
+                        {
+                            if (string.Equals(row.StepId, stepId, StringComparison.Ordinal)
+                                && row.Verdict != (int)ReviewVerdict.Unstructured)
+                            {
+                                await _reviews.SaveStepVerdictAsync(
+                                        row with
+                                        {
+                                            Verdict = (int)ReviewVerdict.Unstructured,
+                                            CommitId = null,
+                                            ReviewedShas = null,
+                                        },
+                                        ct)
+                                    .ConfigureAwait(false);
+                            }
+                        }
+                    }
+                },
+                ct)
+            .ConfigureAwait(false);
     }
 
     private static string ShortCommit(string? commitId) =>
@@ -2487,16 +3390,29 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
     public Task<IReadOnlyList<ReviewMark>> LoadReviewMarksAsync(string workspacePath, string sessionId, CancellationToken ct = default) =>
         _reviews.GetMarksAsync(workspacePath, sessionId, ct);
 
-    public Task SetReviewedMarkAsync(
+    public async Task SetReviewedMarkAsync(
         string workspacePath,
         string sessionId,
         string filePath,
         string fingerprint,
         bool viewed,
-        CancellationToken ct = default) =>
-        viewed
-            ? _reviews.SetMarkAsync(workspacePath, sessionId, ReviewMarkKind.Viewed, filePath, fingerprint, ct)
-            : _reviews.ClearMarkAsync(workspacePath, sessionId, ReviewMarkKind.Viewed, filePath, fingerprint, ct);
+        CancellationToken ct = default)
+    {
+        if (viewed)
+        {
+            await RunReviewMutationAsync(
+                workspacePath,
+                () => _reviews.SetMarkAsync(workspacePath, sessionId, ReviewMarkKind.Viewed, filePath, fingerprint, ct),
+                ct).ConfigureAwait(false);
+        }
+        else
+        {
+            await RunReviewMutationAsync(
+                workspacePath,
+                async () => { _ = await _reviews.ClearMarkAsync(workspacePath, sessionId, ReviewMarkKind.Viewed, filePath, fingerprint, ct).ConfigureAwait(false); },
+                ct).ConfigureAwait(false);
+        }
+    }
 
     public async Task<ReviewComment> AddReviewDraftAsync(
         string workspacePath,
@@ -2529,44 +3445,76 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             }
         }
 
-        return await _reviews.AddAsync(
-            new NewReviewComment
-            {
-                WorkspacePath = workspacePath,
-                SessionId = sessionId,
-                FilePath = filePath,
-                NewLineStart = start,
-                NewLineEnd = end,
-                Body = body,
-                Anchor = anchor,
-                StepId = stepId,
-            },
+        return await RunReviewMutationAsync(
+            workspacePath,
+            () => _reviews.AddAsync(
+                new NewReviewComment
+                {
+                    WorkspacePath = workspacePath,
+                    SessionId = sessionId,
+                    FilePath = filePath,
+                    NewLineStart = start,
+                    NewLineEnd = end,
+                    Body = body,
+                    Anchor = anchor,
+                    StepId = stepId,
+                },
+                ct),
             ct).ConfigureAwait(false);
     }
 
-    public Task<bool> ResolveReviewAsync(long id, bool resolved, CancellationToken ct = default) =>
-        resolved
-            ? _reviews.ResolveAsync(id, "user", ct)
-            : _reviews.SetResolvedAsync(id, false, ct);
+    public async Task<bool> ResolveReviewAsync(long id, bool resolved, CancellationToken ct = default)
+    {
+        var workspace = await ReviewWorkspaceOfIdAsync(id, ct).ConfigureAwait(false);
+        return await RunReviewMutationAsync(
+            workspace,
+            () => resolved
+                ? _reviews.ResolveAsync(id, "user", ct)
+                : _reviews.SetResolvedAsync(id, false, ct),
+            ct).ConfigureAwait(false);
+    }
 
-    public Task<bool> DismissReviewAsync(long id, CancellationToken ct = default) => _reviews.DismissAsync(id, ct);
+    public async Task<bool> DismissReviewAsync(long id, CancellationToken ct = default)
+    {
+        var workspace = await ReviewWorkspaceOfIdAsync(id, ct).ConfigureAwait(false);
+        return await RunReviewMutationAsync(workspace, () => _reviews.DismissAsync(id, ct), ct).ConfigureAwait(false);
+    }
 
-    public Task<bool> AdjudicateReviewAsync(long id, bool accept, CancellationToken ct = default) =>
-        _reviews.AdjudicateAsync(id, accept, ct);
+    public async Task<bool> AdjudicateReviewAsync(long id, bool accept, CancellationToken ct = default)
+    {
+        var workspace = await ReviewWorkspaceOfIdAsync(id, ct).ConfigureAwait(false);
+        return await RunReviewMutationAsync(workspace, () => _reviews.AdjudicateAsync(id, accept, ct), ct).ConfigureAwait(false);
+    }
 
-    public Task<bool> AnswerReviewAsync(long id, CancellationToken ct = default) => _reviews.AnswerAsync(id, ct);
+    public async Task<bool> AnswerReviewAsync(long id, CancellationToken ct = default)
+    {
+        var workspace = await ReviewWorkspaceOfIdAsync(id, ct).ConfigureAwait(false);
+        return await RunReviewMutationAsync(workspace, () => _reviews.AnswerAsync(id, ct), ct).ConfigureAwait(false);
+    }
 
-    public Task<int> ArchiveReviewsAsync(IReadOnlyList<long> ids, CancellationToken ct = default) =>
-        _reviews.ArchiveAsync(ids, ct);
+    public async Task<int> ArchiveReviewsAsync(IReadOnlyList<long> ids, CancellationToken ct = default)
+    {
+        var workspaces = await ReviewWorkspaceOfIdsAsync(ids, ct).ConfigureAwait(false);
+        return await RunReviewMutationAsync(workspaces, () => _reviews.ArchiveAsync(ids, ct), ct).ConfigureAwait(false);
+    }
 
-    public Task<int> DeleteDraftReviewsAsync(IReadOnlyList<long> ids, CancellationToken ct = default) =>
-        _reviews.DeleteDraftsAsync(ids, ct);
+    public async Task<int> DeleteDraftReviewsAsync(IReadOnlyList<long> ids, CancellationToken ct = default)
+    {
+        var workspaces = await ReviewWorkspaceOfIdsAsync(ids, ct).ConfigureAwait(false);
+        return await RunReviewMutationAsync(workspaces, () => _reviews.DeleteDraftsAsync(ids, ct), ct).ConfigureAwait(false);
+    }
 
-    public Task<IReadOnlyList<ReviewComment>> MarkReviewsSentAsync(IReadOnlyList<long> ids, CancellationToken ct = default) =>
-        _reviews.MarkSentAsync(ids, ct);
+    public async Task<IReadOnlyList<ReviewComment>> MarkReviewsSentAsync(IReadOnlyList<long> ids, CancellationToken ct = default)
+    {
+        var workspaces = await ReviewWorkspaceOfIdsAsync(ids, ct).ConfigureAwait(false);
+        return await RunReviewMutationAsync(workspaces, () => _reviews.MarkSentAsync(ids, ct), ct).ConfigureAwait(false);
+    }
 
-    public Task<int> RestoreReviewDraftsAsync(IReadOnlyList<long> ids, CancellationToken ct = default) =>
-        _reviews.RestoreDraftsAsync(ids, ct);
+    public async Task<int> RestoreReviewDraftsAsync(IReadOnlyList<long> ids, CancellationToken ct = default)
+    {
+        var workspaces = await ReviewWorkspaceOfIdsAsync(ids, ct).ConfigureAwait(false);
+        return await RunReviewMutationAsync(workspaces, () => _reviews.RestoreDraftsAsync(ids, ct), ct).ConfigureAwait(false);
+    }
 
     public static Task<IReadOnlyList<long>> LoadOutdatedRegionIdsAsync(
         string workspacePath,
@@ -4589,8 +5537,21 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         var turnCts = BeginSessionTurn(session.Id, onApprovalRequested, onQuestionRequested, onSessionEvent, externalCt);
         var checkpointTurn = 0;
         AgentHost? replacedHost = null;
+        var modelSettings = new ModelSettings(
+            Model: model.ModelId,
+            Thinking: effort,
+            ProviderId: model.ProviderId);
+        var activeTurnModel = rootDefinition?.Model is { } requestedModel &&
+                              !string.IsNullOrWhiteSpace(requestedModel.Model) &&
+                              !string.Equals(requestedModel.Model, "default", StringComparison.OrdinalIgnoreCase)
+            ? requestedModel
+            : modelSettings;
         try
         {
+            // Pages opened while the turn is still wiring its host must already resolve native compaction replay against
+            // the model this turn runs with (an automation agent may pin a non-session model).
+            _activeTurnModelBySession[session.Id] = activeTurnModel;
+            _activeCompactionSeqCache.TryRemove(session.Id, out _);
             replacedHost = ApplyPendingPromptReload(session.Id);
             _sessionActivity.BeginTurn(session.Id, session.Title);
             if (onSessionEvent is not null)
@@ -4621,10 +5582,6 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             ApplyLiveAgentReview(host, gitEnabled);
             await RestoreHostSubAgentsOnceAsync(host, session.Id).WaitAsync(turnCts.Token).ConfigureAwait(false);
 
-            var modelSettings = new ModelSettings(
-                Model: model.ModelId,
-                Thinking: effort,
-                ProviderId: model.ProviderId);
             var definition = ResolveTurnRootDefinition(session, workspaceDir, modelSettings, model, rootDefinition, surface?.Skills);
             AgentInstance root;
             if (_rootBySession.TryGetValue(session.Id, out var existingRoot)
@@ -4674,7 +5631,15 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                         // The turn is running from the moment its input message is stored: the claim written here is
                         // what a later startup finds when this process dies before the turn really ends. Written
                         // after the message, never before, so a claim is never left without the prompt it continues.
-                        await _sessions.ClaimTurnRunAsync(session.Id, CancellationToken.None).ConfigureAwait(false);
+                        // The gate serializes this write against a concurrent user stop: a stop either lands before the
+                        // write (the write is skipped) or waits for it and deletes the claim after it.
+                        if (OwnsActiveTurn(session.Id, turnCts)
+                            && _turnClaimGates.TryGetValue(turnCts, out var claimGate))
+                        {
+                            await claimGate.WriteClaimAsync(
+                                    () => _sessions.ClaimTurnRunAsync(session.Id, CancellationToken.None))
+                                .ConfigureAwait(false);
+                        }
                     }
 
                     if (generateTitle
@@ -4816,12 +5781,19 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             _sessionActivity.EndTurn(session.Id);
             await TryCompleteTurnCheckpointAsync(session.Id, checkpointTurn, workspaceDir).ConfigureAwait(false);
             // The claim is released only for a turn that really ended: one the closing app cancelled keeps its claim for
-            // the next startup, and one the user stopped had its claim released when the stop removed it from the table,
-            // so a newer turn that already owns the session's claim can never lose it.
+            // the next startup. A user-stopped turn also reaches here after unwinding (the stop leaves its active entry
+            // in place), deleting any claim a write racing the stop may have written.
             var keepingClaim = _turnSourcesKeepingClaim.TryRemove(turnCts, out _);
             if (!keepingClaim && OwnsActiveTurn(session.Id, turnCts))
             {
-                await TryReleaseTurnRunClaimAsync(session.Id).ConfigureAwait(false);
+                if (_turnClaimGates.TryGetValue(turnCts, out var claimGate))
+                {
+                    await claimGate.ReleaseAsync(() => TryReleaseTurnRunClaimAsync(session.Id)).ConfigureAwait(false);
+                }
+                else
+                {
+                    await TryReleaseTurnRunClaimAsync(session.Id).ConfigureAwait(false);
+                }
             }
 
             EndSessionTurn(session.Id, turnCts);
@@ -4996,6 +5968,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         var modelTask = _sessions.SetModelAsync(sessionId, model, ct);
         var kindTask = _sessions.SetAgentKindAsync(sessionId, agentKind, ct);
         var saved = await Task.WhenAll(modelTask, kindTask).ConfigureAwait(false);
+        _activeCompactionSeqCache.TryRemove(sessionId, out _);
         return saved[0] || saved[1];
     }
 
@@ -5068,7 +6041,6 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         ThinkingEffort effort,
         Action<AgentEvent> onEvent,
         AgentDefinition? rootDefinition = null,
-        Action<AgentEvent>? onSessionEvent = null,
         CancellationToken ct = default)
     {
         if (_forkingSessions.ContainsKey(session.Id))
@@ -5140,6 +6112,13 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             return null;
         }
 
+        if (_hostBySession.TryGetValue(sessionId, out var host))
+        {
+            // The host owns the delivery gate: once the turn has decremented its running count, the message must not enter
+            // an inbox nobody will read again.
+            return host.InterjectRoot(sessionId, ChatMessage.User(text));
+        }
+
         try
         {
             return root.Interject(ChatMessage.User(text));
@@ -5156,6 +6135,11 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         if (!HasActiveTurn(sessionId) || !_rootBySession.TryGetValue(sessionId, out var root))
         {
             return null;
+        }
+
+        if (_hostBySession.TryGetValue(sessionId, out var host))
+        {
+            return host.InterjectRoot(sessionId, content);
         }
 
         try
@@ -5180,6 +6164,11 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             return false;
         }
 
+        if (_hostBySession.TryGetValue(sessionId, out var host))
+        {
+            return host.TryInterjectRoot(sessionId, message, fromSessionId);
+        }
+
         try
         {
             if (fromSessionId is { Length: > 0 } from)
@@ -5196,6 +6185,31 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         catch (InvalidOperationException)
         {
             return false;
+        }
+    }
+
+    /// <summary>Replays queued synthetic deliveries for a session once its turn reads idle (or at startup).</summary>
+    public async Task FlushPendingSessionMessagesAsync(string sessionId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            return;
+        }
+
+        try
+        {
+            if (_hostBySession.TryGetValue(sessionId, out var host))
+            {
+                await host.FlushPendingMessagesAsync(sessionId, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                await FlushPendingOutboxThroughEndpointAsync(sessionId, ct).ConfigureAwait(false);
+            }
+        }
+        catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
+        {
+            ForgeLog.Warn("message-outbox", $"pending messages of session '{sessionId}' could not be flushed: {exception.Message}");
         }
     }
 
@@ -5217,7 +6231,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         }
     }
 
-    public bool HasLiveHost(string sessionId) => _hostBySession.ContainsKey(sessionId);
+    public bool HasLiveHost(string sessionId) => HostsForSession(sessionId).Length > 0;
 
     public IReadOnlyList<BackgroundJobSnapshot> LoadBackgroundJobSnapshots(string ownerSessionId) =>
         _backgroundJobTracker.SnapshotJobs(ownerSessionId);
@@ -5237,8 +6251,11 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
     {
         _ = onSessionEvent;
         var turnCts = CancellationTokenSource.CreateLinkedTokenSource(externalCt);
+        // The gate is published before the active-turn entry, so a stop that finds the entry always finds its gate too.
+        _turnClaimGates[turnCts] = new TurnClaimGate();
         if (!_activeTurnCtsBySession.TryAdd(sessionId, turnCts))
         {
+            _turnClaimGates.TryRemove(turnCts, out _);
             turnCts.Dispose();
             throw new InvalidOperationException(Loc.Instance["session.localCommandBusy"]);
         }
@@ -5255,10 +6272,14 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
 
     private void EndSessionTurn(string sessionId, CancellationTokenSource turnCts)
     {
+        _turnSourcesStoppedByUser.TryRemove(turnCts, out _);
+        _turnClaimGates.TryRemove(turnCts, out _);
         if (OwnsActiveTurn(sessionId, turnCts))
         {
             _activeTurnCtsBySession.TryRemove(sessionId, out _);
             _activeTurnUserSeqBySession.TryRemove(sessionId, out _);
+            _activeTurnModelBySession.TryRemove(sessionId, out _);
+            _activeCompactionSeqCache.TryRemove(sessionId, out _);
             _approvalHandler.SetCallback(null, sessionId);
             _questionHandler.SetCallback(null, sessionId);
             _approvalHandler.CancelPending(sessionId);
@@ -5290,16 +6311,16 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
     {
         if (string.IsNullOrWhiteSpace(sessionId))
         {
-            // The app is closing: every cancelled turn keeps its claim, so the next startup resumes the work instead of
-            // reading it as stopped.
+            // The app is closing: every cancelled turn except one the user already stopped keeps its claim, so the next
+            // startup resumes the interrupted work instead of reading it as stopped.
             foreach (var kv in _activeTurnCtsBySession)
             {
-                if (_activeTurnCtsBySession.TryRemove(kv.Key, out var removed))
+                if (!_turnSourcesStoppedByUser.ContainsKey(kv.Value))
                 {
-                    _activeTurnUserSeqBySession.TryRemove(kv.Key, out _);
-                    _turnSourcesKeepingClaim.TryAdd(removed, 0);
-                    CancelTurnSource(removed);
+                    _turnSourcesKeepingClaim.TryAdd(kv.Value, 0);
                 }
+
+                CancelTurnSource(kv.Value);
             }
 
             _approvalHandler.CancelPending();
@@ -5307,11 +6328,21 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             return;
         }
 
-        if (_activeTurnCtsBySession.TryRemove(sessionId, out var cts))
+        if (_activeTurnCtsBySession.TryGetValue(sessionId, out var cts))
         {
-            _activeTurnUserSeqBySession.TryRemove(sessionId, out _);
-            // The user stopped the turn: its durable claim goes now, before a newer turn can write one of its own.
-            _ = TryReleaseTurnRunClaimAsync(sessionId);
+            _turnSourcesStoppedByUser.TryAdd(cts, 0);
+            // The user stopped the turn: release its durable claim now, serialized with the turn's claim write through the
+            // same gate. The active-turn entry stays until EndSessionTurn unwinds the run, so the session keeps reading as
+            // busy and no newer turn can start meanwhile.
+            if (_turnClaimGates.TryGetValue(cts, out var claimGate))
+            {
+                _ = claimGate.StopAsync(() => TryReleaseTurnRunClaimAsync(sessionId));
+            }
+            else
+            {
+                _ = TryReleaseTurnRunClaimAsync(sessionId);
+            }
+
             CancelTurnSource(cts);
         }
 
@@ -5413,6 +6444,15 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         var key = $"{sessionId}|{model.ProviderId}|{model.ModelId}|{workspaceDir}";
         using var lease = AcquireSessionHostLease(sessionId, key, model, workspaceDir, false);
         return new WeakReference(lease.Host);
+    }
+
+    /// <summary>Verification entry point: returns the live host of a session for a test that drives its scheduler directly.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    internal AgentHost AcquireSessionHostInstanceForTest(string sessionId, ForgeConfiguredModel model, string workspaceDir)
+    {
+        var key = $"{sessionId}|{model.ProviderId}|{model.ModelId}|{workspaceDir}";
+        using var lease = AcquireSessionHostLease(sessionId, key, model, workspaceDir, false);
+        return lease.Host;
     }
 
     internal IDisposable LeaseSessionHostForTest(string sessionId, ForgeConfiguredModel model, string workspaceDir)
@@ -5725,26 +6765,34 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
 
     private void DisposeAllRegisteredHosts()
     {
-        var seen = new HashSet<AgentHost>(ReferenceEqualityComparer.Instance);
-        foreach (var pair in _hostByKey)
+        List<(string SessionId, AgentHost Host)> tracked = [];
+        lock (_sessionHostLifecycleLock)
         {
-            var sessionId = SessionOfHostKey(pair.Key);
-            if (seen.Add(pair.Value))
+            foreach (var pair in _sessionHosts)
             {
-                ReleaseHostSurface(sessionId, pair.Value);
-                pair.Value.CloseBackgroundChildren("the app is closing");
-                pair.Value.Dispose();
+                foreach (var host in pair.Value)
+                {
+                    tracked.Add((pair.Key, host));
+                }
             }
         }
 
-        foreach (var pair in _hostBySession)
+        var seen = new HashSet<AgentHost>(ReferenceEqualityComparer.Instance);
+        foreach (var (sessionId, host) in tracked)
         {
-            if (seen.Add(pair.Value))
+            if (seen.Add(host))
             {
-                ReleaseHostSurface(pair.Key, pair.Value);
-                pair.Value.CloseBackgroundChildren("the app is closing");
-                pair.Value.Dispose();
+                ReleaseHostSurface(sessionId, host);
+                host.CloseBackgroundChildren("the app is closing");
+                host.Dispose();
             }
+        }
+
+        lock (_sessionHostLifecycleLock)
+        {
+            _sessionHosts.Clear();
+            _sessionHostSnapshots.Clear();
+            _detachedHosts.Clear();
         }
 
         _hostByKey.Clear();

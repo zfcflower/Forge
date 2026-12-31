@@ -113,10 +113,7 @@ internal sealed partial class ForgeBackendService
         public int AppliedMaxParallel { get; set; }
 
         public ITool? FindTool(string toolName) =>
-            Host is not null
-            && Owner._hostBySession.TryGetValue(SessionId, out var live)
-            && ReferenceEquals(live, Host)
-            && Host.Tools.TryGet(toolName, out var tool)
+            Host is { } host && host.Tools.TryGet(toolName, out var tool)
                 ? tool
                 : null;
     }
@@ -177,10 +174,7 @@ internal sealed partial class ForgeBackendService
         ApprovalRequest request,
         CancellationToken ct)
     {
-        if (!_hostBySession.TryGetValue(sessionId, out var host)
-            || !_hostSurfaces.TryGetValue(host, out var surface)
-            || !_hostBySession.TryGetValue(sessionId, out var live)
-            || !ReferenceEquals(live, host))
+        if (!_toolRouter.ContainsSession(sessionId))
         {
             return ApprovalDecision.Deny;
         }
@@ -320,6 +314,15 @@ internal sealed partial class ForgeBackendService
         {
             ForgeLog.Warn("resume", $"interrupted runs could not be resumed on startup: {exception.Message}", exception);
         }
+
+        try
+        {
+            await FlushPendingMessageOutboxAsync().ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ForgeLog.Warn("message-outbox", $"pending messages could not be flushed on startup: {exception.Message}", exception);
+        }
     }
 
     private static ForgeCodeModeSettings CurrentCodeMode(ForgePreferencesSnapshot preferences) =>
@@ -385,14 +388,21 @@ internal sealed partial class ForgeBackendService
             ReviewGuideWriter = gitEnabled ? _reviewFindings : null,
             AdoptedCommits = gitEnabled ? _adoptedCommits : null,
             StepReviewStore = _stepReviewStore,
+            ReviewLock = _reviewLock,
             ReviewPendingChanged = id => PlanReviewPendingChanged?.Invoke(id),
             ReviewCompleted = notice => ReviewCompleted?.Invoke(notice),
             BackgroundJobs = _backgroundJobTracker,
             StableContext = instance => StableContextFor(surface, instance, agentReview),
             Options = BuildAgentOptions(preferences, model),
-            LiveRunsChanged = () => NotifySessionLiveWorkSettled(sessionId),
+            LiveRunsChanged = () =>
+            {
+                _sessionActivity.Touch(sessionId);
+                NotifySessionLiveWorkSettled(sessionId);
+                RetryPendingHostRelease(sessionId);
+            },
             SessionEvents = ev =>
             {
+                _sessionActivity.Note(sessionId, ev);
                 ObserveSubAgentEvent(sessionId, ev);
                 if (_sessionEventCallbacks.TryGetValue(sessionId, out var callback))
                 {
@@ -869,16 +879,12 @@ internal sealed partial class ForgeBackendService
     /// </summary>
     public void ReloadCompactionPolicySettings()
     {
+        _activeCompactionSeqCache.Clear();
         var compaction = ForgeSettingsStore.LoadCompactionSettings(_paths.SettingsPath);
         var runtime = CreateModelRuntime();
         var policy = BuildCompactionPolicy(compaction, runtime);
-        var seen = new HashSet<AgentHost>();
-        foreach (var host in _hostByKey.Values)
-        {
-            Apply(host);
-        }
-
-        foreach (var host in _hostBySession.Values)
+        var seen = new HashSet<AgentHost>(ReferenceEqualityComparer.Instance);
+        foreach (var host in AllTrackedHosts())
         {
             Apply(host);
         }
@@ -982,6 +988,12 @@ internal sealed partial class ForgeBackendService
 
     private void ReleaseHostSurface(string sessionId, AgentHost host)
     {
+        lock (_sessionHostLifecycleLock)
+        {
+            UntrackHostLocked(sessionId, host);
+            _detachedHosts.Remove(host);
+        }
+
         if (_hostSurfaces.TryGetValue(host, out var surface))
         {
             _toolRouter.Unregister(sessionId, surface);

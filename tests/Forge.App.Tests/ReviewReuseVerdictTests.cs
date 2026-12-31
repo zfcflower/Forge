@@ -7,10 +7,10 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// A review that continues an earlier one still has to earn its own verdict. The review pipeline reads the report block out
+/// Reviewers are fresh by default (the host owns a one-shot review), while an explicit <c>resumeId</c> remains supported.
+/// A review that continues an earlier one still has to earn its own verdict: the review pipeline reads the report block out
 /// of the text this run produced, so a continued Reviewer that says nothing about a verdict this time leaves the review
-/// unstructured - never the approval its earlier run gave. That is the whole safety argument for letting reviewers into the
-/// reuse pool, where the earlier verdict sits in the continued conversation.
+/// unstructured - never the approval its earlier run gave.
 /// </summary>
 public sealed class ReviewReuseVerdictTests
 {
@@ -42,7 +42,8 @@ public sealed class ReviewReuseVerdictTests
             var arguments = """{"kind":"Reviewer","task":"Check the badge fix in ForgeTranscript.cs."}""";
             Assert.False((await tool.InvokeAsync(new ToolCall("1", SpawnAgentTool.Name, arguments), context, ct)).IsError);
             await reports.NextAsync(ct);
-            Assert.False((await tool.InvokeAsync(new ToolCall("2", SpawnAgentTool.Name, arguments), context, ct)).IsError);
+            var resumedArguments = """{"kind":"Reviewer","task":"Check the badge fix in ForgeTranscript.cs.","resumeId":"Reviewer-1"}""";
+            Assert.False((await tool.InvokeAsync(new ToolCall("2", SpawnAgentTool.Name, resumedArguments), context, ct)).IsError);
             await reports.NextAsync(ct);
         }
 
@@ -55,7 +56,7 @@ public sealed class ReviewReuseVerdictTests
     }
 
     [Fact]
-    public async Task A_reviewer_with_identical_model_override_auto_reuses_and_differing_override_starts_new()
+    public async Task A_reviewer_with_identical_model_override_starts_a_new_reviewer_by_default()
     {
         var ct = TestContext.Current.CancellationToken;
         var replies = new Queue<string>([
@@ -105,8 +106,7 @@ public sealed class ReviewReuseVerdictTests
                 context,
                 ct);
             Assert.False(second.IsError, second.Content);
-            Assert.StartsWith("Review resumed: Reviewer 'Reviewer-1' (session ", second.Content, StringComparison.Ordinal);
-            Assert.Contains(", keeping prior context) is reading ", second.Content, StringComparison.Ordinal);
+            Assert.StartsWith("Review started: Reviewer 'Reviewer-2'", second.Content, StringComparison.Ordinal);
             await reports.NextAsync(ct);
 
             var third = await tool.InvokeAsync(
@@ -114,11 +114,11 @@ public sealed class ReviewReuseVerdictTests
                 context,
                 ct);
             Assert.False(third.IsError, third.Content);
-            Assert.StartsWith("Review started: Reviewer 'Reviewer-2'", third.Content, StringComparison.Ordinal);
+            Assert.StartsWith("Review started: Reviewer 'Reviewer-3'", third.Content, StringComparison.Ordinal);
             await reports.NextAsync(ct);
         }
 
-        Assert.Equal(2, scheduler.Instances.Count);
+        Assert.Equal(3, scheduler.Instances.Count);
         Assert.Equal([ReviewConclusionOutcome.Approve, ReviewConclusionOutcome.Unstructured, ReviewConclusionOutcome.RequestChanges],
             conclusions.Recorded.Select(r => r.Outcome));
         Assert.All(deliveredReports, report => Assert.True(scheduler.IsSubAgentResumable(report.AgentId)));

@@ -40,6 +40,18 @@ internal sealed class SubAgentRun : IDisposable
 
     public bool StopRequested => Volatile.Read(ref stopRequested);
 
+    /// <summary>Whether the run has been admitted to a slot: false while it is still queued.</summary>
+    public bool IsAdmitted
+    {
+        get
+        {
+            lock (gate)
+            {
+                return running;
+            }
+        }
+    }
+
     public string StopReason
     {
         get

@@ -331,6 +331,92 @@ public sealed partial class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlan
         return updated;
     }
 
+    /// <summary>
+    /// Replaces the step's artifacts and commit outcome in one write (see <see cref="ITodoStore.SetStepArtifactsAsync"/>).
+    /// </summary>
+    public async Task<TodoItem?> SetStepArtifactsAsync(
+        string id,
+        IReadOnlyList<TodoArtifact>? artifacts,
+        string? commitId,
+        string? commitError,
+        CancellationToken ct)
+    {
+        StoragePaths.SafeSegment(id, nameof(id));
+        var sha = NullIfEmpty(commitId);
+        var error = NullIfEmpty(commitError);
+        if (sha is not null && error is not null)
+        {
+            throw new ArgumentException("A step commit result is either a commit id or an error, not both.", nameof(commitError));
+        }
+
+        IReadOnlyList<TodoArtifact>? normalized = null;
+        if (artifacts is { Count: > 0 })
+        {
+            var list = new List<TodoArtifact>(artifacts.Count);
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var artifact in artifacts)
+            {
+                if (string.IsNullOrWhiteSpace(artifact.Value))
+                {
+                    continue;
+                }
+
+                var value = artifact.Value.Trim();
+                var key = (artifact.Kind == TodoArtifactKind.Commit ? "c\u001f" : "o\u001f")
+                    + artifact.Kind.ToString()
+                    + "\u001f"
+                    + (artifact.Kind == TodoArtifactKind.Commit ? value.ToUpperInvariant() : value);
+                if (seen.Add(key))
+                {
+                    list.Add(new TodoArtifact(artifact.Kind, value));
+                }
+            }
+
+            if (list.Count > 0)
+            {
+                normalized = list;
+            }
+        }
+
+        var updated = await _writer.WriteAsync<TodoItem?>(
+            async (connection, transaction) =>
+            {
+                var existing = await FindAsync(connection, transaction, id, ct).ConfigureAwait(false);
+                if (existing is null)
+                {
+                    return null;
+                }
+
+                var item = existing with
+                {
+                    CommitId = sha,
+                    CommitError = error,
+                    Artifacts = normalized,
+                    UpdatedAt = DateTimeOffset.UtcNow,
+                };
+                await ExecuteAsync(
+                    connection,
+                    transaction,
+                    "UPDATE todos SET commit_id = $commit, commit_error = $error, artifacts_json = $artifacts, updated_at = $at WHERE id = $id",
+                    ct,
+                    ("$commit", item.CommitId ?? (object)DBNull.Value),
+                    ("$error", item.CommitError ?? (object)DBNull.Value),
+                    ("$artifacts", SerializeArtifacts(item.Artifacts) ?? (object)DBNull.Value),
+                    ("$at", StorageDb.FormatTimestamp(item.UpdatedAt)),
+                    ("$id", item.Id)).ConfigureAwait(false);
+                return item;
+            },
+            ct);
+
+        if (updated is null)
+        {
+            return null;
+        }
+
+        RaiseChanged(updated.SessionId);
+        return updated;
+    }
+
     /// <summary>Appends a deduplicated artifact to the given todo item. Returns null when the item does not exist.</summary>
     public async Task<TodoItem?> AppendArtifactAsync(string id, TodoArtifact artifact, CancellationToken ct)
     {

@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Forge.Abstractions;
 using Forge.Core.Agents;
+using Forge.Core.Prompts;
 using Forge.Logging;
 
 using Forge.App.Localization;
@@ -441,6 +442,13 @@ internal sealed class ForgeSkillSnapshot
     public AgentDefinition Decorate(AgentDefinition definition)
     {
         ArgumentNullException.ThrowIfNull(definition);
+        if (string.Equals(definition.Name, BuiltInAgents.Reviewer.Name, StringComparison.OrdinalIgnoreCase))
+        {
+            // The host owns the Reviewer's role prompt and read-only tool set: skill configuration must not append
+            // instructions or allow the skill tool for it.
+            return BuiltInAgents.WithFixedReviewerRole(definition);
+        }
+
         var set = OfKind(definition.Name);
         if (set.Count == 0)
         {

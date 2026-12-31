@@ -13,7 +13,7 @@ using StoredSeverity = Forge.Workspace.ReviewSeverity;
 namespace Forge.App.Backend;
 
 /// <summary>
-/// The product side of Core's review-finding seams: the step completion gate asks this what a step still has open
+/// The product side of Core's review-finding seams: the step approval gate asks this what a step still has open
 /// (<see cref="IReviewFindings"/>) and the review pipeline hands it the reviewer's structured findings to store
 /// (<see cref="IReviewFindingWriter"/>). Both answer over the same <see cref="ReviewStore"/> the review panel and the two
 /// review overlays read, so a finding the reviewer reported is the very comment a person resolves in the panel, and the
@@ -131,6 +131,14 @@ internal sealed class ForgeReviewFindingSeam(ReviewStore reviews, ITodoStore tod
         return recorded;
     }
 
+    public Task MarkSentAsync(IReadOnlyList<long> commentIds, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(commentIds);
+        return commentIds.Count == 0
+            ? Task.CompletedTask
+            : reviews.MarkSentAsync(commentIds, ct);
+    }
+
     private const long MaxFindingFileBytes = 2 * 1024 * 1024;
 
     private async Task<StoredFinding> ToStoredAsync(
@@ -142,9 +150,10 @@ internal sealed class ForgeReviewFindingSeam(ReviewStore reviews, ITodoStore tod
         CancellationToken ct)
     {
         var severity = SeverityToStore(finding.Severity);
-        // Normalized the way every other path in the review store is: a model that writes `src\A.cs` or `./src/a.cs` would
-        // otherwise file a finding the panel groups under one spelling and the diff's file under another.
-        var path = NormalizePath(finding.Path ?? string.Empty);
+        // Normalized the way every other path in the review store is: a model that writes `src\A.cs`, `./src/a.cs` or the
+        // workspace's absolute path would otherwise file a finding the panel groups under one spelling and the diff's file
+        // under another.
+        var path = NormalizePath(workspace, finding.Path ?? string.Empty);
         if (path.Length > 0 && finding.StartLine is { } startLine)
         {
             var located = await LocateAsync(workspace, path, startLine, finding.EndLine, historicalRevision, ct).ConfigureAwait(false);
@@ -317,14 +326,45 @@ internal sealed class ForgeReviewFindingSeam(ReviewStore reviews, ITodoStore tod
         ArgumentException.ThrowIfNullOrWhiteSpace(workedDirectory);
         var stored = new ReviewGuideContent(
             guide.Summary,
-            guide.ReadingOrder.Select(static step => new Forge.Workspace.ReviewReadingStep(step.Path, step.Why)).ToArray());
+            guide.ReadingOrder
+                .Select(step => new Forge.Workspace.ReviewReadingStep(NormalizePath(workedDirectory, step.Path), step.Why))
+                .ToArray());
         return reviews.SaveGuideAsync(workedDirectory, sessionId, stepId, stored, headCommit, ct);
     }
 
-    /// <summary>Repo-relative, forward slashes, no leading <c>./</c>: the spelling the diff and the review marks use.</summary>
-    private static string NormalizePath(string path)
+    /// <summary>
+    /// Workspace-relative, forward slashes, no leading <c>./</c>: the spelling the diff and the review marks use. An absolute
+    /// path inside the workspace becomes its relative path; a path outside it keeps its normalized spelling so the caller's
+    /// location check records the finding as review-level instead of silently pointing into another tree.
+    /// </summary>
+    private static string NormalizePath(string workspace, string path)
     {
-        var normalized = path.Trim().Replace(Path.DirectorySeparatorChar, '/').Replace(Path.AltDirectorySeparatorChar, '/');
+        var trimmed = path.Trim();
+        if (trimmed.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            var root = Path.GetFullPath(workspace);
+            var full = Path.IsPathRooted(trimmed)
+                ? Path.GetFullPath(trimmed)
+                : Path.GetFullPath(Path.Combine(root, trimmed.Replace('/', Path.DirectorySeparatorChar)));
+            var relative = Path.GetRelativePath(root, full);
+            if (!relative.Equals("..", StringComparison.Ordinal)
+                && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+                && !Path.IsPathRooted(relative))
+            {
+                return relative.Replace(Path.DirectorySeparatorChar, '/');
+            }
+        }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException or System.Security.SecurityException)
+        {
+            ForgeLog.Warn("review", $"cannot normalize review path '{path}' against '{workspace}': {exception.Message}");
+        }
+
+        var normalized = trimmed.Replace(Path.DirectorySeparatorChar, '/').Replace(Path.AltDirectorySeparatorChar, '/');
         while (normalized.StartsWith("./", StringComparison.Ordinal))
         {
             normalized = normalized[2..];

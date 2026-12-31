@@ -72,7 +72,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp : ISessionMessageEndpoint
         for (var i = 0; i < subAgents.Count; i++)
         {
             var sub = subAgents[i];
-            if (!sub.OutcomeUnknown && sub.IsRunning &&
+            if (!sub.OutcomeUnknown && sub.IsInFlight &&
                 string.Equals(sub.ParentSessionId, sessionId, StringComparison.Ordinal))
             {
                 return true;
@@ -148,18 +148,53 @@ public sealed partial class ForgeWorkbenchPrototypeApp : ISessionMessageEndpoint
             // the next turn reads it like a message the person typed. Either way it is kept.
             if (!backend.TryInterjectReply(initiatorSessionId, message, fromSessionId))
             {
-                await backend.AppendSessionMessageAsync(initiatorSessionId, message, CancellationToken.None).ConfigureAwait(false);
+                // The turn may have ended between the busy check and the interjection gate (its UI finalizer is still
+                // queued). Try to start the receipt's own turn once more; while the window still marks the session busy,
+                // answer false so the sender's durable outbox keeps the message for the idle flush instead of burying it in
+                // history with no turn to read it.
+                started = await RunOnUiThreadAsync(() => StartReceiptTurn(session, message, fromSessionId)).ConfigureAwait(false);
+                if (!started)
+                {
+                    var busy = await RunOnUiThreadAsync(() => IsTurnBusyOnUiThread(initiatorSessionId)).ConfigureAwait(false);
+                    if (busy && session is { Status: SessionStatus.Active, ParentSessionId: null })
+                    {
+                        return false;
+                    }
+
+                    await backend.AppendSessionMessageAsync(initiatorSessionId, message, CancellationToken.None).ConfigureAwait(false);
+                }
             }
 
             // Background-job receipts are still counted as a pending delivery here; their own completion signal covers the
             // wait, so only the other receipts wake waiters now.
-            if (message.Source is not (SyntheticSources.Shell or SyntheticSources.CodeMode))
+            if (!started && message.Source is not (SyntheticSources.Shell or SyntheticSources.CodeMode))
             {
                 EnqueueUiUpdate(() => SignalSessionIdle(initiatorSessionId));
             }
         }
 
         return true;
+    }
+
+    /// <summary>Replays the session's durable synthetic-message outbox once its turn reads idle.</summary>
+    private void FlushPendingSessionMessages(string? sessionId)
+    {
+        if (_backend is not { } backend || string.IsNullOrEmpty(sessionId))
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await backend.FlushPendingSessionMessagesAsync(sessionId, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                Forge.Logging.ForgeLog.Warn("message-outbox", $"pending messages of session '{sessionId}' could not be flushed: {exception.Message}");
+            }
+        }, CancellationToken.None);
     }
 
     // ---------------------------------------------------------------- the receipt's way in
@@ -336,6 +371,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp : ISessionMessageEndpoint
                 FinishDeliveredTurnOnUi(sessionId, outcome.Status, outcome.Reason);
                 NotifyTodoTurnCompleted(sessionId);
                 RefreshLiveSidebarTree();
+                FlushPendingSessionMessages(sessionId);
             });
         }
 

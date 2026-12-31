@@ -19,8 +19,8 @@ public sealed class ScriptSourceMappingTests
 
     private const string MissingReferenceNote =
         "Note: run_code compiles against a fixed BCL subset (no #r/#load; System.Net, System.IO, System.Reflection, etc. are blocked by the sandbox). "
-        + "Forge script types are the request and helper structs listed in skill `codemode`. "
-        + "For other .NET APIs or standalone programs, write a file app and run `dotnet run --file` (skill `csharp-file-apps`).";
+        + "Forge script types are the request and helper structs: `Tools.Describe(name)` shows a tool's schema, skill `codemode` lists every constructor when `skill` is available, and a mis-called top-level request prints its signature to copy. "
+        + "For other .NET APIs or standalone programs, write a file app and run `dotnet run --file` (skill `csharp-file-apps` when available).";
 
     [Fact]
     public async Task A_using_declaration_on_the_first_line_stays_a_statement()

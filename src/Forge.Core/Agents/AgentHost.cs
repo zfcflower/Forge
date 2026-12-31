@@ -5,6 +5,7 @@ using System.Threading.Channels;
 using Forge.Abstractions;
 using Forge.Core.Providers;
 using Forge.Core.Prompts;
+using Forge.Core.Storage;
 using Forge.Core.Tools;
 
 namespace Forge.Core.Agents;
@@ -154,6 +155,9 @@ public sealed record AgentHostOptions
     /// </summary>
     public Action<ReviewCompletion>? ReviewCompleted { get; init; }
 
+    /// <summary>The workspace-scoped review writer lock shared with the app's review panel; null creates a private one.</summary>
+    public IReviewWorkspaceLock? ReviewLock { get; init; }
+
     /// <summary>
     /// Raised with a session id when a step's in-flight review mark is set or cleared, so the plan panel can show or drop
     /// "Checking…" without polling. Null says nothing to anybody.
@@ -239,15 +243,16 @@ public sealed class AgentHost : IDisposable
     private readonly ToolSurface toolSurface;
     private readonly AgentLoop loop;
     private readonly ISessionStore? store;
+    private readonly ISessionMessageOutbox? messageOutbox;
     private readonly SessionMessenger messenger;
     private readonly BackgroundJobTracker backgroundJobs;
     private readonly bool ownsBackgroundJobs;
 
     private readonly StepReviewLedger? stepLedger;
+    private readonly ReviewRunner? reviewRunner;
     private readonly SpawnAgentTool? spawnAgentTool;
-    private readonly TodoUpdateTool? todoUpdateTool;
-    private readonly TodoWriteTool? todoWriteTool;
     private readonly bool hasReviewPipeline;
+    private int liveAutoReviews;
 
     /// <summary>
     /// The root session this host belongs to, recorded when the root agent is created or resumed: user-driven sessions
@@ -298,11 +303,12 @@ public sealed class AgentHost : IDisposable
             BackgroundJobFactory = (sessionId, ownerSessionId, agentId) =>
                 backgroundJobs.SinkFor(sessionId, ownerSessionId, agentId),
         };
-        catalog = new AgentCatalog(options.Agents);
+        catalog = new AgentCatalog(options.Agents?.Select(BuiltInAgents.WithFixedReviewerRole));
         layers = options.Layers;
         composer = options.Composer;
         stableContext = options.StableContext;
         store = options.Store;
+        messageOutbox = options.Store as ISessionMessageOutbox;
 
         var builtIns = new List<ITool>();
         if (options.IncludeRetrievalTools && options.Store is ISessionSearchStore searchStore)
@@ -312,6 +318,7 @@ public sealed class AgentHost : IDisposable
         }
 
         StepReviewLedger? stepReviews = null;
+        ReviewRunner? runner = null;
         // Whether the agent is offered agent-triggered step reviews, read once: the tool definition is bytes of the cached
         // prefix. A host without the pipeline has no tool either, whatever the preference says.
         var agentReview = options.Reviews is not null && (options.AgentReview?.Invoke() ?? true);
@@ -328,18 +335,18 @@ public sealed class AgentHost : IDisposable
             var todoBudget = options.Options.Budget;
             builtIns.Add(new TodoListTool(todos, todoBudget));
             builtIns.Add(new TodoAddTool(todos));
-            todoUpdateTool = new TodoUpdateTool(
+            builtIns.Add(new TodoUpdateTool(
                 todos,
                 options.StepCommitter,
                 stepReviews,
-                stepReviews: agentReview,
-                reviewFix: options.ReviewFix,
-                maxSubAgentDepth: options.Options.MaxSubAgentDepth);
-            builtIns.Add(todoUpdateTool);
+                (context, step, _) =>
+                {
+                    RequestAutoStepReview(context, step);
+                    return ValueTask.CompletedTask;
+                }));
             builtIns.Add(new TodoPromoteTool(todos));
-            builtIns.Add(new TodoRemoveTool(todos, stepReviews));
-            todoWriteTool = new TodoWriteTool(todos, stepReviews: agentReview);
-            builtIns.Add(todoWriteTool);
+            builtIns.Add(new TodoRemoveTool(todos, stepReviews, options.StepCommitter));
+            builtIns.Add(new TodoWriteTool(todos, options.StepCommitter));
             builtIns.Add(new TodoPlanSummaryTool(todos));
         }
 
@@ -365,7 +372,6 @@ public sealed class AgentHost : IDisposable
         // One runner behind the model's spawn_agent Reviewer kind. The package, the delta base, the ledger rule and the report
         // text live there once. Built here so SpawnAgentTool can hold it: a spawn that names the reviewer kind must run this
         // pipeline, never a bare read-only child whose text nobody would parse.
-        ReviewRunner? runner = null;
         if (options.Reviews is { } reviews)
         {
             runner = new ReviewRunner(
@@ -379,7 +385,9 @@ public sealed class AgentHost : IDisposable
                 options.ReviewGuideWriter,
                 options.ReviewCompleted,
                 options.ReviewFindings,
-                options.AdoptedCommits);
+                options.AdoptedCommits,
+                options.ReviewLock);
+            reviewRunner = runner;
         }
 
         // No pipeline, no runner: a spawned reviewer has nothing to run through and is refused rather than started bare.
@@ -530,7 +538,7 @@ public sealed class AgentHost : IDisposable
     public void SetAgentDefinitions(IReadOnlyList<AgentDefinition> agents)
     {
         ArgumentNullException.ThrowIfNull(agents);
-        var replacement = new AgentCatalog(agents);
+        var replacement = new AgentCatalog(agents.Select(BuiltInAgents.WithFixedReviewerRole));
         Volatile.Write(ref catalog, replacement);
         scheduler.SetCatalog(replacement);
     }
@@ -563,7 +571,7 @@ public sealed class AgentHost : IDisposable
     /// that is about to be replaced asks this first: disposing it closes the approval gate a still-running child would then be
     /// denied by, and the new host's own state (step reviews among it) knows nothing about a run only the old one can finish.
     /// </summary>
-    public bool HasLiveSubAgents => scheduler.HasLiveRuns;
+    public bool HasLiveSubAgents => scheduler.HasLiveRuns || Volatile.Read(ref liveAutoReviews) > 0;
 
     public ToolRegistry Tools => toolSurface.Tools;
 
@@ -608,6 +616,150 @@ public sealed class AgentHost : IDisposable
         }
 
         return new ChildAgentResult(string.Empty, outcome.Text, outcome.IsError, TokenUsage.Empty);
+    }
+
+    /// <summary>
+    /// Drops a step's verdict, watermark and in-flight review mark from this host's ledger while keeping its auto-fix round
+    /// counts; used when a path-list fallback invalidates the commit-based watermark outside a todo tool call.
+    /// </summary>
+    public async Task DropStepReviewVerdictAsync(string sessionId, string stepId, CancellationToken ct = default)
+    {
+        if (stepLedger is null)
+        {
+            return;
+        }
+
+        await stepLedger.EnsureLoadedAsync(sessionId, ct).ConfigureAwait(false);
+        stepLedger.DropVerdict(sessionId, stepId);
+        await stepLedger.FlushAsync().WaitAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Removes all review state of a step removed from the plan, flushing the ledger write first.</summary>
+    public async Task ForgetStepReviewAsync(string sessionId, string stepId, CancellationToken ct = default)
+    {
+        if (stepLedger is null)
+        {
+            return;
+        }
+
+        stepLedger.Forget(sessionId, stepId);
+        await stepLedger.FlushAsync().WaitAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Queues the host-driven re-review of a step whose completed fix belongs to a delivered auto-fix round. The check runs
+    /// off the caller's thread so marking a step done never waits on another review's plan gate; while it waits the host
+    /// counts as carrying live work.
+    /// </summary>
+    public void RequestAutoStepReview(ToolContext context, TodoItem step)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(step);
+        var root = Volatile.Read(ref rootSession);
+        var workingDirectory = string.IsNullOrWhiteSpace(context.WorkingDirectory)
+            ? root?.WorkingDirectory
+            : context.WorkingDirectory;
+        if (string.IsNullOrWhiteSpace(context.SessionId) || string.IsNullOrWhiteSpace(workingDirectory))
+        {
+            return;
+        }
+
+        var parentAgentId = string.IsNullOrWhiteSpace(context.AgentId) ? "root" : context.AgentId;
+        QueueAutoStepReview(context.SessionId, workingDirectory, step.Id, parentAgentId);
+    }
+
+    /// <summary>Host-driven step re-review for a step completed outside a tool call (the plan panel's done toggle).</summary>
+    public void RequestAutoStepReview(string sessionId, string workingDirectory, string stepId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
+        ArgumentException.ThrowIfNullOrWhiteSpace(stepId);
+        QueueAutoStepReview(sessionId, workingDirectory, stepId, "root");
+    }
+
+    internal Task RunAutoStepReviewForTestAsync(string sessionId, string workingDirectory, string stepId, string parentAgentId = "root") =>
+        AutoStepReviewAsync(sessionId, workingDirectory, stepId, parentAgentId);
+
+    private void QueueAutoStepReview(string sessionId, string workingDirectory, string stepId, string parentAgentId)
+    {
+        if (reviewRunner is null || stepLedger is null)
+        {
+            return;
+        }
+
+        Interlocked.Increment(ref liveAutoReviews);
+        liveRunsChanged?.Invoke();
+        _ = Task.Run(
+            async () =>
+            {
+                try
+                {
+                    await AutoStepReviewAsync(sessionId, workingDirectory, stepId, parentAgentId).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    ForgeLog.Warn("review", $"automatic re-review of step '{stepId}' could not be started: {exception.Message}");
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref liveAutoReviews);
+                    liveRunsChanged?.Invoke();
+                }
+            },
+            CancellationToken.None);
+    }
+
+    private async Task AutoStepReviewAsync(string sessionId, string workingDirectory, string stepId, string parentAgentId)
+    {
+        if (reviewRunner is null || stepLedger is null)
+        {
+            return;
+        }
+
+        while (true)
+        {
+            await stepLedger.EnsureLoadedAsync(sessionId, CancellationToken.None).ConfigureAwait(false);
+            if (stepLedger.TryGetReviewPending(sessionId, stepId, out _))
+            {
+                // A review is already in flight for this step; wait for its pending mark to clear instead of silently
+                // dropping the re-review the completed fix just earned, then decide against the verdict it recorded.
+                await stepLedger.WaitForReviewPendingClearedAsync(sessionId, stepId, CancellationToken.None).ConfigureAwait(false);
+                continue;
+            }
+
+            var root = Volatile.Read(ref rootSession);
+            if (root is null || !string.Equals(root.SessionId, sessionId, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            var step = await reviewRunner
+                .FindStepAsync(sessionId, stepId, workingDirectory, CancellationToken.None)
+                .ConfigureAwait(false);
+            if (step is not { Status: TodoStatus.Done } || !stepLedger.CanAutoRereview(sessionId, step))
+            {
+                return;
+            }
+
+            var context = new ToolContext(sessionId, workingDirectory) { AgentId = parentAgentId, AgentName = "root" };
+            var request = ReviewRunner.StepReview(context, parentAgentId, NullEventSink.Instance, step);
+            var result = await reviewRunner
+                .RunAsync(request with { AllowAutoReuse = false }, CancellationToken.None)
+                .ConfigureAwait(false);
+            if (result.Status == ReviewRunStatus.Failed)
+            {
+                if (stepLedger.TryGetReviewPending(sessionId, stepId, out _))
+                {
+                    // Another review reserved the step between the check above and this call: wait for it like any other
+                    // pending review and evaluate again once its report lands.
+                    continue;
+                }
+
+                ForgeLog.Warn("review", $"automatic re-review of step '{stepId}' failed: {result.Text}");
+            }
+
+            return;
+        }
     }
 
     /// <summary>Step ids of <paramref name="sessionId"/> that currently have a review in flight (the plan row shows "Checking…").</summary>
@@ -714,20 +866,38 @@ public sealed class AgentHost : IDisposable
     /// when a view exists; otherwise it lands in the root's memory and the store so the next turn reads it like any
     /// other user message.
     /// </summary>
-    public async ValueTask DeliverBackgroundJobResultAsync(string sessionId, ChatMessage message)
+    public ValueTask DeliverBackgroundJobResultAsync(string sessionId, ChatMessage message)
     {
         ArgumentNullException.ThrowIfNull(message);
+        return DeliverSyntheticAsync(
+            sessionId,
+            message,
+            null,
+            () => DeliverBackgroundJobResultNowAsync(sessionId, message),
+            $"job result of session '{sessionId}'");
+    }
+
+    private async ValueTask<bool> DeliverBackgroundJobResultNowAsync(string sessionId, ChatMessage message)
+    {
         if (await scheduler.TryDeliverSyntheticToChildAsync(sessionId, message).ConfigureAwait(false))
         {
-            return;
+            return true;
         }
 
         if (await messenger.TryDeliverReceiptAsync(sessionId, message, null).ConfigureAwait(false))
         {
-            return;
+            return true;
+        }
+
+        if (messenger.HasEndpoint)
+        {
+            // The app could not take it right now (its turn is closing or the window is gone): the durable outbox keeps
+            // it and the idle/startup flush retries instead of burying it in history with no turn to read it.
+            return false;
         }
 
         await AppendMessageToSessionAsync(sessionId, message, CancellationToken.None).ConfigureAwait(false);
+        return true;
     }
 
     /// <summary>
@@ -766,6 +936,71 @@ public sealed class AgentHost : IDisposable
         }
 
         var message = ChatMessage.Synthetic(text, description: report.Kind, source: SyntheticSources.Subagent);
+        await DeliverSyntheticAsync(
+                report.ParentSessionId,
+                message,
+                null,
+                () => DeliverBackgroundReportNowAsync(report, message),
+                $"report of '{report.AgentId}'")
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Enqueues the message first and then attempts immediate delivery under the outbox's process-wide gate, so a concurrent
+    /// idle/startup flush cannot pick the same row and deliver it twice. A refused delivery stays queued; a row whose
+    /// delete fails after delivery stays marked delivered, so the next flush retries the delete rather than redelivering.
+    /// </summary>
+    private async ValueTask DeliverSyntheticAsync(
+        string sessionId,
+        ChatMessage message,
+        string? fromSessionId,
+        Func<ValueTask<bool>> deliverNow,
+        string label)
+    {
+        if (messageOutbox is null)
+        {
+            if (!await deliverNow().ConfigureAwait(false))
+            {
+                await AppendMessageToSessionAsync(sessionId, message, CancellationToken.None).ConfigureAwait(false);
+            }
+
+            return;
+        }
+
+        using var lease = await SessionMessageOutboxGate.LockAsync(messageOutbox, CancellationToken.None).ConfigureAwait(false);
+        var outboxId = await TryEnqueueOutboxAsync(sessionId, message, fromSessionId).ConfigureAwait(false);
+        try
+        {
+            if (await deliverNow().ConfigureAwait(false))
+            {
+                if (outboxId is not null)
+                {
+                    await SessionMessageOutboxGate.TryRemoveAsync(messageOutbox, outboxId).ConfigureAwait(false);
+                }
+
+                return;
+            }
+
+            if (outboxId is null)
+            {
+                await AppendMessageToSessionAsync(sessionId, message, CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            if (outboxId is null)
+            {
+                throw;
+            }
+
+            // The durable outbox already holds the message; flushPendingMessages retries it after a crash or when the
+            // session is idle again.
+            ForgeLog.Warn("message-outbox", $"{label} could not be delivered now; it stays queued: {exception.Message}");
+        }
+    }
+
+    private async ValueTask<bool> DeliverBackgroundReportNowAsync(BackgroundChildReport report, ChatMessage message)
+    {
         var root = Volatile.Read(ref rootSession);
         // The host's depth-0 agent is not in the scheduler's instances: its turns are driven by the app's session runtime
         // (the tab's receipt seam), so a report addressed to it routes there. Every other parent is a nested child instance.
@@ -775,19 +1010,26 @@ public sealed class AgentHost : IDisposable
         // A session the app has a view of: its own receipt path is the complete one (boundary delivery, transcript card, unread).
         if (parentIsRoot)
         {
-            if (!await messenger.TryDeliverReceiptAsync(report.ParentSessionId, message, null).ConfigureAwait(false))
+            if (await messenger.TryDeliverReceiptAsync(report.ParentSessionId, message, null).ConfigureAwait(false))
             {
-                await AppendMessageToSessionAsync(report.ParentSessionId, message, CancellationToken.None).ConfigureAwait(false);
+                return true;
             }
 
-            return;
+            if (messenger.HasEndpoint)
+            {
+                // The app was busy closing a turn (or its window is gone): keep the durable outbox row for the idle flush.
+                return false;
+            }
+
+            await AppendMessageToSessionAsync(report.ParentSessionId, message, CancellationToken.None).ConfigureAwait(false);
+            return true;
         }
 
         // The parent is another sub-agent instance (nested delegation): a running one takes it at its next boundary, an idle one
         // is woken for another round just like a session that went idle with background work.
         if (await scheduler.TryDeliverSyntheticToChildAsync(report.ParentSessionId, message).ConfigureAwait(false))
         {
-            return;
+            return true;
         }
 
         var parent = scheduler.TryGetInstance(report.ParentAgentId, out var held) ? held : null;
@@ -795,7 +1037,7 @@ public sealed class AgentHost : IDisposable
         if (parent is not null && parent.IsRunning)
         {
             parent.Interject(message);
-            return;
+            return true;
         }
 
         // Idle, or an instance this host no longer holds: the next turn - and a reopened session - reads it from history.
@@ -803,6 +1045,200 @@ public sealed class AgentHost : IDisposable
             ? 0
             : await store.AppendAsync(report.ParentSessionId, message, null, CancellationToken.None).ConfigureAwait(false);
         parent?.Add(message, seq);
+        return true;
+    }
+
+    private async ValueTask<string?> TryEnqueueOutboxAsync(string sessionId, ChatMessage message, string? fromSessionId)
+    {
+        if (messageOutbox is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            var pending = await messageOutbox.EnqueueAsync(sessionId, message, fromSessionId, CancellationToken.None).ConfigureAwait(false);
+            return pending.Id;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ForgeLog.Warn("message-outbox", $"a message for session '{sessionId}' could not be queued durably: {exception.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>Replays durable synthetic messages for <paramref name="sessionId"/> (all sessions when null), removing each row only once accepted.</summary>
+    public async Task FlushPendingMessagesAsync(string? sessionId = null, CancellationToken ct = default)
+    {
+        if (messageOutbox is null)
+        {
+            return;
+        }
+
+        using var lease = await SessionMessageOutboxGate.LockAsync(messageOutbox, ct).ConfigureAwait(false);
+        IReadOnlyList<PendingSessionMessage> pending;
+        try
+        {
+            pending = sessionId is null
+                ? await messageOutbox.ListAllPendingAsync(ct).ConfigureAwait(false)
+                : await messageOutbox.ListPendingAsync(sessionId, ct).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
+        {
+            ForgeLog.Warn("message-outbox", $"pending messages of session '{sessionId ?? "(all)"}' could not be read: {exception.Message}");
+            return;
+        }
+
+        foreach (var item in pending)
+        {
+            try
+            {
+                if (SessionMessageOutboxGate.WasDelivered(messageOutbox, item.Id))
+                {
+                    await SessionMessageOutboxGate.TryRemoveAsync(messageOutbox, item.Id).ConfigureAwait(false);
+                    continue;
+                }
+
+                if (store is not null)
+                {
+                    var session = await store.GetSessionAsync(item.SessionId, ct).ConfigureAwait(false);
+                    if (session is not { Status: SessionStatus.Active })
+                    {
+                        await SessionMessageOutboxGate.TryRemoveAsync(messageOutbox, item.Id, delivered: false).ConfigureAwait(false);
+                        continue;
+                    }
+                }
+
+                if (await scheduler.TryDeliverSyntheticToChildAsync(item.SessionId, item.Message).ConfigureAwait(false))
+                {
+                    await SessionMessageOutboxGate.TryRemoveAsync(messageOutbox, item.Id).ConfigureAwait(false);
+                    continue;
+                }
+
+                if (await messenger.TryDeliverReceiptAsync(item.SessionId, item.Message, item.FromSessionId).ConfigureAwait(false))
+                {
+                    await SessionMessageOutboxGate.TryRemoveAsync(messageOutbox, item.Id).ConfigureAwait(false);
+                    continue;
+                }
+
+                if (messenger.HasEndpoint)
+                {
+                    // The endpoint refused it right now: leave the row for the next idle flush or startup.
+                    continue;
+                }
+
+                await AppendMessageToSessionAsync(item.SessionId, item.Message, CancellationToken.None).ConfigureAwait(false);
+                await SessionMessageOutboxGate.TryRemoveAsync(messageOutbox, item.Id).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                ForgeLog.Warn("message-outbox", $"pending message '{item.Id}' of session '{item.SessionId}' could not be delivered: {exception.Message}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Interjects a message into the root turn only while that turn is actually running. Delivery callers race with the
+    /// turn's final inbox read: once the turn has ended, false sends the message down the store/history path instead of
+    /// leaving it stranded in an inbox nobody will read again.
+    /// </summary>
+    public bool TryInterjectRoot(string sessionId, ChatMessage message, string? fromSessionId)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        deliveryGate.Wait();
+        try
+        {
+            var root = Volatile.Read(ref rootSession);
+            var instance = root is not null && string.Equals(root.SessionId, sessionId, StringComparison.Ordinal)
+                ? Volatile.Read(ref rootInstance)
+                : null;
+            if (instance is null || Volatile.Read(ref rootRunning) <= 0)
+            {
+                return false;
+            }
+
+            try
+            {
+                if (fromSessionId is { Length: > 0 } from)
+                {
+                    instance.InterjectReply(message, from);
+                }
+                else
+                {
+                    instance.Interject(message);
+                }
+
+                return true;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+        }
+        finally
+        {
+            deliveryGate.Release();
+        }
+    }
+
+    public Interjection? InterjectRoot(string sessionId, IReadOnlyList<ContentBlock> content)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        deliveryGate.Wait();
+        try
+        {
+            var root = Volatile.Read(ref rootSession);
+            var instance = root is not null && string.Equals(root.SessionId, sessionId, StringComparison.Ordinal)
+                ? Volatile.Read(ref rootInstance)
+                : null;
+            if (instance is null || Volatile.Read(ref rootRunning) <= 0)
+            {
+                return null;
+            }
+
+            try
+            {
+                return instance.Interject(content);
+            }
+            catch (InvalidOperationException)
+            {
+                return null;
+            }
+        }
+        finally
+        {
+            deliveryGate.Release();
+        }
+    }
+
+    public Interjection? InterjectRoot(string sessionId, ChatMessage message)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        deliveryGate.Wait();
+        try
+        {
+            var root = Volatile.Read(ref rootSession);
+            var instance = root is not null && string.Equals(root.SessionId, sessionId, StringComparison.Ordinal)
+                ? Volatile.Read(ref rootInstance)
+                : null;
+            if (instance is null || Volatile.Read(ref rootRunning) <= 0)
+            {
+                return null;
+            }
+
+            try
+            {
+                return instance.Interject(message);
+            }
+            catch (InvalidOperationException)
+            {
+                return null;
+            }
+        }
+        finally
+        {
+            deliveryGate.Release();
+        }
     }
 
     /// <summary>
@@ -884,8 +1320,6 @@ public sealed class AgentHost : IDisposable
         }
 
         spawnAgentTool.SetStepReviews(next);
-        todoUpdateTool?.SetStepReviews(next);
-        todoWriteTool?.SetStepReviews(next);
         toolSurface.RefreshDefinitions();
         RefreshStableContext();
     }
@@ -1244,11 +1678,60 @@ public sealed class AgentHost : IDisposable
             yield return value;
         }
 
-        // A root's undelivered interjections are normally taken back by its tab (they become queued messages); a host with no app
-        // behind it has nobody to hand them to, so they are persisted here instead of waiting in memory for a turn that may never come.
-        if (!messenger.HasEndpoint)
+        // A host with no app behind it has nobody to hand leftover interjections to, so they are persisted here. With the app
+        // endpoint, typed interjections are the composer queue's own and the synthetic reports/receipts that landed after the
+        // turn's last inbox read go to the durable outbox, which the window flushes once the turn reads idle.
+        if (messenger.HasEndpoint)
+        {
+            await PersistSyntheticRootLeftoversAsync(root).ConfigureAwait(false);
+        }
+        else
         {
             await scheduler.PersistLeftoverInterjectionsAsync(root).ConfigureAwait(false);
+        }
+    }
+
+    private async ValueTask PersistSyntheticRootLeftoversAsync(AgentInstance root)
+    {
+        var leftovers = root.TakeInterjections();
+        if (leftovers.Count == 0)
+        {
+            return;
+        }
+
+        for (var index = 0; index < leftovers.Count; index++)
+        {
+            var item = leftovers[index];
+            if (item.Kind != MessageKind.Synthetic)
+            {
+                // Typed user interjections belong to the window's composer queue, which turns an undelivered one back
+                // into the next queued prompt; keeping the host's copy too would submit it twice.
+                continue;
+            }
+
+            var message = item.ToMessage();
+            if (messageOutbox is not null)
+            {
+                try
+                {
+                    await messageOutbox.EnqueueAsync(root.SessionId, message, item.FromSessionId, CancellationToken.None).ConfigureAwait(false);
+                    continue;
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    ForgeLog.Warn("message-outbox", $"leftover report of '{root.SessionId}' could not be queued durably: {exception.Message}");
+                }
+            }
+
+            try
+            {
+                await AppendMessageToSessionAsync(root.SessionId, message, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                ForgeLog.Warn("message-outbox", $"leftover report of '{root.SessionId}' could not be stored: {exception.Message}");
+                root.Interject(message, item.FromSessionId);
+            }
         }
     }
 
