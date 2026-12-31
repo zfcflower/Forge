@@ -254,7 +254,88 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             _liveTurnNumber = savedTurnNumber;
         }
 
-        // Regression: an overflowed parked buffer leaves the session with no cached transcript, so opening it again loads
+        // The background marker survives the store: a replayed turn draws that call as a fixed job segment.
+        {
+            var at = new DateTimeOffset(2026, 2, 3, 4, 5, 6, TimeSpan.Zero);
+            var messages = new List<StoredMessage>
+            {
+                new(1, ChatMessage.User("background prompt"), null, at),
+                new(
+                    2,
+                    new ChatMessage(
+                        MessageRole.Assistant,
+                        [new ToolCallBlock("call_bg_1", "shell", "{\"command\":\"watch\"}")]),
+                    null,
+                    at.AddSeconds(1)),
+                new(
+                    3,
+                    new ChatMessage(
+                        MessageRole.Tool,
+                        [new ToolResultBlock("call_bg_1", [new TextBlock("started")], IsError: false)]),
+                    null,
+                    at.AddSeconds(2)),
+            };
+            var steps = new List<TurnStepRecord>
+            {
+                new(TurnStepKind.Tool, "shell", "call_bg_1", 0, 500, TurnStepStatus.Ok, 1) { Background = true },
+            };
+            var metrics = new List<TurnMetric>
+            {
+                new(
+                    "bg-session",
+                    3,
+                    at,
+                    at.AddSeconds(2),
+                    TurnMetricStatus.Completed,
+                    Provider: "openai",
+                    Model: "gpt-5.4",
+                    InputTokens: 1,
+                    OutputTokens: 1,
+                    ToolCalls: 1,
+                    StreamElapsed: TimeSpan.FromSeconds(1),
+                    LastSeq: 3,
+                    StepsJson: TurnStepsJson.Encode(steps)),
+            };
+            var rows = ForgeTranscriptMapper.MapMessages(messages, turnMetrics: metrics);
+            var replayStage = rows.FirstOrDefault(static row => row.Kind == ForgeTranscriptRowKind.TurnProcess);
+            var replayStep = replayStage?.Steps?.FirstOrDefault(static step => step.Id == "call_bg_1");
+            var replaySegment = replayStage?.Segments?.FirstOrDefault();
+            Check(replayStep is { IsBackgroundJob: true } && replaySegment is { IsFixed: true },
+                $"Expected the stored background marker to replay as a fixed job segment [step={replayStep?.IsBackgroundJob}; fixed={replaySegment?.IsFixed}]");
+            var decoded = TurnStepsJson.Decode(TurnStepsJson.Encode(steps));
+            Check(decoded.Count == 1 && decoded[0].Background,
+                $"Expected the stored step text to keep the background marker [count={decoded.Count}; background={decoded.FirstOrDefault()?.Background}]");
+
+            // A tracked background job leaves the same marker for the replay.
+            var tracker = new ForgeTurnStepTracker(DateTimeOffset.UtcNow.AddSeconds(-2));
+            var backgroundCall = new ToolCall("call_bg_2", "shell", "{}");
+            tracker.Observe(new AgentToolStarted("root", backgroundCall));
+            tracker.Observe(new AgentBackgroundJobStarted("root", "shell-bg-2", "shell", "watch", "s", "s", backgroundCall.Id));
+            tracker.Observe(new AgentToolFinished("root", backgroundCall, new ToolResult("started")));
+            var tracked = TurnStepsJson.Decode(tracker.Finish(DateTimeOffset.UtcNow).StepsJson);
+            Check(tracked.Count == 1 && tracked[0].Background,
+                $"Expected a tracked background call to record its background marker [steps={tracked.Count}; background={tracked.FirstOrDefault()?.Background}]");
+        }
+
+        // The job segment's colour is its own: no step family uses it, in either theme.
+        {
+            var collisions = new List<string>();
+            foreach (var dark in new[] { false, true })
+            {
+                var job = ForgePalette.GetBackgroundJobColors(dark);
+                foreach (var family in Enum.GetValues<ForgeStepFamily>())
+                {
+                    var familyColors = ForgePalette.GetSegmentColors(family, dark);
+                    if (familyColors.Fill == job.Fill || familyColors.Edge == job.Edge)
+                    {
+                        collisions.Add($"{family}/dark={dark}");
+                    }
+                }
+            }
+
+            Check(collisions.Count == 0,
+                $"Expected the background job colour to differ from every step family [{string.Join(",", collisions)}]");
+        }
         // the turn from the store - also while that turn still runs, where the reload used to be skipped.
         {
             var savedActiveSession = _activeLiveSession;
