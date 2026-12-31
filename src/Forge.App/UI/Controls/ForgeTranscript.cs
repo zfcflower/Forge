@@ -147,9 +147,6 @@ public sealed class ForgeStepItem
     /// <summary>True while the owning app's background store read for this step is in flight.</summary>
     internal bool IsStoreLoading { get; set; }
 
-    /// <summary>Question prompt carried by an <c>ask_user_question</c> step so the drawer can show its card.</summary>
-    public ForgeQuestionPrompt? Question { get; set; }
-
     /// <summary>Background job attached to this call when the tool started one.</summary>
     public ForgeBackgroundJobItem? BackgroundJob { get; set; }
 
@@ -175,11 +172,6 @@ public sealed class ForgeStepItem
         {
             DetailText = null;
             NeedsStoreLoad = true;
-        }
-
-        if (Question is not null)
-        {
-            return;
         }
 
         if (ArgumentsSeq > 0)
@@ -1798,7 +1790,6 @@ public static class ForgeTranscript
                     var hasInner = selectedStep.InnerCalls is { Count: > 0 };
                     var hasImages = selectedStep.Images is { Count: > 0 };
                     var hasFooter = !string.IsNullOrEmpty(selectedStep.FooterText);
-                    var hasQuestion = selectedStep.Question is not null;
                     var hasBackground = selectedStep.BackgroundJob is not null;
 
                     if (selectedStep.IsDenied)
@@ -1807,26 +1798,6 @@ public static class ForgeTranscript
                             .FontSize(ForgeMetrics.FontSizeXs)
                             .TextColor(p.StatusError)
                             .Wrap();
-                    }
-
-                    if (selectedStep.Question is { } questionPrompt)
-                    {
-                        ui.Text(Loc.Instance["prompts.editor.problems"])
-                            .Font(ForgeFonts.Code)
-                            .FontSize(ForgeMetrics.FontSize2xs)
-                            .TextColor(p.TextSecondary);
-                        using (ui.Column().FillWidth().Pad(new Edges(8f, 6f, 8f, 6f)).Gap(3f).Radius(ForgeMetrics.RadiusSm).Fill(p.SurfaceSubtle).Border(1f, p.Border))
-                        {
-                            if (questionPrompt.Questions.Count > 0)
-                            {
-                                ui.Text(questionPrompt.Questions[0].Question).FontSize(ForgeMetrics.FontSizeXs).TextColor(p.TextPrimary).Wrap();
-                            }
-
-                            if (questionPrompt.State != ForgeQuestionState.Pending)
-                            {
-                                ui.Text(questionPrompt.AnswerSummary).FontSize(ForgeMetrics.FontSizeXs).TextColor(p.TextSecondary).Wrap();
-                            }
-                        }
                     }
 
                     if (selectedStep.BackgroundJob is { } bgJob)
@@ -2173,7 +2144,7 @@ public static class ForgeTranscript
                         }
                     }
 
-                    if (!hasArgs && !hasOutput && !hasScriptFacts && !hasDiff && !hasProgress && !hasInner && !hasImages && !hasFooter && !hasQuestion && !hasBackground)
+                    if (!hasArgs && !hasOutput && !hasScriptFacts && !hasDiff && !hasProgress && !hasInner && !hasImages && !hasFooter && !hasBackground)
                     {
                         using (ui.Column()
                             .FillWidth()

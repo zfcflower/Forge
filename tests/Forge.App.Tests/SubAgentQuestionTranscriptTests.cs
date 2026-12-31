@@ -33,11 +33,11 @@ public sealed class SubAgentQuestionTranscriptTests
         var rootQuestion = Assert.Single(rootRows, static row => row.Kind == ForgeTranscriptRowKind.QuestionCard);
         Assert.NotNull(rootQuestion.Question);
         Assert.Equal(2, rootQuestion.Seq);
+        Assert.DoesNotContain(rootRows, static row => row.Kind == ForgeTranscriptRowKind.TurnProcess);
 
         var subAgentRows = ForgeTranscriptMapper.MapMessages(messages, subAgent: true);
         Assert.DoesNotContain(subAgentRows, static row => row.Kind == ForgeTranscriptRowKind.QuestionCard || row.Question is not null);
         var process = Assert.Single(subAgentRows, static row => row.Kind == ForgeTranscriptRowKind.TurnProcess);
-        var step = Assert.Single(process.Steps!, static item => item.Title == AskUserTool.Name);
-        Assert.Null(step.Question);
+        Assert.Single(process.Steps!, static item => item.Title == AskUserTool.Name);
     }
 }

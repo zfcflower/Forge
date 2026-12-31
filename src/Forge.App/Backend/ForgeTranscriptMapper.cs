@@ -236,7 +236,6 @@ internal static class ForgeTranscriptMapper
                 SealStage();
             }
 
-            ForgeQuestionPrompt? question = null;
             // Sub-agents cannot ask the user: only the root session's ask_user_question becomes an interactive card.
             var isAskUser = !_subAgent && string.Equals(call.Name, AskUserTool.Name, StringComparison.Ordinal);
             if (isAskUser && result?.IsError != true)
@@ -249,8 +248,9 @@ internal static class ForgeTranscriptMapper
                     seq);
                 if (prompt is not null)
                 {
+                    // The question card is this call's transcript row: the call takes no stage, drawer row or timing
+                    // block, and it still counts as one tool call of the round.
                     SealStage();
-                    question = prompt;
                     if (result is not null)
                     {
                         ApplyQuestionResult(prompt, result);
@@ -271,12 +271,15 @@ internal static class ForgeTranscriptMapper
                     qRow.SetRefresh(ForgeTranscriptRefreshKind.Question);
                     Rows.Add(qRow);
                     questions.Add((prompt, Rows.Count - 1));
+                    _toolCount++;
+                    _lastEventAt = at;
+                    return qRow;
                 }
             }
 
             // A failed ask_user_question stays a plain tool row (its error and arguments stay visible), matching
             // IsQuestionCard = IsAskUser && !IsError in the legacy transcript.
-            var lazyArguments = seq > 0 && question is null && !(isAskUser && result?.IsError == true);
+            var lazyArguments = seq > 0 && !(isAskUser && result?.IsError == true);
             var step = new ForgeStepItem
             {
                 Id = call.Id,
@@ -304,7 +307,6 @@ internal static class ForgeTranscriptMapper
                 ProgressTail = null,
                 Images = result?.Images,
                 NeedsStoreLoad = lazyArguments || result is not null && result.Seq > 0,
-                Question = question,
             };
             if (result is not null)
             {
@@ -579,7 +581,28 @@ internal static class ForgeTranscriptMapper
 
         private void ApplyRecordedStepMetrics(string stepsJson)
         {
-            var recorded = TurnStepsJson.Decode(stepsJson);
+            var decoded = TurnStepsJson.Decode(stepsJson);
+            if (decoded.Count == 0)
+            {
+                return;
+            }
+
+            // A question card owns its ask_user_question call: rows recorded before that rule still carry the call as a
+            // step, and it must never come back as a stage, drawer row or timing block.
+            var recorded = new List<TurnStepRecord>(decoded.Count);
+            for (var i = 0; i < decoded.Count; i++)
+            {
+                var step = decoded[i];
+                if (!_subAgent &&
+                    step.Kind == TurnStepKind.Tool &&
+                    string.Equals(step.Name, AskUserTool.Name, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                recorded.Add(step);
+            }
+
             if (recorded.Count == 0)
             {
                 return;

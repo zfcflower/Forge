@@ -28,7 +28,11 @@ internal sealed class ForgeLiveStepState
     public DateTimeOffset? EndedAt { get; set; }
     public bool IsTool { get; init; }
     public string? CallId { get; init; }
-    public int QuestionRowIndex { get; set; } = -1;
+    /// <summary>
+    /// The prompt an <c>ask_user_question</c> call is waiting on; the call has no step row of its own because the question
+    /// card is its transcript row, so its state only carries the receipt the tool result fills.
+    /// </summary>
+    public ForgeQuestionPrompt? Question { get; set; }
 }
 
 internal sealed class ForgeLiveTurnState
@@ -300,7 +304,7 @@ internal sealed class ForgeSubAgentWrapCache
 
 internal sealed class ForgeLiveQuestionBinding
 {
-    public required string CallId { get; init; }
+    public required string CallId { get; set; }
     public required string RequestId { get; set; }
     public required ForgeQuestionPrompt Prompt { get; set; }
     public string SessionId { get; set; } = string.Empty;
@@ -1019,13 +1023,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             if (turn.FootnoteRowIndex >= at) turn.FootnoteRowIndex += count;
             if (turn.DividerRowIndex >= at) turn.DividerRowIndex += count;
             if (turn.ActiveCompactionRowIndex >= at) turn.ActiveCompactionRowIndex += count;
-            for (var i = 0; i < turn.AllSteps.Count; i++)
-            {
-                if (turn.AllSteps[i].QuestionRowIndex >= at)
-                {
-                    turn.AllSteps[i].QuestionRowIndex += count;
-                }
-            }
         }
     }
 
@@ -1083,13 +1080,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             if (turn.FootnoteRowIndex >= at) turn.FootnoteRowIndex = Map(turn.FootnoteRowIndex);
             if (turn.DividerRowIndex >= at) turn.DividerRowIndex = Map(turn.DividerRowIndex);
             if (turn.ActiveCompactionRowIndex >= at) turn.ActiveCompactionRowIndex = Map(turn.ActiveCompactionRowIndex);
-            for (var i = 0; i < turn.AllSteps.Count; i++)
-            {
-                if (turn.AllSteps[i].QuestionRowIndex >= at)
-                {
-                    turn.AllSteps[i].QuestionRowIndex = Map(turn.AllSteps[i].QuestionRowIndex);
-                }
-            }
         }
     }
 
@@ -1739,8 +1729,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 elapsed = TimeSpan.Zero;
             }
 
-            var isAskUser = string.Equals(item.Title, AskUserTool.Name, StringComparison.Ordinal);
-            var durMs = isAskUser && !isCompleted ? 0.0 : elapsed.TotalMilliseconds;
+            var durMs = elapsed.TotalMilliseconds;
             item.DurationMs = durMs;
             stageMs += durMs;
             if (!isCompleted)
@@ -2394,8 +2383,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         SealLiveResponse(turn, intermediate: true);
         CloseLiveThinking(turn, DateTimeOffset.UtcNow);
 
-        ForgeQuestionPrompt? question = null;
-        ForgeTranscriptItem? questionRow = null;
         if (!turn.IsSubAgent &&
             string.Equals(started.Call.Name, AskUserTool.Name, StringComparison.Ordinal) &&
             ForgeQuestionParser.TryCreatePrompt(
@@ -2403,22 +2390,36 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 turn.SessionId,
                 started.Call.ArgumentsJson,
                 string.Empty,
-                started.MessageSeq) is { } prompt)
+                started.MessageSeq) is { } question)
         {
-            SealLiveStage(turn);
-            question = prompt;
-            questionRow = new ForgeTranscriptItem
+            // The question card is this call's transcript row: the call takes no stage, drawer row or timing block. Its
+            // state stays out of every stage and only carries the result that fills the card's receipt and the turn end
+            // that cancels a still waiting card.
+            var questionState = new ForgeLiveStepState
             {
-                Id = started.Call.Id + "_question",
-                Kind = ForgeTranscriptRowKind.QuestionCard,
-                Seq = started.MessageSeq,
-                Timestamp = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
-                Question = prompt,
-                QuestionPrompt = prompt.Questions.Count > 0 ? prompt.Questions[0].Question : string.Empty,
-                QuestionIsAnswered = false,
+                Item = new ForgeStepItem
+                {
+                    Id = started.Call.Id,
+                    Family = ForgeTranscriptMapper.InferStepFamily(started.Call.Name),
+                    Title = started.Call.Name,
+                    TargetSummary = string.Empty,
+                    DurationText = SessionStrings.SubagentRunning,
+                    TextState = ForgeStepTextState.Running,
+                    IsCompleted = false,
+                    ArgumentsText = started.Call.ArgumentsJson,
+                    ArgumentsSeq = started.MessageSeq,
+                    NeedsStoreLoad = false,
+                },
+                StartedAt = DateTimeOffset.UtcNow,
+                IsTool = true,
+                CallId = started.Call.Id,
+                Question = BindQuestionCard(turn, started.Call, started.MessageSeq, question),
             };
-            questionRow.SetRefresh(ForgeTranscriptRefreshKind.Question);
-            AddTurnRow(turn, questionRow);
+            turn.ToolStepsById[started.Call.Id] = questionState;
+            turn.AllSteps.Add(questionState);
+            turn.ToolCount++;
+            RefreshLiveTurnMeta(turn, force: true);
+            return;
         }
 
         var stepItem = new ForgeStepItem
@@ -2435,11 +2436,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 : ForgeStepTextState.Running,
             IsCompleted = false,
             IsAwaitingApproval = started.AwaitingApproval,
-            ArgumentsText = started.MessageSeq > 0 && question is null ? null : started.Call.ArgumentsJson,
+            ArgumentsText = started.MessageSeq > 0 ? null : started.Call.ArgumentsJson,
             ArgumentsSeq = started.MessageSeq,
-            NeedsStoreLoad = started.MessageSeq > 0 && question is null,
+            NeedsStoreLoad = started.MessageSeq > 0,
             TargetPath = ForgeTranscriptMapper.ExtractPathArgument(started.Call.ArgumentsJson),
-            Question = question,
         };
         var state = new ForgeLiveStepState
         {
@@ -2448,27 +2448,109 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             IsTool = true,
             CallId = started.Call.Id,
         };
-        if (question is not null)
-        {
-            // Question card appears before the step's stage; remember its row and bind on the handler callback.
-            state.QuestionRowIndex = FindRowIndex(turn, questionRow!);
-            _questionBindings.Add(new ForgeLiveQuestionBinding
-            {
-                CallId = started.Call.Id,
-                RequestId = string.Empty,
-                Prompt = question,
-                SessionId = turn.SessionId,
-                RowIndex = state.QuestionRowIndex,
-            });
-        }
-
         turn.ToolStepsById[started.Call.Id] = state;
         AddLiveStep(turn, state, forceRefresh: true);
+    }
+
+    /// <summary>
+    /// One question card per <c>ask_user_question</c> call, whichever arrives first: the question callback reaches the UI
+    /// straight from the tool's thread while this tool-started event travels the backend's event channel, so the card the
+    /// callback already drew - or the pending card a reload replayed - is adopted instead of adding a second one. A card
+    /// nothing named yet is drawn between the sealed stage above and the next one.
+    /// </summary>
+    private ForgeQuestionPrompt BindQuestionCard(ForgeLiveTurnState turn, ToolCall call, long messageSeq, ForgeQuestionPrompt prompt)
+    {
+        for (var b = 0; b < _questionBindings.Count; b++)
+        {
+            var binding = _questionBindings[b];
+            if (string.Equals(binding.CallId, call.Id, StringComparison.Ordinal))
+            {
+                return binding.Prompt;
+            }
+        }
+
+        for (var b = 0; b < _questionBindings.Count; b++)
+        {
+            var binding = _questionBindings[b];
+            if (binding.CallId.Length == 0 &&
+                binding.Prompt.State == ForgeQuestionState.Pending &&
+                string.Equals(binding.SessionId, turn.SessionId, StringComparison.Ordinal))
+            {
+                binding.CallId = call.Id;
+                return binding.Prompt;
+            }
+        }
+
+        var rowId = call.Id + "_question";
+        for (var i = _transcriptItems.Count - 1; i >= 0; i--)
+        {
+            if (!_transcriptItems.IsRealRow(i))
+            {
+                continue;
+            }
+
+            var replayed = _transcriptItems[i];
+            if (replayed.Kind != ForgeTranscriptRowKind.QuestionCard ||
+                !string.Equals(replayed.Id, rowId, StringComparison.Ordinal) ||
+                replayed.Question is not { State: ForgeQuestionState.Pending })
+            {
+                continue;
+            }
+
+            replayed.Question = prompt;
+            replayed.QuestionPrompt = prompt.Questions.Count > 0 ? prompt.Questions[0].Question : string.Empty;
+            replayed.SetRefresh(ForgeTranscriptRefreshKind.Question);
+            _questionBindings.Add(new ForgeLiveQuestionBinding
+            {
+                CallId = call.Id,
+                RequestId = string.Empty,
+                Prompt = prompt,
+                SessionId = turn.SessionId,
+                RowIndex = i,
+            });
+            return prompt;
+        }
+
+        SealLiveStage(turn);
+        var questionRow = new ForgeTranscriptItem
+        {
+            Id = rowId,
+            Kind = ForgeTranscriptRowKind.QuestionCard,
+            Seq = messageSeq,
+            Timestamp = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
+            Question = prompt,
+            QuestionPrompt = prompt.Questions.Count > 0 ? prompt.Questions[0].Question : string.Empty,
+            QuestionIsAnswered = false,
+        };
+        questionRow.SetRefresh(ForgeTranscriptRefreshKind.Question);
+        AddTurnRow(turn, questionRow);
+        _questionBindings.Add(new ForgeLiveQuestionBinding
+        {
+            CallId = call.Id,
+            RequestId = string.Empty,
+            Prompt = prompt,
+            SessionId = turn.SessionId,
+            RowIndex = FindRowIndex(turn, questionRow),
+        });
+        return prompt;
     }
 
     private static void FindLiveStepTool(ForgeLiveTurnState turn, string callId, out ForgeLiveStepState? state)
     {
         turn.ToolStepsById.TryGetValue(callId, out state);
+    }
+
+    private ForgeLiveQuestionBinding? FindQuestionBindingByCallId(string callId)
+    {
+        for (var i = 0; i < _questionBindings.Count; i++)
+        {
+            if (string.Equals(_questionBindings[i].CallId, callId, StringComparison.Ordinal))
+            {
+                return _questionBindings[i];
+            }
+        }
+
+        return null;
     }
 
     private static void HandleLiveToolRunning(ForgeLiveTurnState turn, AgentToolRunning running)
@@ -2560,27 +2642,59 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         FindLiveStepTool(turn, finished.Call.Id, out var state);
         if (state is null)
         {
-            var createdItem = new ForgeStepItem
+            // A question card owns its call's transcript row: the result only fills the card's receipt and adds no step.
+            if (!turn.IsSubAgent &&
+                string.Equals(finished.Call.Name, AskUserTool.Name, StringComparison.Ordinal) &&
+                FindQuestionBindingByCallId(finished.Call.Id) is { } askBinding)
             {
-                Id = finished.Call.Id,
-                Family = ForgeTranscriptMapper.InferStepFamily(finished.Call.Name),
-                Title = string.IsNullOrEmpty(finished.Call.Name) ? Loc.Instance["extensions.tool.name"] : finished.Call.Name,
-                TargetSummary = ForgeTranscriptMapper.SummarizeArguments(finished.Call.ArgumentsJson, 160),
-                DurationText = finished.Result.IsError ? SessionStrings.TurnStatusFailed : SessionStrings.TurnStatusCompleted,
-                TextState = finished.Result.IsError ? ForgeStepTextState.Failed : ForgeStepTextState.Completed,
-                IsCompleted = true,
-                HasError = finished.Result.IsError,
-            };
-            state = new ForgeLiveStepState
+                state = new ForgeLiveStepState
+                {
+                    Item = new ForgeStepItem
+                    {
+                        Id = finished.Call.Id,
+                        Family = ForgeTranscriptMapper.InferStepFamily(finished.Call.Name),
+                        Title = finished.Call.Name,
+                        TargetSummary = string.Empty,
+                        DurationText = SessionStrings.TurnStatusCompleted,
+                        TextState = ForgeStepTextState.None,
+                        IsCompleted = true,
+                        ArgumentsText = finished.Call.ArgumentsJson,
+                        NeedsStoreLoad = false,
+                    },
+                    StartedAt = DateTimeOffset.UtcNow,
+                    EndedAt = DateTimeOffset.UtcNow,
+                    IsTool = true,
+                    CallId = finished.Call.Id,
+                    Question = askBinding.Prompt,
+                };
+                turn.ToolStepsById[finished.Call.Id] = state;
+                turn.AllSteps.Add(state);
+                turn.ToolCount++;
+            }
+            else
             {
-                Item = createdItem,
-                StartedAt = DateTimeOffset.UtcNow,
-                EndedAt = DateTimeOffset.UtcNow,
-                IsTool = true,
-                CallId = finished.Call.Id,
-            };
-            turn.ToolStepsById[finished.Call.Id] = state;
-            AddLiveStep(turn, state, forceRefresh: true);
+                var createdItem = new ForgeStepItem
+                {
+                    Id = finished.Call.Id,
+                    Family = ForgeTranscriptMapper.InferStepFamily(finished.Call.Name),
+                    Title = string.IsNullOrEmpty(finished.Call.Name) ? Loc.Instance["extensions.tool.name"] : finished.Call.Name,
+                    TargetSummary = ForgeTranscriptMapper.SummarizeArguments(finished.Call.ArgumentsJson, 160),
+                    DurationText = finished.Result.IsError ? SessionStrings.TurnStatusFailed : SessionStrings.TurnStatusCompleted,
+                    TextState = finished.Result.IsError ? ForgeStepTextState.Failed : ForgeStepTextState.Completed,
+                    IsCompleted = true,
+                    HasError = finished.Result.IsError,
+                };
+                state = new ForgeLiveStepState
+                {
+                    Item = createdItem,
+                    StartedAt = DateTimeOffset.UtcNow,
+                    EndedAt = DateTimeOffset.UtcNow,
+                    IsTool = true,
+                    CallId = finished.Call.Id,
+                };
+                turn.ToolStepsById[finished.Call.Id] = state;
+                AddLiveStep(turn, state, forceRefresh: true);
+            }
         }
 
         turn.StatResultBytes += ResultBytes(finished.Result);
@@ -2650,10 +2764,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             ? ForgeTranscriptMapper.SummarizeArguments(finished.Call.ArgumentsJson, 160)
             : item.TargetSummary;
 
-        if (item.Question is not null)
+        if (state.Question is not null)
         {
-            ApplyQuestionResponse(item.Question, finished.Result);
-            UpdateQuestionRowForPrompt(item.Question);
+            ApplyQuestionResponse(state.Question, finished.Result);
+            UpdateQuestionRowForPrompt(state.Question);
         }
 
         var countedByName = finished.Executed && !string.IsNullOrEmpty(finished.Call.Name);
@@ -2808,7 +2922,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         foreach (var kv in turn.ToolStepsById)
         {
             var state = kv.Value;
-            if (state.Item.ArgumentsSeq == persisted.Seq && state.Item.Question is null && persisted.Seq > 0)
+            if (state.Item.ArgumentsSeq == persisted.Seq && state.Question is null && persisted.Seq > 0)
             {
                 state.Item.ArgumentsText = null;
                 state.Item.NeedsStoreLoad = true;
@@ -2839,7 +2953,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             }
         }
 
-        if (state.Item.Question is null)
+        if (state.Question is null)
         {
             if (IsStepCurrentlyOpenInDrawer(turn, state.Item))
             {
@@ -3467,12 +3581,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             step.EndedAt ??= now;
             item.IsCompleted = true;
             item.IsAwaitingApproval = false;
-            if (!turn.IsSubAgent && item.Question is { State: ForgeQuestionState.Pending } question)
-            {
-                question.MarkCancelled();
-                UpdateQuestionRowForPrompt(question);
-            }
-
             var askUser = string.Equals(item.Title, AskUserTool.Name, StringComparison.Ordinal);
             if (askUser)
             {
@@ -3489,7 +3597,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
             item.HasError = true;
             item.TextState = ForgeStepTextState.None;
-            if (string.IsNullOrEmpty(item.OutputText) && item.Question is null)
+            if (string.IsNullOrEmpty(item.OutputText) && step.Question is null)
             {
                 item.OutputText = Loc.Instance["turn.noToolResult"];
             }
@@ -5098,9 +5206,25 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 {
                     foreach (var step in ownerTurn.AllSteps)
                     {
-                        if (step.Item.Question is not null)
+                        if (step.Question is not null)
                         {
-                            step.Item.Question = queued.Prompt;
+                            step.Question = queued.Prompt;
+                        }
+                    }
+                }
+
+                continue;
+            }
+
+            if (AdoptPendingQuestionRow(queued.RequestId, sessionId, queued.Prompt))
+            {
+                if (_liveTurn is { } adoptedTurn)
+                {
+                    foreach (var step in adoptedTurn.AllSteps)
+                    {
+                        if (step.Question is not null)
+                        {
+                            step.Question = queued.Prompt;
                         }
                     }
                 }
@@ -5214,14 +5338,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             {
                 foreach (var step in ownerTurn.AllSteps)
                 {
-                    if (step.Item.Question is not null)
+                    if (step.Question is not null)
                     {
-                        step.Item.Question = freshPrompt;
+                        step.Question = freshPrompt;
                     }
                 }
             }
         }
-        else if (AdoptReplayedQuestionRow(requestId, sessionId, request, freshPrompt))
+        else if (AdoptPendingQuestionRow(requestId, sessionId, freshPrompt))
         {
         }
         else
@@ -5268,11 +5392,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     /// Adopts the question card the reloaded round already carries for a prompt still waiting for the user, instead of
     /// drawing a second card next to it: the replayed card has no request id yet, so the prompt is rebound to the live one.
     /// </summary>
-    private bool AdoptReplayedQuestionRow(
-        string requestId,
-        string sessionId,
-        UserQuestionRequest request,
-        ForgeQuestionPrompt prompt)
+    private bool AdoptPendingQuestionRow(string requestId, string sessionId, ForgeQuestionPrompt prompt)
     {
         for (var i = 0; i < _transcriptItems.Count; i++)
         {
@@ -5301,7 +5421,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             }
 
             row.Question = prompt;
-            row.QuestionPrompt = request.Questions.Count > 0 ? request.Questions[0].Question : string.Empty;
+            row.QuestionPrompt = prompt.Questions.Count > 0 ? prompt.Questions[0].Question : string.Empty;
             row.QuestionIsAnswered = false;
             row.SetRefresh(ForgeTranscriptRefreshKind.Question);
             _questionBindings.Add(new ForgeLiveQuestionBinding
@@ -9650,7 +9770,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         var thinkingIndex = step.ThinkingBlockIndex;
         var argsSeq = step.ArgumentsSeq;
         var resultSeq = step.ResultSeq;
-        var callId = step.Family == ForgeStepFamily.Thinking || step.Question is not null ? string.Empty : step.Id;
+        var callId = step.Family == ForgeStepFamily.Thinking ? string.Empty : step.Id;
         step.IsStoreLoading = true;
 
         _ = Task.Run(async () =>

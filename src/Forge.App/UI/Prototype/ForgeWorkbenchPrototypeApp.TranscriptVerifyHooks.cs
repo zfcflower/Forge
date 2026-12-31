@@ -6,6 +6,7 @@ using Forge.App.Models;
 using Forge.App.Localization;
 using Forge.App.UI.Controls;
 using Forge.App.UI.Theme;
+using Forge.Core.Agents;
 using Forge.Core.Storage;
 
 namespace Forge.App.UI.Prototype;
@@ -1208,6 +1209,156 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             row.Kind == ForgeTranscriptRowKind.QuestionCard && string.Equals(row.Id, "live_q_" + standaloneId, StringComparison.Ordinal));
 
         return (queuedRow?.Seq ?? -1, standaloneRow?.Seq ?? -1);
+    }
+
+    /// <summary>
+    /// Drives one live <c>ask_user_question</c> call with a thinking stage above it - the question callback first when
+    /// <paramref name="requestFirst"/> is set, the order the UI usually sees (the callback is enqueued straight from the
+    /// tool's thread while the tool-started event travels the backend's event channel) - then answers it and finishes the
+    /// call. Returns what the transcript drew: the question cards, the stages/steps/segments naming the ask tool, the
+    /// card's answer state and the turn header.
+    /// </summary>
+    internal (
+        int Cards,
+        int AskStages,
+        int AskSteps,
+        int AskSegments,
+        long CardSeq,
+        ForgeQuestionState CardState,
+        string AnswerSummary,
+        int ThinkingSteps,
+        int TurnSteps,
+        int TurnStages,
+        int TurnTools)
+        RunLiveAskQuestionForTest(bool requestFirst)
+    {
+        _transcriptItems.Clear();
+        _transcriptRows.Reset(0);
+        _questionBindings.Clear();
+        _queuedQuestions.Clear();
+        _liveTurn = null;
+        _liveSubAgentByIdClearForTest();
+        var model = new ForgeConfiguredModel(
+            "verify",
+            "Verify",
+            "openai-compatible",
+            "http://127.0.0.1:9",
+            "verify-model",
+            "Verify Model",
+            null,
+            null,
+            ThinkingEffort.Off,
+            200_000,
+            true);
+        const string sessionId = "verify-ask-question-session";
+        const string requestId = "verify_ask_request";
+        const string prompt = "Which option?";
+        StartLiveTurn(sessionId, model, "ask prompt", null);
+        HandleLiveAgentEvent(new AgentUserMessagePersisted("root", 101), null);
+        HandleLiveAgentEvent(new AgentAssistantPersisted("root", 102, 0), null);
+        HandleLiveAgentEvent(new AgentThinkingDelta("root", "weigh the options"), null);
+        var args = """{"questions":[{"header":"Interaction","question":"Which option?","options":[{"label":"A","description":"first"},{"label":"B","description":"second"}]}]}""";
+        var call = new ToolCall("call_ask_verify", AskUserTool.Name, args);
+        var question = new UserQuestion(
+            "Interaction",
+            prompt,
+            [new UserQuestionOption("A", "first"), new UserQuestionOption("B", "second")]);
+        var request = new UserQuestionRequest(sessionId, "root", null, [question])
+        {
+            WorkingDirectory = TranscriptWorkspaceRoot,
+            MessageSeq = 102,
+        };
+        RememberNotifiedRequest(_notifiedQuestionRequestIds, _notifiedQuestionOrder, requestId);
+        if (requestFirst)
+        {
+            HandleLiveQuestionRequest(sessionId, request, requestId);
+            HandleLiveAgentEvent(new AgentToolStarted("root", call) { MessageSeq = 102 }, null);
+        }
+        else
+        {
+            HandleLiveAgentEvent(new AgentToolStarted("root", call) { MessageSeq = 102 }, null);
+            HandleLiveQuestionRequest(sessionId, request, requestId);
+        }
+
+        if (FindQuestionBindingByCallId(call.Id) is { } binding)
+        {
+            binding.Prompt.SelectSingle(0);
+            SubmitQuestionBinding(binding);
+        }
+
+        HandleLiveAgentEvent(
+            new AgentToolFinished(
+                "root",
+                call,
+                new ToolResult("User has answered your questions: \"Which option?\"=\"A\". You can now continue with the user's answers in mind.")),
+            null);
+
+        var cards = 0;
+        var askStages = 0;
+        var askSteps = 0;
+        var askSegments = 0;
+        var thinkingSteps = 0;
+        ForgeTranscriptItem? card = null;
+        for (var i = 0; i < _transcriptItems.Count; i++)
+        {
+            var row = _transcriptItems[i];
+            if (row.Kind == ForgeTranscriptRowKind.QuestionCard)
+            {
+                cards++;
+                card ??= row;
+                continue;
+            }
+
+            if (row.Kind != ForgeTranscriptRowKind.TurnProcess || row.Steps is not { } steps)
+            {
+                continue;
+            }
+
+            var namesAsk = false;
+            for (var s = 0; s < steps.Count; s++)
+            {
+                if (string.Equals(steps[s].Title, AskUserTool.Name, StringComparison.Ordinal))
+                {
+                    askSteps++;
+                    namesAsk = true;
+                }
+                else if (steps[s].Family == ForgeStepFamily.Thinking)
+                {
+                    thinkingSteps++;
+                }
+            }
+
+            if (namesAsk)
+            {
+                askStages++;
+            }
+
+            if (row.Segments is { } segments)
+            {
+                for (var g = 0; g < segments.Count; g++)
+                {
+                    var stepIndex = segments[g].StepIndex;
+                    if ((uint)stepIndex < (uint)steps.Count &&
+                        string.Equals(steps[stepIndex].Title, AskUserTool.Name, StringComparison.Ordinal))
+                    {
+                        askSegments++;
+                    }
+                }
+            }
+        }
+
+        return (
+            cards,
+            askStages,
+            askSteps,
+            askSegments,
+            card?.Seq ?? -1,
+            card?.Question?.State ?? ForgeQuestionState.Cancelled,
+            card?.Question?.AnswerSummary ?? string.Empty,
+            thinkingSteps,
+            _liveTurn?.StepCount ?? 0,
+            _liveTurn?.StageCount ?? 0,
+            _liveTurn?.ToolCount ?? 0);
     }
 
     /// <summary>

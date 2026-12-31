@@ -16,6 +16,7 @@ internal sealed class ForgeTurnStepTracker
     private readonly DateTimeOffset _origin;
     private readonly List<TrackedStep> _steps = [];
     private readonly Dictionary<string, TrackedStep> _toolSteps = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _questionCalls = new(StringComparer.Ordinal);
     private readonly HashSet<string> _backgroundCalls = new(StringComparer.Ordinal);
     private TrackedStep? _openThinking;
     private bool _stageOpen;
@@ -220,13 +221,28 @@ internal sealed class ForgeTurnStepTracker
     {
         var call = started.Call;
         var callId = call.Id;
-        if (callId.Length > 0 && _toolSteps.ContainsKey(callId))
+        if (callId.Length > 0 && (_toolSteps.ContainsKey(callId) || _questionCalls.Contains(callId)))
         {
             return;
         }
 
         CloseThinking(TurnStepStatus.Ok, now);
-        if (_textSinceStep || string.Equals(call.Name, AskUserTool.Name, StringComparison.Ordinal))
+        if (IsQuestionCall(call))
+        {
+            // An ask_user_question call is a question card in the transcript, not a step of the timing bar: it ends the
+            // stage above it (the card sits between stages), counts as the round's tool call and records no step, so its
+            // stage number stays free for the card the turn draws next.
+            SealStage();
+            _toolCalls++;
+            if (callId.Length > 0)
+            {
+                _questionCalls.Add(callId);
+            }
+
+            return;
+        }
+
+        if (_textSinceStep)
         {
             SealStage();
         }
@@ -255,6 +271,12 @@ internal sealed class ForgeTurnStepTracker
         if (callId.Length > 0)
         {
             _toolSteps.TryGetValue(callId, out step);
+        }
+
+        if (step is null && callId.Length > 0 && _questionCalls.Contains(callId))
+        {
+            // The question card owns the call's row; there is no step to close.
+            return;
         }
 
         var spillBytes = 0;
@@ -336,6 +358,11 @@ internal sealed class ForgeTurnStepTracker
 
         if (step is null)
         {
+            if (callId.Length > 0 && _questionCalls.Contains(callId))
+            {
+                return;
+            }
+
             SealForNotice();
             return;
         }
@@ -397,6 +424,11 @@ internal sealed class ForgeTurnStepTracker
         _stageOpen = false;
         _textSinceStep = false;
     }
+
+    /// <summary>The calls the transcript draws as a question card instead of a step (the same rule the mapper applies).</summary>
+    private static bool IsQuestionCall(ToolCall call) =>
+        string.Equals(call.Name, AskUserTool.Name, StringComparison.Ordinal) &&
+        ForgeQuestionParser.ParseQuestions(call.ArgumentsJson).Count > 0;
 
     private static int ToMilliseconds(DateTimeOffset at, DateTimeOffset origin)
     {

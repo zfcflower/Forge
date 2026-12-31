@@ -478,6 +478,17 @@ internal static partial class Program
             Expect(liveSplit.StageCount == 2 && liveSplit.BeforeSteps == 1 && liveSplit.AfterSteps == 1 &&
                    liveSplit.BeforeStageIndex == liveSplit.AfterStageIndex && liveSplit.KeepBetween && liveSplit.LiveProcessSealed,
                 "Expected the live multi-step stage card to split at the retain boundary and keep the live stage sealed");
+
+            foreach (var requestFirst in new[] { true, false })
+            {
+                var ask = app.RunLiveAskQuestionForTest(requestFirst);
+                sb.AppendLine(
+                    $"[AskQuestionCard] RequestFirst={requestFirst}, Cards={ask.Cards}, AskStages={ask.AskStages}, AskSteps={ask.AskSteps}, AskSegments={ask.AskSegments}, CardState={ask.CardState}, Steps={ask.TurnSteps}, Stages={ask.TurnStages}, Tools={ask.TurnTools}");
+                Expect(ask.Cards == 1 && ask.AskStages == 0 && ask.AskSteps == 0 && ask.AskSegments == 0 &&
+                       ask.CardSeq == 102 && ask.CardState == ForgeQuestionState.Answered &&
+                       ask.TurnSteps == 1 && ask.TurnStages == 1 && ask.TurnTools == 1,
+                    $"Expected one answered question card and no ask stage, step or timing block [requestFirst={requestFirst}; cards={ask.Cards}; askStages={ask.AskStages}; askSteps={ask.AskSteps}; askSegments={ask.AskSegments}; seq={ask.CardSeq}; state={ask.CardState}; steps={ask.TurnSteps}; stages={ask.TurnStages}; tools={ask.TurnTools}]");
+            }
         }
         catch (Exception ex)
         {
