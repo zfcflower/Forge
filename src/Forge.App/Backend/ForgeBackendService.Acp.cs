@@ -423,6 +423,7 @@ internal sealed partial class ForgeBackendService
             handles = [.. _acpRootHandles.Values, .. _acpSubAgentHandles.Values];
             _acpRootHandles.Clear();
             _acpSubAgentHandles.Clear();
+            _acpSubAgentOwners.Clear();
         }
 
         foreach (var handle in handles)

@@ -84,6 +84,8 @@ internal sealed partial class ForgeBackendService
 
         public AgentHost? Host { get; set; }
 
+        public int ActiveLeases;
+
         public string FocusText { get; set; } = string.Empty;
 
         public string WorktreeKey { get; set; } = string.Empty;
@@ -385,7 +387,7 @@ internal sealed partial class ForgeBackendService
             LiveRunsChanged = () => SessionLiveWorkSettled?.Invoke(sessionId),
             SessionEvents = ev =>
             {
-                ObserveSubAgentEvent(ev);
+                ObserveSubAgentEvent(sessionId, ev);
                 if (_sessionEventCallbacks.TryGetValue(sessionId, out var callback))
                 {
                     callback(ev);

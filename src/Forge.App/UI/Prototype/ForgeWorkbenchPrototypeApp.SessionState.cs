@@ -108,7 +108,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         public readonly List<object> Entries = [];
         public PendingBackendDelta? LastDelta;
         public int TotalDeltaChars;
-        public int TotalEventBytes;
+        public long TotalEventBytes;
         public bool Overflowed;
     }
 
@@ -984,7 +984,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         buffer.Entries.RemoveAt(index);
     }
 
-    private static int EstimateBufferedEntryBytes(object entry)
+    private static long EstimateBufferedEntryBytes(object entry)
     {
         if (entry is not StampedAgentEvent stamped)
         {
@@ -993,28 +993,28 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         return stamped.Event switch
         {
-            AgentToolStarted started => (started.Call.ArgumentsJson?.Length ?? 0) * 2,
+            AgentToolStarted started => (long)(started.Call.ArgumentsJson?.Length ?? 0) * 2,
             AgentToolFinished finished => ResultPayloadBytes(finished.Result),
             AgentToolResultAmended amended => ResultPayloadBytes(amended.Result),
-            AgentCompactionEnded ended => ((ended.Text?.Length ?? 0) + (ended.NativeJson?.Length ?? 0)) * 2,
-            AgentNotice notice => (notice.Text?.Length ?? 0) * 2,
-            AgentTextDelta text => text.Text.Length * 2,
-            AgentThinkingDelta thinking => thinking.Text.Length * 2,
-            _ => 64,
+            AgentCompactionEnded ended => (long)((ended.Text?.Length ?? 0) + (ended.NativeJson?.Length ?? 0)) * 2,
+            AgentNotice notice => (long)(notice.Text?.Length ?? 0) * 2,
+            AgentTextDelta text => (long)text.Text.Length * 2,
+            AgentThinkingDelta thinking => (long)thinking.Text.Length * 2,
+            _ => 64L,
         };
     }
 
-    private static int ResultPayloadBytes(ToolResult result)
+    private static long ResultPayloadBytes(ToolResult result)
     {
-        var bytes = (result.Content?.Length ?? 0) * 2;
+        long bytes = (long)(result.Content?.Length ?? 0) * 2;
         var blocks = result.Blocks;
         for (var i = 0; i < blocks.Count; i++)
         {
             bytes += blocks[i] switch
             {
-                ImageBlock img => img.Data.Length * 2,
-                FileBlock file => file.Data.Length * 2,
-                _ => 0,
+                ImageBlock img => (long)img.Data.Length * 2,
+                FileBlock file => (long)file.Data.Length * 2,
+                _ => 0L,
             };
         }
 
@@ -1022,7 +1022,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     }
 
     private static bool IsCriticalSessionEvent(object entry) =>
-        entry is BufferedTurnTerminal or BufferedTurnStart
+        entry is BufferedTurnTerminal
         || entry is StampedAgentEvent { Event: AgentTurnCompleted or AgentApprovalDenied or AgentQuotaExhausted };
 
     private bool TryBufferInactiveSessionEntry(string? sessionId, object entry)
@@ -1086,7 +1086,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return;
         }
 
-        if (buffer.Overflowed && _activeLiveSession is { } overflowActive)
+        if (buffer.Overflowed && _activeLiveSession is { } overflowActive &&
+            string.Equals(overflowActive.Id, sessionId, StringComparison.Ordinal))
         {
             // Only apply critical turn-start/terminal events when overflowed; skip replaying truncated deltas and tool
             // payloads because the full reload from SQLite immediately discards them.

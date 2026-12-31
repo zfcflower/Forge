@@ -748,7 +748,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    internal (bool Overflowed, int EntryCount, int TotalEventBytes, bool ParkedStateKept)
+    internal (bool Overflowed, int EntryCount, long TotalEventBytes, bool ParkedStateKept)
         ExerciseParkedBufferOverflowForTest(ForgeConfiguredModel model, string workspaceDir)
     {
         var parked = new SessionInfo("parked-overflow", workspaceDir, "Parked", FixedMemoryTestTimestamp);

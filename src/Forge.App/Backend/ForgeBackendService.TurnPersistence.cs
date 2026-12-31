@@ -13,9 +13,13 @@ internal sealed partial class ForgeBackendService
     private readonly Lock _turnMetricWriteLock = new();
     private Task _turnMetricWriteTail = Task.CompletedTask;
 
+    private long _subAgentMetricFinishSeq;
+
     private sealed class SubAgentMetricState
     {
+        public required string ParentSessionId { get; set; }
         public required string ChildSessionId { get; set; }
+        public long FinishedOrder { get; set; }
         public string? ProviderId { get; set; }
         public string? Model { get; set; }
         public ThinkingEffort? Effort { get; set; }
@@ -44,12 +48,12 @@ internal sealed partial class ForgeBackendService
     /// Feeds one child turn into the same metrics table the root uses. A sub-agent is an ordinary session with its
     /// own rows, so replaying its transcript reads elapsed, rate, status and model from the same divider fallback.
     /// </summary>
-    private void ObserveSubAgentEvent(AgentEvent ev)
+    private void ObserveSubAgentEvent(string parentSessionId, AgentEvent ev)
     {
         switch (ev)
         {
             case AgentSubAgentStarted started:
-                ObserveSubAgentStarted(started);
+                ObserveSubAgentStarted(parentSessionId, started);
                 return;
             case AgentTurnCompleted completed when completed.AgentId != "root":
                 ObserveSubAgentCompleted(completed);
@@ -73,7 +77,7 @@ internal sealed partial class ForgeBackendService
         }
     }
 
-    private void ObserveSubAgentStarted(AgentSubAgentStarted started)
+    private void ObserveSubAgentStarted(string parentSessionId, AgentSubAgentStarted started)
     {
         if (string.IsNullOrEmpty(started.ChildId) || string.IsNullOrEmpty(started.ChildSessionId))
         {
@@ -85,8 +89,16 @@ internal sealed partial class ForgeBackendService
             if (!_subAgentMetricStates.TryGetValue(started.ChildId, out var state) ||
                 !string.Equals(state.ChildSessionId, started.ChildSessionId, StringComparison.Ordinal))
             {
-                state = new SubAgentMetricState { ChildSessionId = started.ChildSessionId };
+                state = new SubAgentMetricState
+                {
+                    ParentSessionId = parentSessionId,
+                    ChildSessionId = started.ChildSessionId,
+                };
                 _subAgentMetricStates[started.ChildId] = state;
+            }
+            else if (!string.IsNullOrEmpty(parentSessionId))
+            {
+                state.ParentSessionId = parentSessionId;
             }
 
             state.ProviderId = string.IsNullOrWhiteSpace(started.ProviderId) ? state.ProviderId : started.ProviderId;
@@ -192,6 +204,7 @@ internal sealed partial class ForgeBackendService
                 state.CompletedThisRun = false;
                 state.ReportedThisRun = TokenUsage.Empty;
                 state.Tracker = null;
+                state.FinishedOrder = ++_subAgentMetricFinishSeq;
                 TrimFinishedSubAgentMetricStatesLocked();
                 return;
             }
@@ -212,6 +225,7 @@ internal sealed partial class ForgeBackendService
 
             var summary = tracker.Finish(endedAt, startedAt);
             state.Tracker = null;
+            state.FinishedOrder = ++_subAgentMetricFinishSeq;
             state.CompletedThisRun = false;
 
             var sessionId = state.ChildSessionId;
@@ -281,6 +295,11 @@ internal sealed partial class ForgeBackendService
         }
     }
 
+    private bool IsSubAgentPooled(string parentSessionId, string agentId) =>
+        !string.IsNullOrEmpty(parentSessionId)
+        && _hostBySession.TryGetValue(parentSessionId, out var host)
+        && host.IsSubAgentResumable(agentId);
+
     private void TrimFinishedSubAgentMetricStatesLocked()
     {
         if (_subAgentMetricStates.Count <= 64)
@@ -288,26 +307,25 @@ internal sealed partial class ForgeBackendService
             return;
         }
 
-        List<string>? remove = null;
-        var toRemove = _subAgentMetricStates.Count - 64;
+        List<(string AgentId, long FinishedOrder)>? evictable = null;
         foreach (var pair in _subAgentMetricStates)
         {
-            if (pair.Value.Tracker is null)
+            if (pair.Value.Tracker is null && !IsSubAgentPooled(pair.Value.ParentSessionId, pair.Key))
             {
-                (remove ??= []).Add(pair.Key);
-                if (remove.Count >= toRemove)
-                {
-                    break;
-                }
+                (evictable ??= []).Add((pair.Key, pair.Value.FinishedOrder));
             }
         }
 
-        if (remove is not null)
+        if (evictable is null)
         {
-            for (var i = 0; i < remove.Count; i++)
-            {
-                _subAgentMetricStates.Remove(remove[i]);
-            }
+            return;
+        }
+
+        evictable.Sort(static (a, b) => a.FinishedOrder.CompareTo(b.FinishedOrder));
+        var toRemove = Math.Min(_subAgentMetricStates.Count - 64, evictable.Count);
+        for (var i = 0; i < toRemove; i++)
+        {
+            _subAgentMetricStates.Remove(evictable[i].AgentId);
         }
     }
 
@@ -323,8 +341,8 @@ internal sealed partial class ForgeBackendService
             List<string>? remove = null;
             foreach (var pair in _subAgentMetricStates)
             {
-                if (string.Equals(pair.Value.ChildSessionId, sessionId, StringComparison.Ordinal)
-                    || pair.Value.Tracker is null)
+                if (string.Equals(pair.Value.ParentSessionId, sessionId, StringComparison.Ordinal)
+                    || string.Equals(pair.Value.ChildSessionId, sessionId, StringComparison.Ordinal))
                 {
                     (remove ??= []).Add(pair.Key);
                 }

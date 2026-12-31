@@ -689,6 +689,29 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         }
     }
 
+    private readonly Lock _sessionHostLifecycleLock = new();
+
+    private readonly struct SessionHostLease(ForgeBackendService owner, ForgeHostSurface? surface, AgentHost host) : IDisposable
+    {
+        public AgentHost Host => host;
+
+        public void Dispose()
+        {
+            if (surface is null)
+            {
+                return;
+            }
+
+            lock (owner._sessionHostLifecycleLock)
+            {
+                if (surface.ActiveLeases > 0)
+                {
+                    surface.ActiveLeases--;
+                }
+            }
+        }
+    }
+
     public void TrimIdleHosts(string? activeSessionId)
     {
         foreach (var pair in _hostBySession)
@@ -697,7 +720,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             var host = pair.Value;
             if (!IsSessionOpenInUi(sessionId) && !HasLiveWork(sessionId))
             {
-                DisposeSessionHosts(sessionId);
+                TryDisposeIdleSessionHosts(sessionId);
             }
             else
             {
@@ -707,43 +730,76 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         }
     }
 
-    private AgentHost GetOrCreateSessionHost(
+    private SessionHostLease AcquireSessionHostLease(
         string sessionId,
         string hostKey,
         ForgeConfiguredModel model,
         string workspaceDir,
         bool gitEnabled)
     {
-        _hostModels[hostKey] = model;
-        var host = _hostByKey.GetOrAdd(hostKey, _ => BuildAgentHost(hostKey, model, workspaceDir, sessionId, gitEnabled));
-        var prefix = sessionId + "|";
-        foreach (var key in _hostByKey.Keys)
+        while (true)
         {
-            if (string.Equals(key, hostKey, StringComparison.Ordinal) || !key.StartsWith(prefix, StringComparison.Ordinal))
+            _hostModels[hostKey] = model;
+            var candidate = _hostByKey.GetOrAdd(hostKey, _ => BuildAgentHost(hostKey, model, workspaceDir, sessionId, gitEnabled));
+            List<AgentHost>? toDispose = null;
+            ForgeHostSurface? surface;
+            lock (_sessionHostLifecycleLock)
             {
-                continue;
+                if (!_hostByKey.TryGetValue(hostKey, out var current) || !ReferenceEquals(current, candidate))
+                {
+                    continue;
+                }
+
+                surface = SurfaceOf(candidate);
+                if (surface is not null)
+                {
+                    surface.ActiveLeases++;
+                }
+
+                var prefix = sessionId + "|";
+                foreach (var key in _hostByKey.Keys)
+                {
+                    if (string.Equals(key, hostKey, StringComparison.Ordinal) || !key.StartsWith(prefix, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    if (_hostByKey.TryGetValue(key, out var other)
+                        && !ReferenceEquals(other, candidate)
+                        && !other.HasLiveSubAgents
+                        && (SurfaceOf(other)?.ActiveLeases ?? 0) == 0
+                        && _hostByKey.TryRemove(key, out var removed))
+                    {
+                        (toDispose ??= []).Add(removed);
+                        _hostModels.TryRemove(key, out _);
+                    }
+                }
+
+                if (_hostBySession.TryGetValue(sessionId, out var previous) && !ReferenceEquals(previous, candidate))
+                {
+                    _rootBySession.TryRemove(sessionId, out _);
+                    if (!previous.HasLiveSubAgents
+                        && (SurfaceOf(previous)?.ActiveLeases ?? 0) == 0
+                        && (toDispose is null || !toDispose.Contains(previous)))
+                    {
+                        (toDispose ??= []).Add(previous);
+                    }
+                }
+
+                _hostBySession[sessionId] = candidate;
             }
 
-            if (_hostByKey.TryGetValue(key, out var other)
-                && !ReferenceEquals(other, host)
-                && !other.HasLiveSubAgents
-                && _hostByKey.TryRemove(key, out var removed))
+            if (toDispose is not null)
             {
-                ReleaseHostSurface(sessionId, removed);
-                removed.Dispose();
-                _hostModels.TryRemove(key, out _);
+                for (var i = 0; i < toDispose.Count; i++)
+                {
+                    ReleaseHostSurface(sessionId, toDispose[i]);
+                    toDispose[i].Dispose();
+                }
             }
-        }
 
-        if (_hostBySession.TryGetValue(sessionId, out var previous)
-            && !ReferenceEquals(previous, host)
-            && !previous.HasLiveSubAgents)
-        {
-            ReleaseHostSurface(sessionId, previous);
-            previous.Dispose();
+            return new SessionHostLease(this, surface, candidate);
         }
-
-        return host;
     }
 
     private static bool SameRootDefinition(AgentDefinition a, AgentDefinition b) =>
@@ -4359,10 +4415,10 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             var hostKey = session.Id + "|" + model.ProviderId + "|" + model.ModelId + "|" + workspaceDir;
             var gitEnabled = !await IsGeneralWorkspaceAsync(workspaceDir, turnCts.Token).ConfigureAwait(false);
             await WaitForPluginCatalogAsync(turnCts.Token).ConfigureAwait(false);
-            AgentHost host;
+            SessionHostLease hostLease;
             try
             {
-                host = GetOrCreateSessionHost(session.Id, hostKey, model, workspaceDir, gitEnabled);
+                hostLease = AcquireSessionHostLease(session.Id, hostKey, model, workspaceDir, gitEnabled);
             }
             catch
             {
@@ -4374,6 +4430,9 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
 
                 throw;
             }
+
+            using var activeHostLease = hostLease;
+            var host = activeHostLease.Host;
 
             CompletePromptReload(session.Id, replacedHost, host);
             _hostBySession[session.Id] = host;
@@ -4433,7 +4492,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                     await foreach (var ev in host.RunAsync(root, userMessage, turnCts.Token).ConfigureAwait(false))
                     {
                         _sessionActivity.Note(session.Id, ev);
-                        ObserveSubAgentEvent(ev);
+                        ObserveSubAgentEvent(session.Id, ev);
                         if (string.Equals(ev.AgentId, "root", StringComparison.Ordinal))
                         {
                             rootTracker.Observe(ev);
@@ -4615,10 +4674,10 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             var replacedHost = ApplyPendingPromptReload(session.Id);
             var hostKey = session.Id + "|" + model.ProviderId + "|" + model.ModelId + "|" + workspaceDir;
             var gitEnabled = !await IsGeneralWorkspaceAsync(workspaceDir, externalCt).ConfigureAwait(false);
-            AgentHost host;
+            SessionHostLease hostLease;
             try
             {
-                host = GetOrCreateSessionHost(session.Id, hostKey, model, workspaceDir, gitEnabled);
+                hostLease = AcquireSessionHostLease(session.Id, hostKey, model, workspaceDir, gitEnabled);
             }
             catch
             {
@@ -4630,6 +4689,9 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
 
                 throw;
             }
+
+            using var activeHostLease = hostLease;
+            var host = activeHostLease.Host;
 
             scoutHost = host;
             CompletePromptReload(session.Id, replacedHost, host);
@@ -4665,7 +4727,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                     task,
                     new ActionEventSink(ev =>
                     {
-                        ObserveSubAgentEvent(ev);
+                        ObserveSubAgentEvent(session.Id, ev);
                         onEvent(ev);
                         var forwarded = ev is AgentSubAgentStarted started
                             && string.Equals(started.AgentId, "root", StringComparison.Ordinal)
@@ -4827,11 +4889,11 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             var workspaceDir = ResolveSessionWorkingDirectory(session);
             var replacedHost = ApplyPendingPromptReload(session.Id);
             var hostKey = session.Id + "|" + model.ProviderId + "|" + model.ModelId + "|" + workspaceDir;
-            AgentHost host;
+            SessionHostLease hostLease;
             try
             {
                 var gitEnabled = !await IsGeneralWorkspaceAsync(workspaceDir, ct).ConfigureAwait(false);
-                host = GetOrCreateSessionHost(session.Id, hostKey, model, workspaceDir, gitEnabled);
+                hostLease = AcquireSessionHostLease(session.Id, hostKey, model, workspaceDir, gitEnabled);
             }
             catch
             {
@@ -4843,6 +4905,9 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
 
                 throw;
             }
+
+            using var activeHostLease = hostLease;
+            var host = activeHostLease.Host;
 
             CompletePromptReload(session.Id, replacedHost, host);
             _hostBySession[session.Id] = host;
@@ -5098,9 +5163,17 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
     internal WeakReference AcquireSessionHostForTest(string sessionId, ForgeConfiguredModel model, string workspaceDir)
     {
         var key = $"{sessionId}|{model.ProviderId}|{model.ModelId}|{workspaceDir}";
-        var host = GetOrCreateSessionHost(sessionId, key, model, workspaceDir, false);
-        return new WeakReference(host);
+        using var lease = AcquireSessionHostLease(sessionId, key, model, workspaceDir, false);
+        return new WeakReference(lease.Host);
     }
+
+    internal IDisposable LeaseSessionHostForTest(string sessionId, ForgeConfiguredModel model, string workspaceDir)
+    {
+        var key = $"{sessionId}|{model.ProviderId}|{model.ModelId}|{workspaceDir}";
+        return AcquireSessionHostLease(sessionId, key, model, workspaceDir, false);
+    }
+
+    internal bool IsToolRouterRegisteredForTest(string sessionId) => _toolRouter.ContainsSession(sessionId);
 
     internal int CachedHostCountForTest => _hostByKey.Count;
 

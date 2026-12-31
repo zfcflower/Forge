@@ -140,6 +140,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private string _composerSubAgentCountText = "0";
     private string _composerSubAgentAccessibleName = Loc.Instance["subagent.toggleName"];
     private ImageSource? _composerImagePreview;
+    private long _composerImagePreviewVersion;
+    private long _composerDraftRestoreVersion;
     private string _composerImagePreviewCaption = string.Empty;
     private bool _isComposerImagePreviewOpen;
 
@@ -1105,6 +1107,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             try
             {
                 var source = ImageSource.FromEncoded(Convert.FromBase64String(image.Data));
+                _composerImagePreviewVersion++;
                 _composerImagePreview?.Dispose();
                 _composerImagePreview = source;
                 _composerImagePreviewCaption = string.IsNullOrWhiteSpace(image.Name) ? name : image.Name;

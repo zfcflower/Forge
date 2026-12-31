@@ -336,36 +336,79 @@ internal sealed partial class ForgeBackendService
         return (purged, warning, null);
     }
 
-    internal void ReleaseIdleSessionHost(string sessionId)
+    internal void ReleaseIdleSessionHost(string sessionId) => TryDisposeIdleSessionHosts(sessionId);
+
+    private bool TryDisposeIdleSessionHosts(string sessionId)
     {
-        if (string.IsNullOrEmpty(sessionId) || IsSessionOpenInUi(sessionId) || HasLiveWork(sessionId))
+        if (string.IsNullOrEmpty(sessionId))
         {
-            return;
+            return false;
         }
 
-        DisposeSessionHosts(sessionId);
+        List<AgentHost> hosts = [];
+        var prefix = sessionId + "|";
+        lock (_sessionHostLifecycleLock)
+        {
+            if (IsSessionOpenInUi(sessionId) || HasLiveWork(sessionId))
+            {
+                return false;
+            }
+
+            foreach (var key in _hostByKey.Keys)
+            {
+                if (!key.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (_hostByKey.TryGetValue(key, out var candidate)
+                    && (candidate.HasLiveSubAgents || (SurfaceOf(candidate)?.ActiveLeases ?? 0) > 0))
+                {
+                    return false;
+                }
+            }
+
+            if (_hostBySession.TryGetValue(sessionId, out var sessionHost)
+                && (sessionHost.HasLiveSubAgents || (SurfaceOf(sessionHost)?.ActiveLeases ?? 0) > 0))
+            {
+                return false;
+            }
+
+            DetachSessionHostsLocked(sessionId, hosts);
+        }
+
+        FinalizeDisposedSessionHosts(sessionId, hosts);
+        return true;
     }
 
     private void DisposeSessionHosts(string sessionId)
+    {
+        List<AgentHost> hosts = [];
+        lock (_sessionHostLifecycleLock)
+        {
+            DetachSessionHostsLocked(sessionId, hosts);
+        }
+
+        FinalizeDisposedSessionHosts(sessionId, hosts);
+    }
+
+    private void DetachSessionHostsLocked(string sessionId, List<AgentHost> hosts)
     {
         var prefix = sessionId + "|";
         foreach (var key in _hostByKey.Keys)
         {
             if (key.StartsWith(prefix, StringComparison.Ordinal) && _hostByKey.TryRemove(key, out var host))
             {
-                ReleaseHostSurface(sessionId, host);
-                host.CloseBackgroundChildren("the session is closing");
-                host.Dispose();
+                if (!hosts.Contains(host))
+                {
+                    hosts.Add(host);
+                }
             }
         }
 
-        // A host the cache dropped on a prompt or provider reload is still this session's live one until it is released
-        // here: this is the last reference to it, so the release takes it too.
-        if (_hostBySession.TryRemove(sessionId, out var live))
+        if (_hostBySession.TryRemove(sessionId, out var live) && !hosts.Contains(live))
         {
-            ReleaseHostSurface(sessionId, live);
-            live.CloseBackgroundChildren("the session is closing");
-            live.Dispose();
+            hosts.Add(live);
         }
 
         foreach (var key in _hostModels.Keys)
@@ -376,9 +419,21 @@ internal sealed partial class ForgeBackendService
             }
         }
 
+        _rootBySession.TryRemove(sessionId, out _);
+    }
+
+    private void FinalizeDisposedSessionHosts(string sessionId, List<AgentHost> hosts)
+    {
+        for (var i = 0; i < hosts.Count; i++)
+        {
+            var host = hosts[i];
+            ReleaseHostSurface(sessionId, host);
+            host.CloseBackgroundChildren("the session is closing");
+            host.Dispose();
+        }
+
         ReleaseAcpHandlesForSession(sessionId);
         PruneSubAgentMetricStates(sessionId);
-        _rootBySession.TryRemove(sessionId, out _);
         _sessionEventCallbacks.TryRemove(sessionId, out _);
         _pendingDeliveries.TryRemove(new KeyValuePair<string, int>(sessionId, 0));
         StopPromptWatcher(sessionId);

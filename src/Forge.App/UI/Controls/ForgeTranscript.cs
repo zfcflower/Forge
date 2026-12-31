@@ -193,7 +193,11 @@ public sealed class ForgeStepItem
         {
             OutputText = null;
             DetailText = null;
-            InnerCalls = null;
+            if (ScriptReport is { HasBlocks: true })
+            {
+                InnerCalls = null;
+            }
+
             ScriptReport = null;
             ScriptReportSource = null;
             DrawnOutputLanguage = null;

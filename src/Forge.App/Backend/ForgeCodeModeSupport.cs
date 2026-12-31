@@ -226,6 +226,9 @@ internal sealed class ForgeSessionToolRouter
     public void Unregister(string sessionId, IForgeSessionToolScope scope) =>
         _scopes.TryRemove(new KeyValuePair<string, IForgeSessionToolScope>(sessionId, scope));
 
+    public bool ContainsSession(string sessionId) =>
+        !string.IsNullOrWhiteSpace(sessionId) && _scopes.ContainsKey(sessionId);
+
     public ITool? Resolve(string sessionId, string toolName) =>
         !string.IsNullOrWhiteSpace(sessionId)
         && !string.IsNullOrEmpty(toolName)

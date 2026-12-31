@@ -263,6 +263,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private void DisposeComposerParity()
     {
         FlushComposerDraftsOnDispose();
+        _composerImagePreviewVersion++;
         _composerImagePreview?.Dispose();
         _composerImagePreview = null;
     }
@@ -1494,6 +1495,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private void CloseComposerImagePreview()
     {
         _isComposerImagePreviewOpen = false;
+        _composerImagePreviewVersion++;
         _composerImagePreview?.Dispose();
         _composerImagePreview = null;
         _composerImagePreviewCaption = string.Empty;

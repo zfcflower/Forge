@@ -2462,11 +2462,24 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         state.Item.ResultSeq = persisted.Seq;
+        if (persisted.Seq > 0 && state.Item.Images is { Count: > 0 } images)
+        {
+            for (var i = 0; i < images.Count; i++)
+            {
+                images[i].MessageSeq = persisted.Seq;
+                images[i].ToolCallId = persisted.CallId;
+            }
+        }
+
         if (state.Item.Question is null)
         {
             if (IsStepCurrentlyOpenInDrawer(turn, state.Item))
             {
-                state.Item.NeedsStoreLoad = false;
+                if ((state.Item.ArgumentsSeq <= 0 || state.Item.ArgumentsText is not null)
+                    && (state.Item.ResultSeq <= 0 || state.Item.OutputText is not null))
+                {
+                    state.Item.NeedsStoreLoad = false;
+                }
             }
             else
             {
@@ -2638,20 +2651,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             if (turn.ActiveCompactionRowIndex < owner.Items.Count)
             {
-                var row = owner.Items[turn.ActiveCompactionRowIndex];
-                if (row.IsCompactionExpanded)
-                {
-                    row.CompactionStreamingText = turn.CompactionBuffer.ToString();
-                }
+                owner.Items[turn.ActiveCompactionRowIndex].CompactionStreamingText = turn.CompactionBuffer.ToString();
             }
         }
         else if (turn.ActiveCompactionRowIndex < _transcriptItems.Count)
         {
-            var row = _transcriptItems[turn.ActiveCompactionRowIndex];
-            if (row.IsCompactionExpanded)
-            {
-                row.CompactionStreamingText = turn.CompactionBuffer.ToString();
-            }
+            _transcriptItems[turn.ActiveCompactionRowIndex].CompactionStreamingText = turn.CompactionBuffer.ToString();
         }
     }
 
@@ -5129,10 +5134,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         _lastStandaloneCompactionTick = nowTick;
-        if (row.IsCompactionExpanded)
-        {
-            row.CompactionStreamingText = _standaloneCompactionBuffer.ToString();
-        }
+        row.CompactionStreamingText = _standaloneCompactionBuffer.ToString();
     }
 
     private void HandleStandaloneCompactionEvent(AgentEvent ev)
@@ -5670,6 +5672,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private void RestorePromptDraftToComposer(ForgeTranscriptItem item)
     {
+        var restoreVersion = ++_composerDraftRestoreVersion;
         _composerRestoringDraft = true;
         try
         {
@@ -5766,8 +5769,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
                         EnqueueUiUpdate(() =>
                         {
-                            if (!string.Equals(_activeLiveSession?.Id, sessionId, StringComparison.Ordinal)
-                                || !string.Equals(_composerEditor.Value, expectedText, StringComparison.Ordinal))
+                            if (restoreVersion != _composerDraftRestoreVersion
+                                || !string.Equals(_activeLiveSession?.Id, sessionId, StringComparison.Ordinal)
+                                || !string.Equals(_composerEditor.Value, expectedText, StringComparison.Ordinal)
+                                || _attachments.Count > 0)
                             {
                                 DisposeAttachmentThumbnails(imageViews);
                                 return;
@@ -7315,6 +7320,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         var seq = attachment.MessageSeq;
         var blockIndex = attachment.BlockIndex;
         var callId = attachment.ToolCallId;
+        var fromFloating = IsFloatingConversationTab(sessionId);
         var loadGen = Interlocked.Read(ref _sessionLoadGeneration);
         _ = Task.Run(async () =>
         {
@@ -7328,7 +7334,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     decoded = CushtyUI.Imaging.ImageSource.FromEncoded(Convert.FromBase64String(imageBlock.Data));
                 }
             }
-            catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 ForgeLog.Warn("transcript.attachment", $"无法重新加载图片附件 '{attachment.Name}': {ex.Message}", ex);
                 decoded?.Dispose();
@@ -7338,15 +7344,30 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             EnqueueUiUpdate(() =>
             {
                 attachment.ImageReloadInFlight = false;
-                if (loadGen != Interlocked.Read(ref _sessionLoadGeneration)
-                    || !string.Equals(_activeLiveSession?.Id, sessionId, StringComparison.Ordinal))
+                var activeMatch = string.Equals(_activeLiveSession?.Id, sessionId, StringComparison.Ordinal)
+                    && loadGen == Interlocked.Read(ref _sessionLoadGeneration);
+                var floatingMatch = fromFloating
+                    && IsFloatingConversationTab(sessionId)
+                    && _sessionUiStates.ContainsKey(sessionId);
+                if (!activeMatch && !floatingMatch)
                 {
                     decoded?.Dispose();
                     return;
                 }
 
                 attachment.SetLoadedImage(decoded);
-                Invalidate();
+                if (decoded is not null)
+                {
+                    if (activeMatch)
+                    {
+                        Invalidate();
+                    }
+
+                    if (floatingMatch)
+                    {
+                        InvalidateFloatingConversationWindow(sessionId);
+                    }
+                }
             });
         });
     }
@@ -7427,6 +7448,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     return;
                 }
 
+                var previewVersion = ++_composerImagePreviewVersion;
+                var loadGen = Interlocked.Read(ref _sessionLoadGeneration);
                 _ = Task.Run(async () =>
                 {
                     CushtyUI.Imaging.ImageSource? loaded = null;
@@ -7440,7 +7463,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                             loaded = CushtyUI.Imaging.ImageSource.FromEncoded(Convert.FromBase64String(imageBlock.Data));
                         }
                     }
-                    catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
                     {
                         error = ex.Message;
                         loaded?.Dispose();
@@ -7449,8 +7472,17 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
                     EnqueueUiUpdate(() =>
                     {
+                        if (previewVersion != _composerImagePreviewVersion
+                            || loadGen != Interlocked.Read(ref _sessionLoadGeneration)
+                            || !string.Equals(_activeLiveSession?.Id, sessionId, StringComparison.Ordinal))
+                        {
+                            loaded?.Dispose();
+                            return;
+                        }
+
                         if (loaded is not null)
                         {
+                            _composerImagePreviewVersion++;
                             _composerImagePreview?.Dispose();
                             _composerImagePreview = loaded;
                             _composerImagePreviewCaption = attachment.Name;
@@ -7479,6 +7511,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
                 if (source is not null)
                 {
+                    _composerImagePreviewVersion++;
                     _composerImagePreview?.Dispose();
                     _composerImagePreview = source;
                     _composerImagePreviewCaption = attachment.Name;
@@ -8640,6 +8673,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         try
         {
             var source = CushtyUI.Imaging.ImageSource.Load(fullPath);
+            _composerImagePreviewVersion++;
             _composerImagePreview?.Dispose();
             _composerImagePreview = source;
             _composerImagePreviewCaption = Path.GetFileName(fullPath);

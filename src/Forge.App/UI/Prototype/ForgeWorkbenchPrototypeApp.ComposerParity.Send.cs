@@ -116,6 +116,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         _attachmentError = null;
+        for (var j = imageIndex; j < imageViews.Count; j++)
+        {
+            imageViews[j].Thumbnail?.Dispose();
+        }
+
         RefreshComposerAttachmentGate();
     }
 
@@ -422,6 +427,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private IReadOnlyList<ContentBlock> TakeComposerAttachments(bool keepThumbnails)
     {
+        _composerDraftRestoreVersion++;
         if (_attachments.Count == 0)
         {
             return [];
@@ -460,6 +466,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         _attachments.Clear();
         _attachmentError = null;
+        for (var j = imageIndex; j < imageViews.Count; j++)
+        {
+            imageViews[j].Thumbnail?.Dispose();
+        }
+
         RefreshComposerAttachmentGate();
         return taken;
     }
@@ -552,6 +563,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         views.AddRange(orderedViews);
         _attachments.Clear();
         _attachmentError = null;
+        for (var j = imageIndex; j < imageViews.Count; j++)
+        {
+            imageViews[j].Thumbnail?.Dispose();
+        }
+
         RefreshComposerAttachmentGate();
         EndComposerSlotSession(finalized);
         ClearComposerEditorAfterTake();
@@ -1298,6 +1314,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                         Bytes: textBytes));
                     break;
             }
+        }
+
+        for (var j = imageIndex; j < imageViews.Count; j++)
+        {
+            imageViews[j].Thumbnail?.Dispose();
         }
 
         RefreshComposerAttachmentGate();

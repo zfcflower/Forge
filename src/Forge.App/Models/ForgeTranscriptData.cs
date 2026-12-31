@@ -24,14 +24,15 @@ public sealed class ForgeMessageAttachment
     public string? LocalPath { get; init; }
     public string? Base64Data { get; set; }
     public ContentBlock? SourceBlock { get; set; }
-    public long MessageSeq { get; init; }
+    public long MessageSeq { get; set; }
     public int BlockIndex { get; init; } = -1;
-    public string? ToolCallId { get; init; }
+    public string? ToolCallId { get; set; }
     internal bool ImageReloadInFlight { get; set; }
 
     public bool NeedsImageReload =>
         IsImage
         && _image is null
+        && !_imageTried
         && string.IsNullOrEmpty(Base64Data)
         && (string.IsNullOrEmpty(LocalPath) || !File.Exists(LocalPath))
         && MessageSeq > 0;
@@ -126,6 +127,7 @@ public sealed class ForgeMessageAttachment
         if (MessageSeq > 0 || (!string.IsNullOrEmpty(LocalPath) && File.Exists(LocalPath)))
         {
             Base64Data = null;
+            SourceBlock = null;
         }
     }
 }
