@@ -289,6 +289,10 @@ public sealed class AgentInstance
         return (read.Usage, read.Stream);
     }
 
+    /// <summary>Resets cumulative usage and streaming elapsed counters when reusing a root instance for a new turn, so the next turn's usage is measured from zero.</summary>
+    public void ResetCounters() =>
+        Interlocked.Exchange(ref counters, new Counters(TokenUsage.Empty, TimeSpan.Zero));
+
     /// <summary>Prompt-cache bookkeeping of this instance (routing key, last fingerprint, first-request report); loop-owned.</summary>
     internal PromptCacheState CacheState { get; } = new();
 
