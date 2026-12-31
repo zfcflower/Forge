@@ -351,6 +351,14 @@ internal static partial class Program
                 sb.AppendLine("  - " + liveSelfCheck);
                 exitCode = 1;
             }
+
+            var liveBarSelfCheck = app.RunLiveBarSelfChecksForTest();
+            sb.AppendLine($"[LiveBarSelfCheck] Ok={liveBarSelfCheck.Length == 0}");
+            if (liveBarSelfCheck.Length > 0)
+            {
+                sb.AppendLine("  - " + liveBarSelfCheck);
+                exitCode = 1;
+            }
         }
         catch (Exception ex)
         {

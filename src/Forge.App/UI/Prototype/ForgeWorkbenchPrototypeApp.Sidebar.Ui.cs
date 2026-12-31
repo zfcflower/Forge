@@ -593,13 +593,36 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
     }
 
+    private void RenderSidebarNodeToggle(Ui<Command> ui, ForgePalette p, SidebarNode node, float width, Edges margin, ColorF hoverFill)
+    {
+        var expanded = IsSidebarNodeExpanded(node);
+        var label = expanded ? Loc.Instance["todo.collapse"] : Loc.Instance["todo.expand"];
+        using (ui.Row(id: node.ToggleId, role: Role.Button, label: label)
+            .Width(width)
+            .Height(SidebarRowSurfaceHeight)
+            .Margin(margin)
+            .KeepSize()
+            .Fill(ColorF.Transparent)
+            .HoverFill(hoverFill)
+            .Cursor(PointerCursor.Pointer)
+            .ItemsCenter()
+            .Justify(Justify.Center)
+            .OnClick(ToggleSidebarNodeDisclosureCommand(node.Key)))
+        {
+            ui.Icon(ForgeIcons.TreeChevronGeometry)
+                .Size(12f)
+                .TextColor(p.TextMuted)
+                .Rotate(expanded ? 90f : 0f)
+                .Decorative();
+        }
+    }
+
     private void RenderSidebarContentSurface(Ui<Command> ui, ForgePalette p, SidebarNode node)
     {
         var isActive = IsSidebarSessionActive(node);
         var isSelected = string.Equals(SidebarSelectedKey(node.PanelIndex), node.Key, StringComparison.Ordinal);
         var isHeading = node.Kind is SidebarNodeKind.Project or SidebarNodeKind.Worktree;
         var selectedFill = isActive || (isSelected && !isHeading);
-        var expanded = IsSidebarNodeExpanded(node);
         var surfaceFill = selectedFill ? p.SurfaceSelected : ColorF.Transparent;
         var hoverFill = selectedFill
             ? p.SurfaceSelected
@@ -630,20 +653,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             if (node.HasToggle)
             {
-                using (ui.Row()
-                    .Width(10f)
-                    .Height(SidebarRowSurfaceHeight)
-                    .Margin(new Edges(6f, 0f, 0f, 0f))
-                    .KeepSize()
-                    .ItemsCenter()
-                    .Justify(Justify.Center))
-                {
-                    ui.Icon(ForgeIcons.TreeChevronGeometry)
-                        .Size(12f)
-                        .TextColor(p.TextMuted)
-                        .Rotate(expanded ? 90f : 0f)
-                        .Decorative();
-                }
+                RenderSidebarNodeToggle(ui, p, node, 10f, new Edges(6f, 0f, 0f, 0f), hoverFill);
             }
             else
             {
@@ -822,11 +832,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
                 if (node.HasToggle)
                 {
-                    ui.Icon(ForgeIcons.TreeChevronGeometry)
-                        .Size(12f)
-                        .TextColor(p.TextMuted)
-                        .Rotate(IsSidebarNodeExpanded(node) ? 90f : 0f)
-                        .Decorative();
+                    RenderSidebarNodeToggle(ui, p, node, 12f, new Edges(0f, 0f, 0f, 0f), isSelected ? ColorF.Transparent : p.SurfaceHover);
                 }
 
                 if (node.AgentStatusText is { Length: > 0 })

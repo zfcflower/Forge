@@ -890,6 +890,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         // second) and break the text/thinking delta coalescing, so a chatty job parked behind another tab filled the whole
         // buffer in about two minutes and every later step of the running turn was dropped. The parked session's job list
         // is updated directly instead, and the snapshot the session reloads with carries the tail, elapsed time and state.
+        if (entry is StampedAgentEvent { Event: AgentBackgroundJobProgress })
+        {
+            return false;
+        }
+
         if (entry is PendingBackendDelta or StampedAgentEvent && !_sessionUiStates.ContainsKey(sessionId))
         {
             return false;

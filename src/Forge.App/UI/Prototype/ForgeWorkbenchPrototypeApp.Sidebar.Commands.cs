@@ -163,6 +163,40 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     internal int LeftDrawerPanelForTest => _leftDrawerPanel;
     internal int SidebarProjectRowCountForTest => _sidebarProjectRows.Count;
     internal int SidebarGeneralRowCountForTest => _sidebarGeneralRows.Count;
+    internal bool IsSidebarNodeExpandedForTest(string key) => FindSidebarNode(key) is { } node && IsSidebarNodeExpanded(node);
+
+    internal void SeedSidebarProjectSessionTreeForTest()
+    {
+        var at = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
+        var project = new ProjectInfo("verify-project", "Verify Project", "verify-project-root", ProjectKind.Repository, 0, at);
+        var root = new SessionInfo("verify-root", project.RootPath, "Verify Main Session", at)
+        {
+            ProjectId = project.Id,
+            WorktreePath = project.RootPath,
+            Status = SessionStatus.Active,
+            LastActiveAt = at,
+        };
+        var child = new SessionInfo("verify-child", project.RootPath, "Verify Sub Session", at)
+        {
+            ProjectId = project.Id,
+            WorktreePath = project.RootPath,
+            ParentSessionId = root.Id,
+            AgentKind = "verify-child",
+            Status = SessionStatus.Active,
+            LastActiveAt = at,
+        };
+        var snapshot = new ForgeProjectSnapshot(
+            project,
+            [root, child],
+            [],
+            IsRepository: false,
+            NeedsRemote: false,
+            DefaultBranch: null,
+            HasVsCode: false,
+            EmptySidebarSessionDirectories);
+        RefreshSidebarProjectAndSessionLists([snapshot]);
+    }
+
     internal double LeftSplitRatioForTest => _leftSplitRatio;
 
     private void RefreshSidebarFromModel() => RebuildSidebarRows();
@@ -561,14 +595,15 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return;
         }
 
-        if (node.Kind is SidebarNodeKind.Project or SidebarNodeKind.Worktree)
-        {
-            FollowHomeProject(node.ProjectId);
-        }
-
         SetSidebarSelectedKey(node.PanelIndex, node.Key);
         Focus(SidebarRowElementId(key));
         ClearSidebarMenus();
+        if (node.Kind is SidebarNodeKind.Project or SidebarNodeKind.Worktree)
+        {
+            ShowHomePage(node.ProjectId);
+            return;
+        }
+
         if (node.Kind == SidebarNodeKind.SubAgent)
         {
             ActivateSidebarAgent(node);
@@ -588,23 +623,19 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         if (node.HasToggle)
         {
             ToggleSidebarNode(node);
-            return;
         }
+    }
 
-        if (node.Kind == SidebarNodeKind.Worktree && node.RowMark == ForgeTreeRowMark.Recycled)
+    [Command]
+    private void ToggleSidebarNodeDisclosure(string key)
+    {
+        if (FindSidebarNode(key) is not { } node || !node.HasToggle)
         {
             return;
         }
 
-        if (node.Kind is SidebarNodeKind.Project or SidebarNodeKind.Worktree)
-        {
-            if (node.Kind == SidebarNodeKind.Worktree && SidebarFirstGroupBlock(node) is not null)
-            {
-                return;
-            }
-
-            RunSidebarAction(key, (int)SidebarAction.NewSession);
-        }
+        ClearSidebarMenus();
+        ToggleSidebarNode(node);
     }
 
     private void ToggleSidebarNode(SidebarNode node)
