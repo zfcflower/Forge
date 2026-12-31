@@ -172,27 +172,69 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             var savedTurnNumber = _liveTurnNumber;
             var session = new SessionInfo("verify-bar-attach", TranscriptWorkspaceRoot, "Attach", DateTimeOffset.UtcNow);
 
+            // What the mapper writes for a turn that is still running: a round header, its rows and a finished divider (the
+            // in-flight turn has no metric yet, so the stored round reads as completed).
             _transcriptItems.Clear();
             _transcriptRows.Reset(0);
+            var replayedMeta = new ForgeTranscriptItem
+            {
+                Id = "meta_3",
+                Kind = ForgeTranscriptRowKind.TurnMeta,
+                Round = 3,
+                TurnStatus = ForgeTurnStatus.Completed,
+                TurnStatusBadge = ForgeTranscriptLocalization.TurnBadge(ForgeTurnStatus.Completed),
+                TurnHeaderMeta = "第 3 轮 · 10:00:00",
+                HasRailBelow = true,
+            };
+            replayedMeta.SetRefresh(
+                ForgeTranscriptRefreshKind.TurnMeta,
+                new ForgeTurnMetaRefresh(false, 3, null, "10:00:00", 4, 2, 3, 12.0));
+            var replayedStage = new ForgeTranscriptItem
+            {
+                Id = "stage_3_1",
+                Kind = ForgeTranscriptRowKind.TurnProcess,
+                Round = 3,
+                TurnStatus = ForgeTurnStatus.Completed,
+            };
+            var replayedDivider = new ForgeTranscriptItem
+            {
+                Id = "divider_3",
+                Kind = ForgeTranscriptRowKind.SystemDivider,
+                Round = 3,
+                TurnStatus = ForgeTurnStatus.Completed,
+            };
+            _transcriptItems.Add(replayedMeta);
+            _transcriptItems.Add(replayedStage);
+            _transcriptItems.Add(replayedDivider);
+            _transcriptRows.Reset(3);
+
             _liveTurn = null;
             _liveTurnNumber = 3;
             _activeLiveSession = session;
-            _isRunning = true;
-            _runningLiveSessionId = session.Id;
+            _isRunning = false;
+            _runningLiveSessionId = null;
+            // The backend is what says the round is still running.
+            _backend?.BeginActiveTurnForTest(session.Id);
 
             HandleLiveAgentEvent(new AgentThinkingDelta("root", "after reload"), null);
+            var attachedMetaCount = _transcriptItems.Count(static row => row.Kind == ForgeTranscriptRowKind.TurnMeta && row.Round == 3);
             var attachedStage = _transcriptItems.LastOrDefault(static row => row.Kind == ForgeTranscriptRowKind.TurnProcess);
             var attachedThinking = attachedStage?.Steps?.LastOrDefault(static step => step.Family == ForgeStepFamily.Thinking);
-            Check(_liveTurn is { TurnNumber: 3 } && attachedStage is not null &&
-                  attachedThinking is { IsCompleted: false, TextState: ForgeStepTextState.Thinking },
-                $"Expected a running turn to be attached after a store reload so its reasoning lands as a row [turn={_liveTurn is not null}; steps={attachedStage?.Steps?.Count}]");
+            Check(_liveTurn is { TurnNumber: 3, StepCount: 5, StageCount: 3, ToolCount: 3 } && ReferenceEquals(_liveTurn.MetaRow, replayedMeta),
+                $"Expected the attached turn to take over the reloaded round header and count on from it (4 steps, 2 stages, 3 tools) [turn={_liveTurn?.TurnNumber}; steps={_liveTurn?.StepCount}; stages={_liveTurn?.StageCount}; tools={_liveTurn?.ToolCount}; adopted={ReferenceEquals(_liveTurn?.MetaRow, replayedMeta)}]");
+            Check(attachedMetaCount == 1 && replayedMeta.TurnStatus == ForgeTurnStatus.Running && replayedMeta.RefreshKind == ForgeTranscriptRefreshKind.None,
+                $"Expected one running round header instead of a second one [headers={attachedMetaCount}; status={replayedMeta.TurnStatus}; refresh={replayedMeta.RefreshKind}]");
+            Check(_transcriptItems.All(static row => row.Kind != ForgeTranscriptRowKind.SystemDivider),
+                "Expected the finished divider of the still-running round to be dropped");
+            Check(!ReferenceEquals(attachedStage, replayedStage) && attachedThinking is { IsCompleted: false, TextState: ForgeStepTextState.Thinking },
+                $"Expected the attached turn to append the continuing reasoning as a new stage row [steps={attachedStage?.Steps?.Count}]");
             Check(attachedStage?.Segments is [{ Family: ForgeStepFamily.Thinking }],
                 $"Expected the attached turn to draw its reasoning timing block [segments={attachedStage?.Segments?.Count}]");
 
+            _backend?.CancelActiveTurn(session.Id);
+
             // Nothing running: a stray root event must not invent a turn.
             _liveTurn = null;
-            _isRunning = false;
-            _runningLiveSessionId = null;
             _transcriptItems.Clear();
             _transcriptRows.Reset(0);
             HandleLiveAgentEvent(new AgentThinkingDelta("root", "stray"), null);

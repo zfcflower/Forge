@@ -4936,6 +4936,13 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
 
     public bool HasActiveTurn(string sessionId) => _activeTurnCtsBySession.ContainsKey(sessionId);
 
+    /// <summary>
+    /// Verification entry point: registers a turn in flight for <paramref name="sessionId"/> the way launching one does, so a
+    /// headless check can meet the backend signal of a running turn. Ended with <see cref="CancelActiveTurn"/>.
+    /// </summary>
+    internal void BeginActiveTurnForTest(string sessionId) =>
+        BeginSessionTurn(sessionId, static (_, _) => { }, null, null, CancellationToken.None);
+
     public bool TryStartTerminalTab(
         string workingDirectory,
         Action<string> onOutput,

@@ -3305,11 +3305,13 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     /// the live turn, and every later event of that turn used to be dropped with it, so the rows and the timing blocks of
     /// the rest of the turn never appeared. Attaching opens a live turn for the running work, so what comes next lands as
     /// ordinary appended rows - stage cards with their timing blocks, reasoning steps, tool steps and background jobs.
-    /// The prompt row is already in the reloaded transcript, so the attached turn opens at its meta row alone.
+    /// The prompt row is already in the reloaded transcript, and so is the round's header (the mapper reads a turn without
+    /// a metric as completed): the attached turn takes that header over and drops the finished divider it came with, so one
+    /// round keeps one running header instead of two.
     /// </summary>
     private void AttachRunningRootTurn()
     {
-        if (_liveSessionLoading || _activeLiveSession is not { } session || !HasRunningRootTurn(session.Id))
+        if (_liveSessionLoading || _activeLiveSession is not { } session || !IsBusy(session.Id))
         {
             return;
         }
@@ -3330,21 +3332,84 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             StartStreamElapsed = _lastAgentStreamElapsed.TryGetValue("root", out var prevStream) ? prevStream : TimeSpan.Zero,
         };
 
-        var metaRow = CreateLiveMetaRow(turn);
-        AddTurnRow(turn, metaRow);
+        var metaRow = FindReplayedRoundMetaRow(roundNumber);
+        if (metaRow is null)
+        {
+            metaRow = CreateLiveMetaRow(turn);
+            AddTurnRow(turn, metaRow);
+        }
+        else
+        {
+            if (metaRow.RefreshState is ForgeTurnMetaRefresh replayed)
+            {
+                // The reloaded header already counted the round's steps: keep counting from there instead of dropping to
+                // zero on the first tick.
+                turn.StepCount = replayed.StepCount;
+                turn.StageCount = replayed.StageCount;
+                turn.ToolCount = replayed.ToolCount;
+            }
+
+            // Its stored refresh would rewrite the header with the stored numbers on a language switch; the live tick owns
+            // this row from here on.
+            metaRow.SetRefresh(ForgeTranscriptRefreshKind.None);
+            metaRow.TurnStatus = ForgeTurnStatus.Running;
+            metaRow.TurnStatusBadge = ForgeTranscriptLocalization.TurnBadge(ForgeTurnStatus.Running);
+            metaRow.HasRailBelow = true;
+        }
+
         turn.MetaRow = metaRow;
         turn.MetaRowIndex = FindRowIndex(turn, metaRow);
+        DropReplayedTurnDivider(turn.MetaRowIndex, roundNumber);
         _liveTurn = turn;
         _isRunning = true;
         _runningLiveSessionId = session.Id;
         RefreshLiveTurnMeta(turn, force: true, scroll: false);
     }
 
-    /// <summary>Whether the root turn of <paramref name="sessionId"/> is still being produced, read from the window or the backend.</summary>
-    private bool HasRunningRootTurn(string sessionId) =>
-        (_isRunning && string.Equals(_runningLiveSessionId, sessionId, StringComparison.Ordinal))
-        || _backgroundTurnsRunning.ContainsKey(sessionId)
-        || _backend?.HasActiveTurn(sessionId) == true;
+    /// <summary>The round header of <paramref name="roundNumber"/> in the reloaded transcript, when it carried that round.</summary>
+    private ForgeTranscriptItem? FindReplayedRoundMetaRow(int roundNumber)
+    {
+        for (var i = _transcriptItems.Count - 1; i >= 0; i--)
+        {
+            if (!_transcriptItems.IsRealRow(i))
+            {
+                continue;
+            }
+
+            var row = _transcriptItems[i];
+            if (row.Kind == ForgeTranscriptRowKind.TurnMeta && row.Round == roundNumber)
+            {
+                return row;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Removes the finished round-end divider the mapper wrote for a round that is still running: the live turn writes its
+    /// own divider when it really ends, and until then that one sits in the middle of a running round.
+    /// </summary>
+    private void DropReplayedTurnDivider(int metaIndex, int roundNumber)
+    {
+        for (var i = _transcriptItems.Count - 1; i > metaIndex; i--)
+        {
+            if (!_transcriptItems.IsRealRow(i))
+            {
+                continue;
+            }
+
+            var row = _transcriptItems[i];
+            if (row.Kind != ForgeTranscriptRowKind.SystemDivider || row.Round != roundNumber)
+            {
+                continue;
+            }
+
+            _transcriptItems.RemoveAt(i);
+            _transcriptRows.Remove(i, 1);
+            ShiftMainRowIndicesForRemove(i, 1);
+        }
+    }
 
     private sealed class EarlyChildDeltas
     {
