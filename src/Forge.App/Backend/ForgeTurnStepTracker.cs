@@ -56,7 +56,14 @@ internal sealed class ForgeTurnStepTracker
             var now = DateTimeOffset.UtcNow;
             switch (ev)
             {
-                case AgentTextDelta:
+                case AgentTextDelta delta:
+                    // The live transcript holds a blank text chunk back instead of letting it end the reasoning stretch
+                    // (ACP agents emit "\n\n" between blocks); the recorded steps have to group the same way.
+                    if (_openThinking is not null && string.IsNullOrWhiteSpace(delta.Text))
+                    {
+                        break;
+                    }
+
                     CloseThinking(TurnStepStatus.Ok, now);
                     SealStage();
                     break;
@@ -86,7 +93,8 @@ internal sealed class ForgeTurnStepTracker
                     HandleApprovalDenied(denied, now);
                     break;
                 case AgentCompactionStarted:
-                    SealForNotice(now);
+                    CloseThinking(TurnStepStatus.Ok, now);
+                    SealStage();
                     break;
                 case AgentInterjected:
                 case AgentNotice:
@@ -96,7 +104,7 @@ internal sealed class ForgeTurnStepTracker
                 case AgentSubAgentSteered:
                 case AgentSubAgentFollowUpQueued:
                 case AgentFailed:
-                    SealForNotice(now);
+                    SealForNotice();
                     break;
             }
         }
@@ -276,7 +284,7 @@ internal sealed class ForgeTurnStepTracker
 
         if (step is null)
         {
-            SealForNotice(now);
+            SealForNotice();
             return;
         }
 
@@ -318,9 +326,17 @@ internal sealed class ForgeTurnStepTracker
         _openThinking = null;
     }
 
-    private void SealForNotice(DateTimeOffset now)
+    /// <summary>
+    /// A notice is not one of the turn's own steps: while reasoning is still streaming the live transcript neither ends that
+    /// stretch nor closes its stage card, so the recorded steps must keep one reasoning step across it as well.
+    /// </summary>
+    private void SealForNotice()
     {
-        CloseThinking(TurnStepStatus.Ok, now);
+        if (_openThinking is not null)
+        {
+            return;
+        }
+
         SealStage();
     }
 

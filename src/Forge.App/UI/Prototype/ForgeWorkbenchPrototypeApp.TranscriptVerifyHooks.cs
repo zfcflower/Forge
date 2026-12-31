@@ -874,6 +874,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     internal RectF SpeechInputBoundsForTest(ElementId id) => BoundsOf(id);
 
+    internal RectF NotificationCardBoundsForTest(int index) => BoundsOf(ForgeNotificationOverlay.CardId(index));
+
     internal void CompleteSpeechTranscriptionForTest(string text) => OnSpeechTranscriptionCompleted(text);
 
     internal bool BeginRevertFirstPersistedUserMessageForTest()

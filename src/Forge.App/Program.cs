@@ -182,6 +182,36 @@ internal static partial class Program
             host.Settle();
             CheckState(host, "Light 1440x900 Initial");
 
+            // In-app toasts sit in the window's bottom right corner, 16 px from both edges.
+            var toastCenter = ForgeNotificationCenter.Current;
+            toastCenter.SetNotificationsEnabled(true);
+            toastCenter.SetForegroundOverride(true);
+            toastCenter.Notify(ForgeNotificationLevel.Info, LocText.Literal("Toast placement"), LocText.Literal("body"), "verify:toast-placement");
+            host.Settle();
+            var toastBounds = app.NotificationCardBoundsForTest(0);
+            var toastBottomRight = toastBounds.Right >= 1440f - 24f && toastBounds.Right <= 1440f &&
+                                   toastBounds.Bottom >= 900f - 24f && toastBounds.Bottom <= 900f &&
+                                   toastBounds.X > 720f && toastBounds.Y > 450f;
+            sb.AppendLine($"[ToastPlacement] X={toastBounds.X:F1}, Y={toastBounds.Y:F1}, W={toastBounds.Width:F1}, H={toastBounds.Height:F1}, BottomRight={toastBottomRight}");
+            if (!toastBottomRight)
+            {
+                sb.AppendLine("  - Expected the in-app toast stack pinned to the window's bottom right corner");
+                exitCode = 1;
+            }
+
+            toastCenter.Dismiss("verify:toast-placement");
+            var toastGoneDeadline = DateTime.UtcNow.AddSeconds(2);
+            var toastBuffer = new ForgeNotificationView[ForgeNotificationCenter.MaxItems];
+            while (toastCenter.CopyUiItems(toastBuffer) > 0 && DateTime.UtcNow < toastGoneDeadline)
+            {
+                host.Advance(0.016);
+                host.Pump();
+                await Task.Delay(10).ConfigureAwait(false);
+            }
+
+            toastCenter.SetForegroundOverride(null);
+            host.Settle();
+
             // A live session starts without bottom tabs; open a terminal to exercise the bottom dock layout.
             host.Click("新建终端", Role.Button);
             host.Settle();

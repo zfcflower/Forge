@@ -23,6 +23,8 @@ internal static class ForgeNotificationOverlay
         "forge_notification_card_4",
     ];
 
+    internal static ElementId CardId(int index) => CardIds[index];
+
     public static void Render(
         Ui<Command> ui,
         ForgePalette p,

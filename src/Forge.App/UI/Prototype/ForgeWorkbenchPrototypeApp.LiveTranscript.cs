@@ -74,6 +74,9 @@ internal sealed class ForgeLiveTurnState
     public int StatHistoryReads { get; set; }
     public int StatSearchReads { get; set; }
     public readonly StringBuilder TextBuffer = new();
+
+    /// <summary>Blank text chunks held back while no response is open: they neither open a row nor end a reasoning stretch.</summary>
+    public readonly StringBuilder PendingTextPrefix = new();
     public DateTimeOffset ResponseStartedAt { get; set; }
     public long LastMarkdownTick { get; set; }
     public bool HasMathDelimiters { get; set; }
@@ -1253,6 +1256,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         SealLiveResponse(turn, intermediate: true);
+        turn.PendingTextPrefix.Clear();
         if (turn.OpenThinking is null)
         {
             var stepItem = new ForgeStepItem
@@ -1346,6 +1350,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private void AddLiveStep(ForgeLiveTurnState turn, ForgeLiveStepState state, bool forceRefresh)
     {
         SealLiveResponse(turn, intermediate: true);
+        turn.PendingTextPrefix.Clear();
         EnsureLiveStage(turn);
         turn.StageSteps.Add(state);
         turn.StageStepItems.Add(state.Item);
@@ -1609,6 +1614,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             turn.TextBuffer.Clear();
             turn.HasMathDelimiters = false;
             turn.ResponseStartedAt = DateTimeOffset.UtcNow;
+        }
+
+        if (turn.PendingTextPrefix.Length > 0)
+        {
+            turn.TextBuffer.Append(turn.PendingTextPrefix);
+            turn.PendingTextPrefix.Clear();
         }
 
         turn.TextBuffer.Append(text);
@@ -3015,6 +3026,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         turn.IsRunning = false;
         turn.EndedAt ??= DateTimeOffset.UtcNow;
         SealLiveResponse(turn, intermediate: false);
+        turn.PendingTextPrefix.Clear();
         CloseLiveThinking(turn, turn.EndedAt.Value);
         CloseOpenStepsOnTurnEnd(turn, turn.EndedAt.Value);
         if (turn.ProcessRow is not null)
