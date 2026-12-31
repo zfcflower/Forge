@@ -1573,6 +1573,15 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return;
         }
 
+        if (turn.OpenResponse is null && string.IsNullOrWhiteSpace(text))
+        {
+            // A blank chunk is not the start of an answer: ACP agents emit "\n\n" between content blocks. Holding it keeps
+            // it from opening an empty response row and from ending a reasoning stretch that is still streaming; the next
+            // real text carries it as its leading whitespace.
+            turn.PendingTextPrefix.Append(text);
+            return;
+        }
+
         if (turn.OpenThinking is not null)
         {
             CloseLiveThinking(turn, DateTimeOffset.UtcNow);
@@ -2484,8 +2493,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private void AddNoticeRow(ForgeLiveTurnState turn, ForgeTranscriptItem row)
     {
         SealLiveResponse(turn, intermediate: true);
-        CloseLiveThinking(turn, DateTimeOffset.UtcNow);
-        SealLiveStage(turn);
+        turn.PendingTextPrefix.Clear();
+        // A notice is not a step of the turn's own work: while reasoning is still streaming it neither ends that reasoning
+        // stretch nor closes the stage card, otherwise the same stretch went on to open a second reasoning timing block.
+        if (turn.OpenThinking is null)
+        {
+            SealLiveStage(turn);
+        }
+
         row.HasRailAbove = true;
         AddTurnRow(turn, row);
     }
