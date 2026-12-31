@@ -487,6 +487,28 @@ public sealed class BackgroundJobsTests : IDisposable
     }
 
     [Fact]
+    public async Task A_finished_job_announces_the_owner_session_rather_than_the_child_that_started_it()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var announced = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var tracker = new BackgroundJobTracker(
+            null,
+            (_, _) => ValueTask.CompletedTask,
+            store: null,
+            outputs: null,
+            budget: OutputBudget.Default);
+        tracker.MembershipChanged += sessionId => announced.TrySetResult(sessionId);
+        var sink = tracker.SinkFor("child-session", "owner-session", null);
+        await sink.StartAsync(
+            BackgroundJobKinds.Shell,
+            "echo done",
+            static _ => Task.FromResult(new BackgroundJobResult(false, "done")));
+
+        Assert.Equal("owner-session", await announced.Task.WaitAsync(TimeSpan.FromSeconds(10), ct));
+        Assert.False(tracker.HasAnyOutstanding);
+    }
+
+    [Fact]
     public async Task A_store_write_failure_rejects_the_start_and_leaves_no_running_job()
     {
         var ct = TestContext.Current.CancellationToken;
