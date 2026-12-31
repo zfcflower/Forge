@@ -35,20 +35,24 @@ public static class ForgeReviewParts
     public const int Open = 1;
     public const int Send = 2;
     public const int Delete = 3;
+    public const int Resolve = 4;
+    public const int Dismiss = 5;
+    public const int AcceptPushBack = 6;
+    public const int Uphold = 7;
+    public const int Answer = 8;
 }
 
 /// <summary>
 /// Routes clicks on an inline review card inside the code editor document root, where the document control would
-/// otherwise take the press.
+/// otherwise take the press. The card binds the message of every part it renders on each render.
 /// </summary>
 public sealed class ForgeReviewInlineControl<TMessage> : ControlState
     where TMessage : struct
 {
-    public TMessage OpenMessage { get; set; }
-    public TMessage SendMessage { get; set; }
-    public TMessage DeleteMessage { get; set; }
-
+    private readonly Dictionary<int, TMessage> _partMessages = [];
     private int _heldPart;
+
+    public void Bind(int part, TMessage message) => _partMessages[part] = message;
 
     protected override bool OnPress(int part)
     {
@@ -60,17 +64,9 @@ public sealed class ForgeReviewInlineControl<TMessage> : ControlState
     {
         var part = _heldPart;
         _heldPart = 0;
-        switch (part)
+        if (_partMessages.TryGetValue(part, out var message))
         {
-            case ForgeReviewParts.Open:
-                Send(OpenMessage);
-                break;
-            case ForgeReviewParts.Send:
-                Send(SendMessage);
-                break;
-            case ForgeReviewParts.Delete:
-                Send(DeleteMessage);
-                break;
+            Send(message);
         }
     }
 

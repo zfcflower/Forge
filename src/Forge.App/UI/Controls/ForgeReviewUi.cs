@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using CushtyUI;
+using CushtyUI.Imaging;
 using CushtyUI.Platform;
 using CushtyUI.Text;
 using Forge.App.Models;
@@ -94,6 +95,22 @@ public readonly record struct ForgeReviewActionCallbacks<TMessage>(
     TMessage OnCancel,
     TMessage OnSendFile,
     TMessage OnFocusChanged) where TMessage : struct;
+
+/// <summary>
+/// What one inline review card can ask its surface to do, each action naming the comment it applies to. The card shows
+/// only the icons that fit the comment's state: a draft edits, sends and deletes, a sent open comment is resolved or
+/// dismissed, a disputed one accepts the push back or upholds, an awaiting one hands back, and a closed one offers
+/// nothing.
+/// </summary>
+public readonly record struct ForgeReviewCardActions<TMessage>(
+    Func<long, TMessage> OnOpen,
+    Func<long, TMessage> OnSend,
+    Func<long, TMessage> OnDelete,
+    Func<long, TMessage> OnResolve,
+    Func<long, TMessage> OnDismiss,
+    Func<long, TMessage> OnAcceptPushBack,
+    Func<long, TMessage> OnUphold,
+    Func<long, TMessage> OnAnswer) where TMessage : struct;
 
 public sealed class ForgeReviewCommentLabels
 {
@@ -478,17 +495,14 @@ public static class ForgeReviewUi
     }
 
     /// <summary>
-    /// One inline comment card on a diff line or in the changes document: marker, status, body and reply. A draft
-    /// carries its edit (opens the draft composer), send and delete icons; a stored comment offers no actions here,
-    /// since its body is already on the card.
+    /// One inline comment card on a diff line or in the changes document: marker, status, body, reply and the action
+    /// icons that fit the comment's state.
     /// </summary>
     public static void RenderForgeReviewCard<TMessage>(
         this Ui<TMessage> ui,
         ReviewComment comment,
         long activeCommentId,
-        Func<long, TMessage> onOpen,
-        Func<long, TMessage> onSend,
-        Func<long, TMessage> onDelete,
+        in ForgeReviewCardActions<TMessage> actions,
         bool lost = false,
         ForgeReviewInlineControl<TMessage>? inlineControl = null) where TMessage : struct
     {
@@ -498,6 +512,9 @@ public static class ForgeReviewUi
         var isDraft = comment.IsDraft;
         var isLost = lost && isDraft;
         var isClosed = !isDraft && !comment.IsOpen;
+        var isPlainOpen = !isDraft && comment.IsOpen && comment.Status == ReviewCommentStatus.Sent && comment.State == ReviewCommentState.None;
+        var isDisputed = !isDraft && comment.IsOpen && comment.State == ReviewCommentState.Disputed;
+        var isAwaiting = !isDraft && comment.IsOpen && comment.State == ReviewCommentState.Awaiting;
         var card = ui.Column(id: (comment.Id * 16) + 2)
             .FillWidth()
             .Pad(new Edges(10f, 6f, 10f, 7f))
@@ -544,41 +561,95 @@ public static class ForgeReviewUi
                 {
                     if (isDraft)
                     {
-                        var edit = ui.ForgeIconButton(
+                        RenderCardAction(
+                            ui,
+                            ForgeReviewParts.Open,
                             ForgeIcons.Edit,
                             Loc.Instance["review.panel.edit"],
-                            onOpen(comment.Id),
-                            size: ForgeIconButtonSize.Small,
-                            tooltip: Loc.Instance["review.panel.edit"],
-                            id: (comment.Id * 16) + 6,
-                            keepsFocus: true);
-                        var send = ui.ForgeIconButton(
+                            Loc.Instance["review.panel.edit"],
+                            actions.OnOpen(comment.Id),
+                            (comment.Id * 16) + 6,
+                            false,
+                            inlineControl);
+                        RenderCardAction(
+                            ui,
+                            ForgeReviewParts.Send,
                             ForgeIcons.Send,
                             Loc.Instance["review.panel.send"],
-                            onSend(comment.Id),
-                            size: ForgeIconButtonSize.Small,
-                            disabled: isLost,
-                            tooltip: isLost ? LostTooltip : Loc.Instance["review.panel.send.tip"],
-                            id: (comment.Id * 16) + 3,
-                            keepsFocus: true);
-                        var delete = ui.ForgeIconButton(
+                            isLost ? LostTooltip : Loc.Instance["review.panel.send.tip"],
+                            actions.OnSend(comment.Id),
+                            (comment.Id * 16) + 3,
+                            isLost,
+                            inlineControl);
+                        RenderCardAction(
+                            ui,
+                            ForgeReviewParts.Delete,
                             ForgeIcons.Trash,
                             Loc.Instance["review.panel.delete"],
-                            onDelete(comment.Id),
-                            size: ForgeIconButtonSize.Small,
-                            tooltip: Loc.Instance["review.panel.delete"],
-                            id: (comment.Id * 16) + 4,
-                            keepsFocus: true);
-                        if (inlineControl is not null)
-                        {
-                            edit.ClickPart(ForgeReviewParts.Open);
-                            send.ClickPart(ForgeReviewParts.Send);
-                            delete.ClickPart(ForgeReviewParts.Delete);
-                            if (isLost)
-                            {
-                                send.HitTest(false);
-                            }
-                        }
+                            Loc.Instance["review.panel.delete"],
+                            actions.OnDelete(comment.Id),
+                            (comment.Id * 16) + 4,
+                            false,
+                            inlineControl);
+                    }
+                    else if (isPlainOpen)
+                    {
+                        RenderCardAction(
+                            ui,
+                            ForgeReviewParts.Resolve,
+                            ForgeIcons.Check,
+                            Loc.Instance["review.panel.resolve"],
+                            Loc.Instance["review.panel.resolve"],
+                            actions.OnResolve(comment.Id),
+                            (comment.Id * 16) + 7,
+                            false,
+                            inlineControl);
+                        RenderCardAction(
+                            ui,
+                            ForgeReviewParts.Dismiss,
+                            ForgeIcons.Close,
+                            Loc.Instance["review.panel.dismiss"],
+                            Loc.Instance["review.panel.dismiss"],
+                            actions.OnDismiss(comment.Id),
+                            (comment.Id * 16) + 8,
+                            false,
+                            inlineControl);
+                    }
+                    else if (isDisputed)
+                    {
+                        RenderCardAction(
+                            ui,
+                            ForgeReviewParts.AcceptPushBack,
+                            ForgeIcons.Check,
+                            Loc.Instance["review.panel.acceptPushBack"],
+                            Loc.Instance["review.panel.acceptPushBack.tip"],
+                            actions.OnAcceptPushBack(comment.Id),
+                            (comment.Id * 16) + 9,
+                            false,
+                            inlineControl);
+                        RenderCardAction(
+                            ui,
+                            ForgeReviewParts.Uphold,
+                            ForgeIcons.Undo,
+                            Loc.Instance["review.panel.uphold"],
+                            Loc.Instance["review.panel.uphold.tip"],
+                            actions.OnUphold(comment.Id),
+                            (comment.Id * 16) + 10,
+                            false,
+                            inlineControl);
+                    }
+                    else if (isAwaiting)
+                    {
+                        RenderCardAction(
+                            ui,
+                            ForgeReviewParts.Answer,
+                            ForgeIcons.Send,
+                            Loc.Instance["review.panel.answer"],
+                            Loc.Instance["review.panel.answer.tip"],
+                            actions.OnAnswer(comment.Id),
+                            (comment.Id * 16) + 11,
+                            false,
+                            inlineControl);
                     }
                 }
             }
@@ -599,6 +670,41 @@ public static class ForgeReviewUi
                     .FontSize(ForgeMetrics.FontSizeXs)
                     .TextColor(p.TextMuted)
                     .Wrap();
+            }
+        }
+    }
+
+    private static void RenderCardAction<TMessage>(
+        Ui<TMessage> ui,
+        int part,
+        VectorPath icon,
+        string label,
+        string tooltip,
+        TMessage message,
+        long elementId,
+        bool disabled,
+        ForgeReviewInlineControl<TMessage>? inlineControl) where TMessage : struct
+    {
+        if (inlineControl is not null)
+        {
+            inlineControl.Bind(part, message);
+        }
+
+        var button = ui.ForgeIconButton(
+            icon,
+            label,
+            message,
+            size: ForgeIconButtonSize.Small,
+            disabled: disabled,
+            tooltip: tooltip,
+            id: elementId,
+            keepsFocus: true);
+        if (inlineControl is not null)
+        {
+            button.ClickPart(part);
+            if (disabled)
+            {
+                button.HitTest(false);
             }
         }
     }

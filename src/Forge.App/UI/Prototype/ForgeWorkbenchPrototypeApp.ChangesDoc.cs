@@ -200,12 +200,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private static readonly ElementId ChangesDocRootId = "changes_doc_root";
     private static readonly ElementId ChangesDocListId = "changes_doc_rows";
 
-    private Func<long, Command>? _changesDocOpenReviewCommandDelegate;
-    private Func<long, Command>? _changesDocSendReviewCommandDelegate;
-    private Func<long, Command>? _changesDocDeleteReviewCommandDelegate;
-    private Func<long, Command> ChangesDocOpenReviewCommandDelegate => _changesDocOpenReviewCommandDelegate ??= OpenReviewCommentCommand;
-    private Func<long, Command> ChangesDocSendReviewCommandDelegate => _changesDocSendReviewCommandDelegate ??= SendReviewCommentCommand;
-    private Func<long, Command> ChangesDocDeleteReviewCommandDelegate => _changesDocDeleteReviewCommandDelegate ??= DeleteReviewCommentCommand;
     private long _changesDocRevertSequence;
     private int _changesDocRevertConfirmFileIndex = -1;
     private string _changesDocRevertConfirmPath = string.Empty;
@@ -2071,9 +2065,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             ui.RenderForgeReviewCard(
                 comment,
                 activeId,
-                ChangesDocOpenReviewCommandDelegate,
-                ChangesDocSendReviewCommandDelegate,
-                ChangesDocDeleteReviewCommandDelegate,
+                ReviewCardActions,
                 lost: file.LostComments.Contains(comment.Id));
         }
     }

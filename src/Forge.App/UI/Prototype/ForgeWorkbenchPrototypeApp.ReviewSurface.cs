@@ -13,6 +13,19 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private long _reviewCommentsVersion;
     private const string CodeReviewRootId = "code_review_root";
 
+    private ForgeReviewCardActions<Command>? _reviewCardActions;
+
+    /// <summary>The action set every inline review card shares: the same commands the review panel row menu runs.</summary>
+    private ForgeReviewCardActions<Command> ReviewCardActions => _reviewCardActions ??= new ForgeReviewCardActions<Command>(
+        OpenReviewCommentCommand,
+        SendReviewCommentCommand,
+        DeleteReviewCommentCommand,
+        ResolveReviewCommand,
+        DismissReviewCommand,
+        AcceptReviewDismissalCommand,
+        KeepReviewCommentCommand,
+        AnswerReviewCommand);
+
     private IReadOnlyList<ReviewComment> CollectCodeReviewComments(CodeTabState state)
     {
         if (state.ReviewCommentsVersion == _reviewCommentsVersion

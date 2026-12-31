@@ -459,6 +459,7 @@ public static partial class ForgeCodeDiffView
         var maxReviewLine = Math.Max(1, blockCount);
         var showHoverAdd = showReviewTools && showLineNumbers && !reviewComposer.IsOpen && !reviewComposer.IsBusy && !editor.HasSelection;
         var reviewAddLabel = showReviewTools ? Loc.Instance["review.editor.add"] : string.Empty;
+        var reviewCardActions = cb.ReviewCardActions;
         var reviewHoverIconLeft = ((MathF.Max(0f, gutter.NumberWidth - LineNumberGap)) - 24f) * 0.5f;
         var reviewHoverIconTop = (lineHeight - 24f) * 0.5f;
 
@@ -903,7 +904,7 @@ public static partial class ForgeCodeDiffView
                                     activeId,
                                     lostReviewComments is not null && lostReviewComments.Contains(comment.Id),
                                     editorControl?.ReviewCardControl(comment.Id),
-                                    in cb);
+                                    in reviewCardActions);
                             }
                         }
 
@@ -1544,25 +1545,11 @@ public static partial class ForgeCodeDiffView
         long activeId,
         bool isLost,
         ForgeReviewInlineControl<TMessage>? inlineControl,
-        in ForgeCodeEditorCallbacks<TMessage> cb) where TMessage : struct
+        in ForgeReviewCardActions<TMessage> actions) where TMessage : struct
     {
-        if (inlineControl is not null)
-        {
-            inlineControl.OpenMessage = cb.OnOpenReviewComment(comment.Id);
-            inlineControl.SendMessage = cb.OnSendReviewComment(comment.Id);
-            inlineControl.DeleteMessage = cb.OnDeleteReviewComment(comment.Id);
-        }
-
         using (ui.Column(id: (comment.Id * 16) + 30000).FillWidth().Pad(new Edges(18f, 2f, 8f, 4f)))
         {
-            ui.RenderForgeReviewCard(
-                comment,
-                activeId,
-                cb.OnOpenReviewComment,
-                cb.OnSendReviewComment,
-                cb.OnDeleteReviewComment,
-                lost: isLost,
-                inlineControl: inlineControl);
+            ui.RenderForgeReviewCard(comment, activeId, in actions, lost: isLost, inlineControl: inlineControl);
         }
     }
 
