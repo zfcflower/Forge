@@ -44,12 +44,19 @@ public sealed record TurnStepRecord(
 {
     /// <summary>How long the step took; never negative, whatever a clock did in between.</summary>
     public TimeSpan Duration => TimeSpan.FromMilliseconds(Math.Max(0, EndMs - StartMs));
+
+    /// <summary>
+    /// The call started a background job: the replay draws its segment fixed-width in the background job's own colour, the
+    /// same way the live turn draws it while the job runs.
+    /// </summary>
+    public bool Background { get; init; }
 }
 
 /// <summary>
 /// The compact text a turn's steps are stored in (<c>turn_metrics.steps_json</c>): an array of objects with one-letter
 /// keys — <c>k</c> kind (<c>t</c> tool, <c>x</c> thinking), <c>n</c> name, <c>c</c> call id, <c>g</c> the segment it belonged
-/// to (written only when known), <c>tk</c> optional provider tool kind (written only when known), <c>s</c>/<c>e</c> start and
+/// to (written only when known), <c>tk</c> optional provider tool kind (written only when known), <c>b</c> <c>1</c> when the
+/// call started a background job (written only when it did), <c>s</c>/<c>e</c> start and
 /// end in milliseconds, <c>r</c> outcome
 /// (<c>ok</c>/<c>err</c>/<c>deny</c>). Hand-written rather than serializer-based: the App is AOT-published, the shape is a
 /// handful of fields, and the reader must tolerate a row a newer or older build wrote instead of failing the whole page.
@@ -90,6 +97,11 @@ public static class TurnStepsJson
                 if (step.ToolKind.Length > 0)
                 {
                     writer.WriteString("tk", step.ToolKind);
+                }
+
+                if (step.Background)
+                {
+                    writer.WriteNumber("b", 1);
                 }
 
                 writer.WriteNumber("s", step.StartMs);
@@ -151,7 +163,10 @@ public static class TurnStepsJson
                     (int)Number(element, "e"),
                     status,
                     (int)Number(element, "g"),
-                    Text(element, "tk")));
+                    Text(element, "tk"))
+                {
+                    Background = Number(element, "b") != 0,
+                });
             }
 
             return steps;

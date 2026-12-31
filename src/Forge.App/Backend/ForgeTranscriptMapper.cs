@@ -784,6 +784,7 @@ internal static class ForgeTranscriptMapper
                     step.IsAwaitingApproval = false;
                     step.HasError = rec.Status is TurnStepStatus.Error or TurnStepStatus.Denied;
                     step.IsDenied = rec.Status == TurnStepStatus.Denied;
+                    step.IsBackgroundJob = rec.Background;
                     newSteps.Add(step);
                 }
 
@@ -2458,7 +2459,7 @@ internal static class ForgeTranscriptMapper
                 HasError: step.HasError,
                 DurationMs: durMs,
                 IsActive: false,
-                IsFixed: false,
+                IsFixed: step.IsBackgroundJob,
                 HoverPreview: preview));
         }
 

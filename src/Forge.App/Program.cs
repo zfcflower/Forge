@@ -184,6 +184,7 @@ internal static partial class Program
 
             // In-app toasts sit in the window's bottom right corner, 16 px from both edges.
             var toastCenter = ForgeNotificationCenter.Current;
+            var toastWasEnabled = toastCenter.IsEnabled;
             toastCenter.SetNotificationsEnabled(true);
             toastCenter.SetForegroundOverride(true);
             toastCenter.Notify(ForgeNotificationLevel.Info, LocText.Literal("Toast placement"), LocText.Literal("body"), "verify:toast-placement");
@@ -209,6 +210,7 @@ internal static partial class Program
                 await Task.Delay(10).ConfigureAwait(false);
             }
 
+            toastCenter.SetNotificationsEnabled(toastWasEnabled);
             toastCenter.SetForegroundOverride(null);
             host.Settle();
 

@@ -152,6 +152,12 @@ public sealed class ForgeStepItem
     /// <summary>Background job attached to this call when the tool started one.</summary>
     public ForgeBackgroundJobItem? BackgroundJob { get; set; }
 
+    /// <summary>
+    /// The recorded step started a background job: a replayed turn has no job object to attach, but its segment is drawn
+    /// fixed-width in the background job's colour the same way the live one is.
+    /// </summary>
+    public bool IsBackgroundJob { get; set; }
+
     // Cached drawer rendering (formatted JSON or script source, language / output grammar).
     public string? DrawnArgumentsText { get; set; }
     public string? DrawnArgumentsSource { get; set; }
@@ -1409,7 +1415,9 @@ public static class ForgeTranscript
                                 }
                                 else
                                 {
-                                    var (fill, edge, ink) = p.GetSegmentColorsForTheme(seg.Family);
+                                    var (fill, edge, ink) = seg.IsFixed
+                                        ? p.GetBackgroundJobColorsForTheme()
+                                        : p.GetSegmentColorsForTheme(seg.Family);
                                     var hoverFill = AdjustSegmentHoverFill(fill, p.IsDark);
                                     var border = seg.HasError ? p.SegmentErrorEdge : edge;
                                     var isEmphasized = seg.IsActive || (item.IsStepsExpanded && slotCoversActive);
@@ -3446,9 +3454,9 @@ public static class ForgeTranscript
                         .Ellipsis()
                         .Grow()
                         .MinWidth(0f);
-                    if (!string.IsNullOrEmpty(item.ElapsedText))
+                    if (!string.IsNullOrEmpty(item.BackgroundJob?.ElapsedText))
                     {
-                        ui.Text(item.ElapsedText)
+                        ui.Text(item.BackgroundJob.ElapsedText)
                             .Font(ForgeFonts.Code)
                             .FontSize(ForgeMetrics.FontSize2xs)
                             .TextColor(p.TextSecondary);

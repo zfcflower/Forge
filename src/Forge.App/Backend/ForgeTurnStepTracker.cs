@@ -16,6 +16,7 @@ internal sealed class ForgeTurnStepTracker
     private readonly DateTimeOffset _origin;
     private readonly List<TrackedStep> _steps = [];
     private readonly Dictionary<string, TrackedStep> _toolSteps = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _backgroundCalls = new(StringComparer.Ordinal);
     private TrackedStep? _openThinking;
     private bool _stageOpen;
     private int _stage;
@@ -92,6 +93,14 @@ internal sealed class ForgeTurnStepTracker
                 case AgentApprovalDenied denied:
                     HandleApprovalDenied(denied, now);
                     break;
+                case AgentBackgroundJobStarted started:
+                    // The call started a job that outlives it: the replayed bar draws that segment as a background job.
+                    if (started.CallId is { Length: > 0 } callId)
+                    {
+                        _backgroundCalls.Add(callId);
+                    }
+
+                    break;
                 case AgentCompactionStarted:
                     CloseThinking(TurnStepStatus.Ok, now);
                     SealStage();
@@ -156,7 +165,10 @@ internal sealed class ForgeTurnStepTracker
                     end,
                     step.Status,
                     step.Stage,
-                    step.ToolKind));
+                    step.ToolKind)
+                {
+                    Background = step.IsTool && step.CallId.Length > 0 && _backgroundCalls.Contains(step.CallId),
+                });
             }
 
             _summary = new ForgeTurnStepSummary(_toolCalls, TurnStepsJson.Encode(records), _spillCount, _spillBytes);
