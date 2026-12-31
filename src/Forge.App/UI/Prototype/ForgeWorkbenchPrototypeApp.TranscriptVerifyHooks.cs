@@ -410,6 +410,25 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         return true;
     }
 
+    /// <summary>Background job rows of one session's job list, as the bottom jobs panel holds them.</summary>
+    internal IReadOnlyList<(string JobId, BackgroundJobState State)> BackgroundJobStatesForTest(string sessionId) =>
+        [.. GetOrCreateStoredLiveBackgroundJobs(sessionId).Select(static job => (job.JobId, job.State))];
+
+    /// <summary>The running job count the bottom jobs panel badge and the composer button show for the on-screen session.</summary>
+    internal int RunningBackgroundJobCountForTest()
+    {
+        var count = 0;
+        for (var i = 0; i < _liveBackgroundJobs.Count; i++)
+        {
+            if (_liveBackgroundJobs[i].IsRunning)
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
     internal void EmitBackgroundTextDeltaForTest(string sessionId, string text)
     {
         EnqueueAgentEvent(new AgentTextDelta("root", text), null, sessionId, Interlocked.Read(ref _turnGeneration));
@@ -640,6 +659,96 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             $"Expected language switching to rebuild the composer context tooltip [zh={zhTooltip}][en={enTooltip}]");
         Loc.Instance.Apply("zh-Hans");
         RefreshLocalizedCachesAfterLanguageChange();
+
+        // Regression: a background job that settled while its session was parked kept showing "running" in that session's
+        // bottom jobs panel. The job state belongs to the session the event names, not to the job list on screen.
+        {
+            var savedActiveSession = _activeLiveSession;
+            var savedTurn = _liveTurn;
+            var savedJobsOwner = _liveJobsOwnerSessionId;
+            var savedJobs = _liveBackgroundJobs;
+            var parkedSession = new SessionInfo("verify-jobs-session-a", TranscriptWorkspaceRoot, "A", DateTimeOffset.UtcNow);
+            var otherSession = new SessionInfo("verify-jobs-session-b", TranscriptWorkspaceRoot, "B", DateTimeOffset.UtcNow);
+            const string parkedJobId = "shell-verify-1";
+
+            _liveTurn = null;
+            _activeLiveSession = parkedSession;
+            AdoptLiveBackgroundJobsForSession(parkedSession.Id);
+            ProcessBackendSessionEntry(
+                new StampedAgentEvent
+                {
+                    SessionId = parkedSession.Id,
+                    Event = new AgentBackgroundJobStarted(
+                        "root",
+                        parkedJobId,
+                        "shell",
+                        "sleep 60",
+                        parkedSession.Id,
+                        parkedSession.Id),
+                    SessionOwned = true,
+                    Model = null,
+                    TurnGeneration = 0,
+                },
+                replay: false);
+            var startedJobs = BackgroundJobStatesForTest(parkedSession.Id);
+
+            // The window switches to another session: the parked session's live UI is captured (so its later events are
+            // buffered for replay) and the other session's job list becomes the one on screen.
+            CaptureActiveSessionUiState(parkedSession.Id);
+            _activeLiveSession = otherSession;
+            AdoptLiveBackgroundJobsForSession(otherSession.Id);
+
+            ProcessBackendSessionEntry(
+                new StampedAgentEvent
+                {
+                    SessionId = parkedSession.Id,
+                    Event = new AgentBackgroundJobFinished(
+                        "root",
+                        parkedJobId,
+                        "shell",
+                        false,
+                        "sleep 60",
+                        parkedSession.Id,
+                        parkedSession.Id,
+                        null,
+                        BackgroundJobState.Completed,
+                        TimeSpan.FromSeconds(60),
+                        "background minute task done"),
+                    SessionOwned = true,
+                    Model = null,
+                    TurnGeneration = 0,
+                },
+                replay: false);
+            var settledWhileParked = BackgroundJobStatesForTest(parkedSession.Id);
+
+            // Switching back adopts the parked session's job list and then replays its buffered events.
+            _activeLiveSession = parkedSession;
+            AdoptLiveBackgroundJobsForSession(parkedSession.Id);
+            ReplayBufferedSessionEvents(parkedSession.Id);
+            var settledAfterReturn = BackgroundJobStatesForTest(parkedSession.Id);
+            var runningOnScreen = RunningBackgroundJobCountForTest();
+            var otherSessionJobs = BackgroundJobStatesForTest(otherSession.Id);
+
+            Check(startedJobs.Count == 1 && startedJobs[0] == (parkedJobId, BackgroundJobState.Running),
+                $"Expected the started background job to sit in its own session's job list [jobs={string.Join(",", startedJobs)}]");
+            Check(settledWhileParked.Count == 1 && settledWhileParked[0] == (parkedJobId, BackgroundJobState.Completed),
+                $"Expected a background job that settled while its session was parked to stop running [jobs={string.Join(",", settledWhileParked)}]");
+            Check(settledAfterReturn.Count == 1 && settledAfterReturn[0] == (parkedJobId, BackgroundJobState.Completed) &&
+                  runningOnScreen == 0,
+                $"Expected the parked session's job list to read completed after returning to it [jobs={string.Join(",", settledAfterReturn)}; running={runningOnScreen}]");
+            Check(otherSessionJobs.Count == 0,
+                $"Expected the parked session's job events to leave the on-screen session's job list empty [jobs={string.Join(",", otherSessionJobs)}]");
+
+            _sessionUiStates.Remove(parkedSession.Id);
+            _sessionUiStateOrder.Remove(parkedSession.Id);
+            _liveBackgroundJobsBySession.Remove(parkedSession.Id);
+            _liveBackgroundJobsBySession.Remove(otherSession.Id);
+            _activeLiveSession = savedActiveSession;
+            _liveTurn = savedTurn;
+            _liveJobsOwnerSessionId = savedJobsOwner;
+            _liveBackgroundJobs = savedJobs;
+            SyncBottomJobsTab();
+        }
 
         return string.Join(" | ", errors);
     }
