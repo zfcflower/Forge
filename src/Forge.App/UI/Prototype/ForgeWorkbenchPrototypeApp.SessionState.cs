@@ -974,8 +974,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             buffer.Overflowed = false;
             var reloadSession = active;
             // The cached transcript of that session is short for good. Recording it here (and dropping it on the next
-            // capture) keeps the hole from coming back if the reader moves on before the queued reload runs: opening the
-            // session again then loads it from the store instead of restoring the truncated copy.
+            // capture or load) keeps the hole from coming back if the reader moves on before the queued reload runs.
             _overflowReloadPending.Add(reloadSession.Id);
             EnqueueUiUpdate(() =>
             {
@@ -984,9 +983,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 // is re-attached from the backend's active turn, so the rest of the turn lands as ordinary appended rows.
                 if (string.Equals(_activeLiveSession?.Id, reloadSession.Id, StringComparison.Ordinal))
                 {
-                    _overflowReloadPending.Remove(reloadSession.Id);
-                    _sessionUiStates.Remove(reloadSession.Id);
-                    _sessionUiStateOrder.Remove(reloadSession.Id);
                     LoadLiveSessionCore(reloadSession);
                 }
             });

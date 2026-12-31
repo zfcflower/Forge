@@ -634,6 +634,15 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
             return;
         }
 
+        // The reload is really happening now: a session whose parked buffer overflowed has no cached transcript left, so
+        // this load (and every later visit) has to come from the store instead of the truncated copy.
+        if (_overflowReloadPending.Remove(session.Id))
+        {
+            _sessionUiStates.Remove(session.Id);
+            _sessionUiStateOrder.Remove(session.Id);
+            _sessionEventBuffers.Remove(session.Id);
+        }
+
         AdoptBottomGroupWishForSession(session.Id);
         AdoptLiveBackgroundJobsForSession(session.Id);
         ActivateSessionUi(session);

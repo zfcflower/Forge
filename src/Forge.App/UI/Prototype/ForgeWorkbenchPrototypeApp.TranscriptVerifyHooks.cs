@@ -899,6 +899,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     /// <summary>Whether the send path would stop on the composer draft as a local command instead of sending it.</summary>
     internal bool ComposerLocalCommandClaimsCurrentDraftForTest() => TryHandleComposerLocalCommand();
 
+    /// <summary>Whether the send path would stop on the composer draft as a prototype command instead of sending it.</summary>
+    internal bool ComposerPrototypeCommandClaimsCurrentDraftForTest() =>
+        TryHandlePrototypeComposerCommand(_composerEditor.Value.Trim());
+
     internal void ShowTranscriptRowAtTopForTest(int rowIndex)
     {
         if (rowIndex >= 0 && rowIndex < _transcriptItems.Count)

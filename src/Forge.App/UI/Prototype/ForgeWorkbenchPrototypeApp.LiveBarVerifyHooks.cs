@@ -270,26 +270,33 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             _transcriptRows.Reset(0);
             _liveTurn = null;
             _activeLiveSession = overflow;
-            _isRunning = false;
-            _runningLiveSessionId = null;
+            // The snapshot has to carry the running turn, otherwise the replay below would run with the turn idle and could
+            // never catch a reload that is skipped for running turns.
+            _isRunning = true;
+            _runningLiveSessionId = overflowId;
             CaptureActiveSessionUiState(overflowId);
 
             // Parked behind another tab while its turn keeps running: more events arrive than the buffer holds.
             _activeLiveSession = overflowOther;
+            _isRunning = false;
+            _runningLiveSessionId = null;
+            ClearLiveSessionTranscriptState();
+            _transcriptItems.Clear();
+            _transcriptRows.Reset(0);
             for (var i = 0; i < 520; i++)
             {
                 ProcessBackendSessionEntry(BarEvent(overflowId, new AgentUserMessagePersisted("root", i + 1)), replay: false);
             }
 
             _activeLiveSession = overflow;
-            _isRunning = true;
-            _runningLiveSessionId = overflowId;
             TryRestoreSessionUiState(overflow);
-            // Leaving again before the queued reload ran: the truncated copy must not be cached.
+            Check(_isRunning, "Expected the restored snapshot to report the parked turn as still running");
+            // Leaving again before the queued reload ran: the truncated copy must not be cached, so the next visit loads
+            // the turn from the store.
             CaptureActiveSessionUiState(overflowId);
 
-            Check(!_sessionUiStates.ContainsKey(overflowId),
-                "Expected an overflowed parked buffer to leave the session without a cached transcript so it reloads from the store");
+            Check(!TryRestoreSessionUiState(overflow),
+                "Expected an overflowed parked buffer to leave the session without a cached transcript so the next visit loads from the store");
 
             _sessionUiStates.Remove(overflowId);
             _sessionUiStateOrder.Remove(overflowId);

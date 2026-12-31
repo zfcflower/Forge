@@ -683,14 +683,30 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return false;
         }
 
-        if (string.Equals(content, "/bench", StringComparison.OrdinalIgnoreCase))
+        var isBench = string.Equals(content, "/bench", StringComparison.OrdinalIgnoreCase);
+        var isClear = string.Equals(content, "/clear", StringComparison.OrdinalIgnoreCase);
+        var isSettings = string.Equals(content, "/settings", StringComparison.OrdinalIgnoreCase);
+        if (!isBench && !isClear && !isSettings)
+        {
+            return false;
+        }
+
+        // A prototype command edits the transcript or window state, which would drop the staged revert's banner and row
+        // while the backend revert stays staged; the pending revert has to be finished or undone first.
+        if (_pendingRevert is not null)
+        {
+            _statusMessage = Loc.Instance["session.message.pendingRevert"];
+            return true;
+        }
+
+        if (isBench)
         {
             ClearComposerDraftCompletely();
             InjectStressRows(100_000);
             return true;
         }
 
-        if (string.Equals(content, "/clear", StringComparison.OrdinalIgnoreCase))
+        if (isClear)
         {
             ClearComposerDraftCompletely();
             ApplyTranscriptRows([], _activeLiveSession);
@@ -698,14 +714,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return true;
         }
 
-        if (string.Equals(content, "/settings", StringComparison.OrdinalIgnoreCase))
-        {
-            ClearComposerDraftCompletely();
-            OpenOrFocusSettingsWindow("appearance");
-            return true;
-        }
-
-        return false;
+        ClearComposerDraftCompletely();
+        OpenOrFocusSettingsWindow("appearance");
+        return true;
     }
 
     private void ComposerQueueSendCore()
