@@ -96,8 +96,10 @@ public sealed class ReviewRunner
 
     private const string ResultSeparator = "\n\n---\n\n";
 
-    // One review per plan/session at a time: a second review of another step queues behind the active one.
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> planGates =
+    // One branch-scope review per plan/session at a time: the same change set is not read twice at once. Step reviews need no
+    // gate here - the pending-step reservation already refuses a second review of the same step, and reviews of different
+    // steps run in parallel, queued by the scheduler's own run slots.
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> branchGates =
         new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private readonly SubAgentScheduler scheduler;
     private readonly IReviewChangeSetSource changeSets;
@@ -403,11 +405,14 @@ public sealed class ReviewRunner
                 };
             }
 
-            // Reviews of one plan are serialized across every entry point; a different step queues behind the active one
-            // instead of starting a second provider stream or being dropped as busy.
-            planGate = planGates.GetOrAdd(PlanKey(context.SessionId, context.WorkingDirectory), static _ => new SemaphoreSlim(1, 1));
-            await planGate.WaitAsync(ct).ConfigureAwait(false);
-            Interlocked.Exchange(ref gateHeld, 1);
+            // A branch review names no step, so nothing else already reserves its target: reviews of one plan's branch are
+            // serialized across every entry point, while a step review runs beside any other step's review.
+            if (request.Step is null)
+            {
+                planGate = branchGates.GetOrAdd(PlanKey(context.SessionId, context.WorkingDirectory), static _ => new SemaphoreSlim(1, 1));
+                await planGate.WaitAsync(ct).ConfigureAwait(false);
+                Interlocked.Exchange(ref gateHeld, 1);
+            }
 
             var (brief, wanted, deltaFrom) = await WithDeltaAsync(request, ct).ConfigureAwait(false);
 
@@ -1308,13 +1313,13 @@ public sealed class ReviewRunner
         _ => string.Empty,
     };
 
-    /// <summary>One key per plan/session and worktree, so every review entry point serializes on the same gate.</summary>
+    /// <summary>One key per plan/session and worktree, so every branch review entry point serializes on the same gate.</summary>
     private static string PlanKey(string sessionId, string workingDirectory) =>
         sessionId + "\u001f" + Path.TrimEndingDirectorySeparator(workingDirectory.Trim());
 
     /// <summary>
     /// A callback that runs at most once, whatever order the end paths reach it in: a review ends in its report hook, but the
-    /// same run can also end before it started (a refusal, an unreadable change set, a cancelled start) - and the plan gate
+    /// same run can also end before it started (a refusal, an unreadable change set, a cancelled start) - and the branch gate
     /// must not be released twice for one review.
     /// </summary>
     private static Action Once(Action? action)

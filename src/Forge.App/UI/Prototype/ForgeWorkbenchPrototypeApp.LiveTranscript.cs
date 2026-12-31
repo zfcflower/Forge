@@ -3433,7 +3433,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     }
 
     /// <summary>The round header of <paramref name="roundNumber"/> in the reloaded transcript, when it carried that round.</summary>
-    private ForgeTranscriptItem? FindReplayedRoundMetaRow(int roundNumber)    {
+    private ForgeTranscriptItem? FindReplayedRoundMetaRow(int roundNumber)
+    {
         for (var i = _transcriptItems.Count - 1; i >= 0; i--)
         {
             if (!_transcriptItems.IsRealRow(i))

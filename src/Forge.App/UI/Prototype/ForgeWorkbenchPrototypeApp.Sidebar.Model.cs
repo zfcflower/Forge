@@ -1203,7 +1203,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             WorkspacePath = parentSession.WorkspacePath,
             WorktreePath = parentSession.WorktreePath,
             AgentState = state,
-            AgentStatusText = sub.OutcomeUnknown ? Loc.Instance["subagent.ended"] : SidebarAgentStatusText(state),
+            AgentStatusText = sub.OutcomeUnknown
+                ? Loc.Instance["subagent.ended"]
+                : sub.Interrupted
+                    ? Loc.Instance["subagent.interrupted"]
+                    : SidebarAgentStatusText(state),
             IsRunning = !sub.OutcomeUnknown && sub.Status is SubAgentStatus.Queued or SubAgentStatus.Running,
             ProjectId = project.Id,
             RootPath = project.RootPath,

@@ -702,6 +702,51 @@ public sealed class ReviewBackgroundTests : IDisposable
             Task.FromResult<IReadOnlyList<ReviewConclusion>>(Recorded);
     }
 
+    /// <summary>
+    /// Regression: reviews of different steps used to queue behind one another on a per-plan gate, so a second step's review
+    /// never started while the first reviewer was still reading. Two different steps must both start at once; only the same
+    /// step is refused (its pending mark is already taken).
+    /// </summary>
+    [Fact]
+    public async Task Reviews_of_two_different_steps_start_side_by_side()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
+        var first = await AddReviewableStepAsync(todos, ct);
+        var second = await AddReviewableStepAsync(todos, ct);
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        var ledger = new StepReviewLedger();
+        var reported = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reportCount = 0;
+        scheduler.BackgroundReports = _ =>
+        {
+            if (Interlocked.Increment(ref reportCount) == 2)
+            {
+                reported.TrySetResult();
+            }
+
+            return ValueTask.CompletedTask;
+        };
+        var tool = Tool(scheduler, new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger));
+
+        var firstStarted = await Review(tool, first.Id, ct);
+        // Would block forever on the old per-plan gate: both reviewers are still waiting for the same reply.
+        var secondStarted = await Review(tool, second.Id, ct).WaitAsync(TimeSpan.FromSeconds(30), ct);
+
+        Assert.False(firstStarted.IsError, firstStarted.Content);
+        Assert.Contains("Review started", firstStarted.Content, StringComparison.Ordinal);
+        Assert.False(secondStarted.IsError, secondStarted.Content);
+        Assert.Contains("Review started", secondStarted.Content, StringComparison.Ordinal);
+        Assert.True(ledger.TryGetReviewPending(Session, first.Id, out _));
+        Assert.True(ledger.TryGetReviewPending(Session, second.Id, out _));
+
+        reply.SetResult("```json\n{\"verdict\":\"approve\",\"summary\":\"Nothing to fix.\",\"findings\":[]}\n```");
+        await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+        Assert.False(ledger.TryGetReviewPending(Session, first.Id, out _));
+        Assert.False(ledger.TryGetReviewPending(Session, second.Id, out _));
+    }
+
     private static async Task<TodoItem> AddReviewableStepAsync(SqliteTodoStore todos, CancellationToken ct)
     {
         var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);

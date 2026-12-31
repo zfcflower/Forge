@@ -4892,6 +4892,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             {
                 if (_activeTurnCtsBySession.TryRemove(kv.Key, out var removed))
                 {
+                    _activeTurnUserSeqBySession.TryRemove(kv.Key, out _);
                     CancelTurnSource(removed);
                 }
             }
