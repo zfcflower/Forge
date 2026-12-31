@@ -566,16 +566,23 @@ internal static class ForgeTranscriptLocalization
 
         if (item.Segments is List<ForgeDurationSegment> segments)
         {
-            var count = Math.Min(segments.Count, steps.Count);
-            for (var i = 0; i < count; i++)
+            // A segment names the step it draws: the bar carries the steps that own a segment, so a segment's position
+            // says nothing about which step it belongs to.
+            for (var i = 0; i < segments.Count; i++)
             {
                 var segment = segments[i];
-                var step = steps[i];
+                var stepIndex = segment.StepIndex;
+                if ((uint)stepIndex >= (uint)steps.Count)
+                {
+                    continue;
+                }
+
+                var step = steps[stepIndex];
                 var durationMs = segment.DurationMs > 0 ? segment.DurationMs : step.DurationMs;
                 segments[i] = segment with
                 {
                     Label = step.Family == ForgeStepFamily.Thinking ? ThinkingName : segment.Label,
-                    HoverPreview = StepTooltip(step, i + 1, durationMs),
+                    HoverPreview = StepTooltip(step, stepIndex + 1, durationMs),
                 };
             }
         }
