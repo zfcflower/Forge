@@ -208,6 +208,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             _transcriptItems.Add(replayedDivider);
             _transcriptRows.Reset(3);
 
+            // The reload itself: the live state is dropped first, then the stored rows land (ApplyTranscriptRowsClean).
+            ClearLiveSessionTranscriptState();
             _liveTurn = null;
             _liveTurnNumber = 3;
             _activeLiveSession = session;
