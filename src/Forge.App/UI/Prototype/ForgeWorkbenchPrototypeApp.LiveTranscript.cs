@@ -5894,14 +5894,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         var liveTurnRemoved = _liveTurn is { } live && live.UserRowIndex >= index;
         var count = _transcriptItems.Count - index;
-        for (var i = _transcriptItems.Count - 1; i >= index; i--)
-        {
-            _transcriptItems.RemoveAt(i);
-            _transcriptRows.Remove(i, 1);
-        }
-
         if (count > 0)
         {
+            for (var i = _transcriptItems.Count - 1; i >= index; i--)
+            {
+                _transcriptItems.RemoveAt(i);
+            }
+
+            _transcriptRows.Remove(index, count);
             ShiftMainRowIndicesForRemove(index, count);
         }
 

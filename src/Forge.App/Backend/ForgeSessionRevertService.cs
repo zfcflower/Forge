@@ -87,7 +87,8 @@ internal sealed class ForgeSessionRevertService : IDisposable
                 await _checkpoints.RestoreRewindOriginalAsync(previousPlan, ct).ConfigureAwait(false);
             }
 
-            plan = _checkpoints is null ? null : await _checkpoints.PlanRewindFilesAsync(sessionId, fromTurn, fromSeq, ct).ConfigureAwait(false);
+            // The caller already resolved fromTurn to the boundary turn for fromSeq; do not rescan the metrics table.
+            plan = _checkpoints is null ? null : await _checkpoints.PlanRewindFilesAsync(sessionId, fromTurn, boundarySeq: 0, ct).ConfigureAwait(false);
             record = new SessionRevertRecord(sessionId, fromSeq, fromTurn, SerializePlan(plan), DateTimeOffset.UtcNow);
             await _reverts.StageAsync(record, ct).ConfigureAwait(false);
         }

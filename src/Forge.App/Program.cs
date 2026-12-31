@@ -242,6 +242,32 @@ internal static partial class Program
                 exitCode = 1;
             }
 
+            // The background tasks panel renders the session's jobs, keeps its selection when a job settles and gives the
+            // tab back once the finished rows are cleared.
+            app.StartBackgroundJobForTest("shell-verify", "sleep 60");
+            app.RevealBackgroundJobPanelForTest("shell-verify");
+            host.Settle();
+            var jobRow = host.Find("sleep 60", Role.ListItem);
+            var jobRowRendered = jobRow.Bounds.Width > 60f && jobRow.Bounds.Height > 10f &&
+                app.RunningBackgroundJobCountForTest() == 1 && app.HasBottomJobsTabForTest;
+            host.Click("sleep 60", Role.ListItem);
+            host.Settle();
+            var jobSelected = string.Equals(app.SelectedBackgroundJobIdForTest, "shell-verify", StringComparison.Ordinal);
+            app.FinishBackgroundJobForTest("shell-verify", "sleep 60");
+            host.Settle();
+            var jobSettled = app.RunningBackgroundJobCountForTest() == 0 && app.BottomJobCountForTest == 1 &&
+                string.Equals(app.SelectedBackgroundJobIdForTest, "shell-verify", StringComparison.Ordinal);
+            CheckState(host, "Bottom Background Jobs Panel");
+            host.Click("清除已完成", Role.Button);
+            host.Settle();
+            var jobsCleared = app.BottomJobCountForTest == 0 && !app.HasBottomJobsTabForTest;
+            sb.AppendLine($"[BottomJobsPanel] RowRendered={jobRowRendered}, Selected={jobSelected}, Settled={jobSettled}, Cleared={jobsCleared}");
+            if (!jobRowRendered || !jobSelected || !jobSettled || !jobsCleared)
+            {
+                sb.AppendLine("  - Expected the background jobs panel to render the job row, keep its selection when the job settles and drop its tab after clearing the finished rows");
+                exitCode = 1;
+            }
+
             // Steady render allocation for every right-sidebar panel state with the bottom dock folded out of the way.
             app.SetBottomMinimizedForTest(true);
             (string Name, int Top, int FilesSub, int ArtifactsSub, int Bottom)[] rightPanelStates =

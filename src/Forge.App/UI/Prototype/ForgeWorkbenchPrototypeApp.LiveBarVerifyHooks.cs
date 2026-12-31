@@ -206,6 +206,57 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             _liveTurnNumber = savedTurnNumber;
         }
 
+        // Regression: an overflowed parked buffer leaves the session with no cached transcript, so opening it again loads
+        // the turn from the store - also while that turn still runs, where the reload used to be skipped.
+        {
+            var savedActiveSession = _activeLiveSession;
+            var savedTurn = _liveTurn;
+            var savedRunning = _isRunning;
+            var savedRunningId = _runningLiveSessionId;
+
+            const string overflowId = "verify-bar-overflow";
+            const string overflowOtherId = "verify-bar-overflow-other";
+            var overflow = new SessionInfo(overflowId, TranscriptWorkspaceRoot, "Overflow", DateTimeOffset.UtcNow);
+            var overflowOther = new SessionInfo(overflowOtherId, TranscriptWorkspaceRoot, "Other", DateTimeOffset.UtcNow);
+            _sessionUiStates.Remove(overflowId);
+            _sessionUiStateOrder.Remove(overflowId);
+            _sessionEventBuffers.Remove(overflowId);
+            _overflowReloadPending.Remove(overflowId);
+            _transcriptItems.Clear();
+            _transcriptRows.Reset(0);
+            _liveTurn = null;
+            _activeLiveSession = overflow;
+            _isRunning = false;
+            _runningLiveSessionId = null;
+            CaptureActiveSessionUiState(overflowId);
+
+            // Parked behind another tab while its turn keeps running: more events arrive than the buffer holds.
+            _activeLiveSession = overflowOther;
+            for (var i = 0; i < 520; i++)
+            {
+                ProcessBackendSessionEntry(BarEvent(overflowId, new AgentUserMessagePersisted("root", i + 1)), replay: false);
+            }
+
+            _activeLiveSession = overflow;
+            _isRunning = true;
+            _runningLiveSessionId = overflowId;
+            TryRestoreSessionUiState(overflow);
+            // Leaving again before the queued reload ran: the truncated copy must not be cached.
+            CaptureActiveSessionUiState(overflowId);
+
+            Check(!_sessionUiStates.ContainsKey(overflowId),
+                "Expected an overflowed parked buffer to leave the session without a cached transcript so it reloads from the store");
+
+            _sessionUiStates.Remove(overflowId);
+            _sessionUiStateOrder.Remove(overflowId);
+            _sessionEventBuffers.Remove(overflowId);
+            _overflowReloadPending.Remove(overflowId);
+            _activeLiveSession = savedActiveSession;
+            _liveTurn = savedTurn;
+            _isRunning = savedRunning;
+            _runningLiveSessionId = savedRunningId;
+        }
+
         return string.Join(" | ", errors);
     }
 }

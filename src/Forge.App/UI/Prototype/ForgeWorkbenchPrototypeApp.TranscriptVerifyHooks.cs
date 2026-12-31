@@ -419,6 +419,47 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     /// <summary>The running background job count the bottom jobs panel badge shows for the session on screen.</summary>
     internal int RunningBackgroundJobCountForTest() => CountRunningBackgroundJobs();
 
+    /// <summary>The job the bottom jobs panel has selected, as the clear-completed and cancel buttons read it.</summary>
+    internal string? SelectedBackgroundJobIdForTest => _selectedBackgroundJobId;
+
+    /// <summary>Whether the bottom dock carries the background jobs tab.</summary>
+    internal bool HasBottomJobsTabForTest =>
+        _bottomTabs.Exists(static tab => string.Equals(tab.Id, "btab_jobs", StringComparison.Ordinal));
+
+    /// <summary>Starts a background job of the session on screen, as the runtime's Started event would.</summary>
+    internal void StartBackgroundJobForTest(string jobId, string description)
+    {
+        var sessionId = _liveJobsOwnerSessionId ?? string.Empty;
+        TrackBackgroundJobStarted(new AgentBackgroundJobStarted(
+            "root",
+            jobId,
+            BackgroundJobKinds.Shell,
+            description,
+            sessionId,
+            sessionId));
+    }
+
+    /// <summary>Settles the background job on screen as completed, as the runtime's Finished event would.</summary>
+    internal void FinishBackgroundJobForTest(string jobId, string description)
+    {
+        var sessionId = _liveJobsOwnerSessionId ?? string.Empty;
+        TrackBackgroundJobFinished(new AgentBackgroundJobFinished(
+            "root",
+            jobId,
+            BackgroundJobKinds.Shell,
+            false,
+            description,
+            sessionId,
+            sessionId,
+            null,
+            BackgroundJobState.Completed,
+            TimeSpan.FromSeconds(60),
+            "background minute task done"));
+    }
+
+    /// <summary>Opens the bottom dock on the background jobs panel with <paramref name="jobId"/> selected.</summary>
+    internal void RevealBackgroundJobPanelForTest(string jobId) => RevealBackgroundJobPanel(jobId);
+
     internal void EmitBackgroundTextDeltaForTest(string sessionId, string text)
     {
         EnqueueAgentEvent(new AgentTextDelta("root", text), null, sessionId, Interlocked.Read(ref _turnGeneration));

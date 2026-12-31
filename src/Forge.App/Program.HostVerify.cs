@@ -39,11 +39,20 @@ internal static partial class Program
                 return messages[messages.GetArrayLength() - 1].GetProperty("role").GetString() ?? string.Empty;
             }
 
+            var titleRequestCapped = 0;
             using var server = new FakeOpenAiServer((body, usage) =>
             {
                 if (!body.Contains("\"tools\":[{", StringComparison.Ordinal))
                 {
-                    // The session title request carries no tools.
+                    // The session title request carries no tools. Like a model that reasons by default, the answer spends
+                    // its output budget on reasoning before it ever reaches a title: a request that carries an output cap
+                    // comes back cut off with reasoning only, so no title text exists to name the session with.
+                    if (body.Contains("\"max_completion_tokens\":", StringComparison.Ordinal))
+                    {
+                        Interlocked.Exchange(ref titleRequestCapped, 1);
+                        return ChatReasoningOnlyPayload("weighing a title for the conversation", usage);
+                    }
+
                     return ChatTextPayload("Release notes check", usage);
                 }
 
@@ -370,11 +379,17 @@ internal static partial class Program
                 await Task.Delay(50).ConfigureAwait(false);
             }
 
-            sb.AppendLine($"[HostTitle] Title='{generatedTitle}', Source={generatedSource}");
+            sb.AppendLine($"[HostTitle] Title='{generatedTitle}', Source={generatedSource}, RequestCapped={Volatile.Read(ref titleRequestCapped)}");
             if (!string.Equals(generatedTitle, "Release notes check", StringComparison.Ordinal)
                 || generatedSource != SessionTitleSource.Agent)
             {
                 sb.AppendLine("  - Expected the background title request to name the session from the model answer");
+                exitCode = 1;
+            }
+
+            if (Volatile.Read(ref titleRequestCapped) != 0)
+            {
+                sb.AppendLine("  - Expected the background title request to carry no output cap that reasoning can exhaust");
                 exitCode = 1;
             }
 
@@ -862,6 +877,18 @@ internal static partial class Program
             + "\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"" + escaped + "\"},\"finish_reason\":null}]}\n\n"
             + "data: {\"id\":\"fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"fake-model\","
             + "\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+            + usage.ChunkJson()
+            + "data: [DONE]\n\n";
+    }
+
+    /// <summary>An answer cut off at its output cap while still reasoning: reasoning content, no text, finish reason length.</summary>
+    private static string ChatReasoningOnlyPayload(string reasoning, FakeUsage usage)
+    {
+        var escaped = JsonEncodedText.Encode(reasoning).ToString();
+        return "data: {\"id\":\"fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"fake-model\","
+            + "\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"reasoning_content\":\"" + escaped + "\"},\"finish_reason\":null}]}\n\n"
+            + "data: {\"id\":\"fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"fake-model\","
+            + "\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"length\"}]}\n\n"
             + usage.ChunkJson()
             + "data: [DONE]\n\n";
     }

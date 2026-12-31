@@ -20,9 +20,9 @@ internal sealed record TurnFileRestorePart(string RepositoryRoot, IReadOnlyList<
 internal sealed record TurnFileRestore(IReadOnlyList<TurnFileRestorePart> Parts);
 
 /// <summary>
-/// One repository's planned rewind: the restored paths, their current (pre-rewind) content tree for Undo and the
-/// pre-reverted-turns tree the rewind will restore. Both trees are path-scoped snapshots so they compare directly with a
-/// fresh <c>SnapshotPathsTreeAsync</c> of the worktree.
+/// One repository's planned rewind: the restored paths, their current (pre-rewind) path-scoped content tree for Undo and
+/// the pre-reverted-turns tree the rewind restores. The baseline tree is the complete tree of the worktree before the
+/// first reverted turn; every read of it is path-limited to <see cref="Paths"/>.
 /// </summary>
 internal sealed record TurnRewindPart(
     string RepositoryRoot,
@@ -302,7 +302,6 @@ internal sealed class ForgeTurnCheckpointService : ISubAgentCheckpoint, ISession
         foreach (var (root, turns) in groups)
         {
             turns.Sort(static (left, right) => left.Turn.CompareTo(right.Turn));
-            var paths = new HashSet<string>(StringComparer.Ordinal);
             string? currentTree = null;
             string? finalTree = null;
             for (var index = 0; index < turns.Count; index++)
@@ -332,16 +331,19 @@ internal sealed class ForgeTurnCheckpointService : ISubAgentCheckpoint, ISession
                 }
 
                 finalTree = after;
-                if (string.Equals(after, checkpoint.TreeBefore, StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                foreach (var path in await _git.GetTreeDiffPathsAsync(root, checkpoint.TreeBefore, after, ct).ConfigureAwait(false))
-                {
-                    paths.Add(path);
-                }
             }
+
+            var baseline = turns[0].TreeBefore;
+            if (finalTree is null || string.Equals(finalTree, baseline, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            // What the reverted turns changed in net: a path changed and changed back needs no restore, so one diff
+            // between the pre-rewind tree and where the reverted turns left the worktree lists exactly the paths to restore.
+            var paths = new HashSet<string>(
+                await _git.GetTreeDiffPathsAsync(root, baseline, finalTree, ct).ConfigureAwait(false),
+                StringComparer.Ordinal);
 
             // A path another session recorded in this shared worktree, and this session never wrote, is that session's
             // change rather than this rewind's; leave it alone.
@@ -365,18 +367,13 @@ internal sealed class ForgeTurnCheckpointService : ISubAgentCheckpoint, ISession
 
             var ordered = paths.Order(StringComparer.Ordinal).ToList();
             var original = await _git.SnapshotPathsTreeAsync(root, ordered, ct).ConfigureAwait(false);
-            if (finalTree is not null)
+            var diverged = await _git.GetTreeDiffPathsAsync(root, original, finalTree, ordered, ct).ConfigureAwait(false);
+            if (diverged.Count > 0)
             {
-                var expected = await _git.SnapshotRevisionPathsTreeAsync(root, finalTree, ordered, ct).ConfigureAwait(false);
-                var diverged = await _git.GetTreeDiffPathsAsync(root, expected, original, ct).ConfigureAwait(false);
-                if (diverged.Count > 0)
-                {
-                    throw new InvalidOperationException(
-                        "Cannot rewind because these files changed after the reverted turns: " + string.Join(", ", diverged));
-                }
+                throw new InvalidOperationException(
+                    "Cannot rewind because these files changed after the reverted turns: " + string.Join(", ", diverged));
             }
 
-            var baseline = await _git.SnapshotRevisionPathsTreeAsync(root, turns[0].TreeBefore, ordered, ct).ConfigureAwait(false);
             parts.Add(new TurnRewindPart(root, ordered, original, baseline));
         }
 
@@ -396,8 +393,7 @@ internal sealed class ForgeTurnCheckpointService : ISubAgentCheckpoint, ISession
         foreach (var part in plan.Parts)
         {
             var current = await _git.SnapshotPathsTreeAsync(part.RepositoryRoot, part.Paths, ct).ConfigureAwait(false);
-            var expected = await _git.SnapshotRevisionPathsTreeAsync(part.RepositoryRoot, part.BaselineTree, part.Paths, ct).ConfigureAwait(false);
-            foreach (var path in await _git.GetTreeDiffPathsAsync(part.RepositoryRoot, expected, current, ct).ConfigureAwait(false))
+            foreach (var path in await _git.GetTreeDiffPathsAsync(part.RepositoryRoot, current, part.BaselineTree, part.Paths, ct).ConfigureAwait(false))
             {
                 if (seen.Add(path))
                 {
@@ -455,7 +451,7 @@ internal sealed class ForgeTurnCheckpointService : ISubAgentCheckpoint, ISession
     {
         ArgumentNullException.ThrowIfNull(part);
         var currentTree = await _git.SnapshotPathsTreeAsync(part.RepositoryRoot, part.Paths, ct).ConfigureAwait(false);
-        var divergedFromBaseline = await _git.GetTreeDiffPathsAsync(part.RepositoryRoot, currentTree, part.BaselineTree, ct).ConfigureAwait(false);
+        var divergedFromBaseline = await _git.GetTreeDiffPathsAsync(part.RepositoryRoot, currentTree, part.BaselineTree, part.Paths, ct).ConfigureAwait(false);
         if (divergedFromBaseline.Count == 0)
         {
             await _git.RestoreTreePathsAsync(part.RepositoryRoot, part.OriginalTree, part.Paths, ct).ConfigureAwait(false);

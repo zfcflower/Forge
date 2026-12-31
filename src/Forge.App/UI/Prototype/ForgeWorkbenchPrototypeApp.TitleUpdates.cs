@@ -82,6 +82,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         _pendingAutomationOrigins.Remove(sessionId);
         _turnDone.Drop(sessionId);
         _sessionEventBuffers.Remove(sessionId);
+        _overflowReloadPending.Remove(sessionId);
         _sidebarAgentStates.Remove(sessionId);
         _sessionUiStateOrder.Remove(sessionId);
         if (_sessionUiStates.Remove(sessionId, out var state))

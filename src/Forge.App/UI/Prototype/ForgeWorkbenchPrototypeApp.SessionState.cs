@@ -124,6 +124,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private readonly Dictionary<string, SavedScrollPosition> _evictedScrollPositions = new(StringComparer.Ordinal);
     private readonly List<string> _evictedScrollOrder = [];
     private readonly Dictionary<string, SessionEventBuffer> _sessionEventBuffers = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _overflowReloadPending = new(StringComparer.Ordinal);
     private readonly Dictionary<string, QueuedApproval> _queuedApprovals = new(StringComparer.Ordinal);
 
     private static bool IsSubAgentBottomTab(WorkbenchTab tab) =>
@@ -474,6 +475,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         _transcriptItems = new ForgeVirtualTranscriptList();
         _transcriptRows = new ListRows(estimate: 76f, capacity: 256);
         _contextMenuRowIndex = -1;
+        // A session whose parked buffer overflowed keeps no cached transcript: what is on screen is missing everything past
+        // the limit, so the next load has to come from the store instead of restoring that short copy.
+        if (_overflowReloadPending.Remove(sessionId))
+        {
+            ScheduleIdleTrim();
+            return;
+        }
+
         StoreSessionUiState(state);
         ScheduleIdleTrim();
     }
@@ -964,6 +973,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             buffer.Overflowed = false;
             var reloadSession = active;
+            // The cached transcript of that session is short for good. Recording it here (and dropping it on the next
+            // capture) keeps the hole from coming back if the reader moves on before the queued reload runs: opening the
+            // session again then loads it from the store instead of restoring the truncated copy.
+            _overflowReloadPending.Add(reloadSession.Id);
             EnqueueUiUpdate(() =>
             {
                 // A running turn reloads too: the events past the limit are gone for good, and leaving the transcript
@@ -971,6 +984,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 // is re-attached from the backend's active turn, so the rest of the turn lands as ordinary appended rows.
                 if (string.Equals(_activeLiveSession?.Id, reloadSession.Id, StringComparison.Ordinal))
                 {
+                    _overflowReloadPending.Remove(reloadSession.Id);
                     _sessionUiStates.Remove(reloadSession.Id);
                     _sessionUiStateOrder.Remove(reloadSession.Id);
                     LoadLiveSessionCore(reloadSession);
