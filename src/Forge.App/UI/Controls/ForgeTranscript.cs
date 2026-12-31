@@ -2814,7 +2814,8 @@ public static class ForgeTranscript
     internal static (ColorF Fill, ColorF Edge, ColorF Ink) SegmentColors(ForgePalette p, in ForgeDurationSegment segment) =>
         segment.IsFixed ? p.GetBackgroundJobColorsForTheme() : p.GetSegmentColorsForTheme(segment.Family);
 
-    private static ReadOnlySpan<ForgeTurnBarSlot> GetOrComputeBarSlots(        ForgeTranscriptItem item,
+    private static ReadOnlySpan<ForgeTurnBarSlot> GetOrComputeBarSlots(
+        ForgeTranscriptItem item,
         double trackWidth,
         float trackWidthF,
         out int slotCount)
