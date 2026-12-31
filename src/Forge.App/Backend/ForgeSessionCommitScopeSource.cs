@@ -14,10 +14,10 @@ namespace Forge.App.Backend;
 /// being committed would be missing from its own commit. Both checkpoints and that current-worktree comparison use the
 /// shared <see cref="GitSnapshotPolicy.ForDirectory"/> snapshot policy, so an omitted untracked file cannot look like a
 /// change. The diffs are whole-tree diffs, so a path another session wrote
-/// concurrently in the same window would count as this session's too; the sessions' write journals (the paths each
-/// session's own tool calls recorded in the same worktree, see <c>ITurnCheckpointStore.ListWrittenPathsAsync</c>) take
-/// those out - a path is kept only when no other session recorded it, or when this session's own subtree recorded it too
-/// (one worktree cannot split a file between two writers). A path nobody recorded keeps the window attribution.</para>
+/// concurrently in the same window counts as this session's too; the sessions' write journals (the paths each session's
+/// own tool calls recorded in the same worktree, see <c>ITurnCheckpointStore.ListWrittenPathsAsync</c>) take those out - a
+/// path is kept only when this session's own subtree recorded it and no other session did, so a file two sessions' journals
+/// both claim is left to the session that owns it. A path nobody recorded keeps the window attribution.</para>
 /// </summary>
 internal sealed class ForgeSessionCommitScopeSource(
     ISessionStore sessions,
@@ -343,10 +343,12 @@ internal sealed class ForgeSessionCommitScopeSource(
     }
 
     /// <summary>
-    /// Keeps only the candidate paths this session (or a model-spawned descendant it owns) recorded writing: the turn window
-    /// says what changed while the turn ran, the write journal says who changed it. A path no session recorded - a hand edit
-    /// in the user's editor, an IDE save, any writer that does not name its paths - was not this session's work, so a step
-    /// commit must not carry it.
+    /// Keeps only the candidate paths this session (or a model-spawned descendant it owns) recorded writing and no other
+    /// session recorded: the turn window says what changed while the turn ran, the write journal says who changed it. A
+    /// command's working-tree snapshot records whatever changed while it ran, so a file another session wrote at the same
+    /// time is in this journal too: neither session's step commit carries it and the session that owns it commits it. A
+    /// path no session recorded - a hand edit in the user's editor, an IDE save, any writer that does not name its paths -
+    /// was not this session's work, so a step commit must not carry it.
     /// </summary>
     private async Task<IReadOnlyList<string>> OnlyOwnWrittenPathsAsync(
         IReadOnlyList<string> tracked,
@@ -367,14 +369,13 @@ internal sealed class ForgeSessionCommitScopeSource(
 
         var owned = new HashSet<string>(tracked, StringComparer.Ordinal);
         var mine = new HashSet<string>(StringComparer.Ordinal);
+        var foreign = new HashSet<string>(StringComparer.Ordinal);
         foreach (var write in writes)
         {
-            if (owned.Contains(write.SessionId))
-            {
-                mine.Add(write.Path);
-            }
+            (owned.Contains(write.SessionId) ? mine : foreign).Add(write.Path);
         }
 
+        mine.ExceptWith(foreign);
         if (mine.Count == 0)
         {
             return [];
