@@ -593,7 +593,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                         var reusable = state is { Reusable: true, FinishedAt: { } reuseFinishedAt }
                             && DateTimeOffset.UtcNow - reuseFinishedAt < AgentOptions.DefaultSubAgentReuseWindow;
                         var stateForRow = reusable ? state : null;
-                        var agentId = stateForRow?.AgentId ?? child.Id;
+                        // A run still in flight is keyed by the scheduler's agent id, not by the child session id: the row must
+                        // carry that id or its finish and delta events can never find it again.
+                        var storedAgentId = string.IsNullOrEmpty(state?.AgentId) ? null : state!.AgentId;
+                        var agentId = stateForRow?.AgentId
+                            ?? (restored == SubAgentRestoreState.Running ? storedAgentId : null)
+                            ?? child.Id;
                         if (!seenAgentIds.Add(string.Concat(parentAgentId, "\u0000", state?.AgentId ?? agentId)))
                         {
                             parents.Enqueue((child.Id, agentId));
@@ -674,6 +679,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                             SeedSubAgentCacheTtl(s);
                             RefreshSubAgentReadout(s);
                             _liveSubAgentList.Add(s);
+                            if (s.Status is SubAgentStatus.Queued or SubAgentStatus.Running)
+                            {
+                                // A run still in flight owns this row: its deltas and its finish event arrive by agent id.
+                                _liveSubAgentsById[s.AgentId] = s;
+                            }
+
                             if (!s.IsReadOnly)
                             {
                                 // Docked finished roster child: old SyncSubAgentRegion docks every roster child without

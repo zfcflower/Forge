@@ -354,13 +354,13 @@ public sealed class ReviewRunner
     {
         ArgumentNullException.ThrowIfNull(request);
         var context = request.Context;
-        SemaphoreSlim? planGate = null;
-        var gateHeld = 0;
+        SemaphoreSlim? branchGate = null;
+        var branchGateHeld = 0;
         var ended = Once(() =>
         {
-            if (Interlocked.Exchange(ref gateHeld, 0) == 1)
+            if (Interlocked.Exchange(ref branchGateHeld, 0) == 1)
             {
-                planGate!.Release();
+                branchGate!.Release();
             }
         });
         var running = false;
@@ -409,9 +409,9 @@ public sealed class ReviewRunner
             // serialized across every entry point, while a step review runs beside any other step's review.
             if (request.Step is null)
             {
-                planGate = branchGates.GetOrAdd(PlanKey(context.SessionId, context.WorkingDirectory), static _ => new SemaphoreSlim(1, 1));
-                await planGate.WaitAsync(ct).ConfigureAwait(false);
-                Interlocked.Exchange(ref gateHeld, 1);
+                branchGate = branchGates.GetOrAdd(PlanKey(context.SessionId, context.WorkingDirectory), static _ => new SemaphoreSlim(1, 1));
+                await branchGate.WaitAsync(ct).ConfigureAwait(false);
+                Interlocked.Exchange(ref branchGateHeld, 1);
             }
 
             var (brief, wanted, deltaFrom) = await WithDeltaAsync(request, ct).ConfigureAwait(false);
@@ -514,7 +514,7 @@ public sealed class ReviewRunner
 
                         model: request.Model,
 
-                        // The plan gate goes back on the scheduler's own completion path too: a run cancelled before it shaped a
+                        // The branch gate goes back on the scheduler's own completion path too: a run cancelled before it shaped a
                         // report never reaches the hook above, and the queue would wait on it forever. `ended` is once-only, so
                         // whichever path fires first releases it.
                         onCompleted: ended,
@@ -977,7 +977,7 @@ public sealed class ReviewRunner
 
             if (ownsStep && step is not null)
             {
-                // Release the plan gate before announcing completion so any listener never races the release. `ended` is
+                // Release the branch gate before announcing completion so any listener never races the release. `ended` is
                 // once-only.
                 ended();
                 // One signal per finished step review, after the ledger is written: the window turns it into a notice, and a

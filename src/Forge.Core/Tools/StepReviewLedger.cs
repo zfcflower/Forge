@@ -495,7 +495,7 @@ public sealed class StepReviewLedger
         return removed;
     }
 
-    /// <summary>Every step of <paramref name="sessionId"/> that currently has a review in flight (including one waiting on the plan gate).</summary>
+    /// <summary>Every step of <paramref name="sessionId"/> that currently has a review in flight (including one reserved and still reading its change set).</summary>
     public IReadOnlyList<string> ReviewingStepIds(string sessionId)
     {
         if (!IsUsable(sessionId))

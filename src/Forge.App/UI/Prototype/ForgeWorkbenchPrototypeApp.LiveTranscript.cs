@@ -168,7 +168,7 @@ internal sealed class ForgeLiveSubAgent
     public bool OutcomeUnknown { get; set; }
 
     /// <summary>The child was mid-turn when the process went away: it has no ending of its own, which is not a failure.</summary>
-    public bool Interrupted { get; init; }
+    public bool Interrupted { get; set; }
     public bool IsReadOnly { get; set; }
     public bool FromStoredRow { get; init; }
     public bool HistoryLoaded { get; set; }
@@ -3795,6 +3795,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             existing.IsResumed = true;
             existing.MarkLiveThisRun();
             existing.OutcomeUnknown = false;
+            // A resumed child is running again: the interrupted mark belongs to the run the store remembered, not to this one.
+            existing.Interrupted = false;
             existing.Status = SubAgentStatus.Queued;
             existing.StatusNote = Loc.Instance["subagent.waitingSlot"];
             existing.StopRequested = false;
