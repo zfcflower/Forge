@@ -30,8 +30,8 @@ public sealed class BackgroundJobTracker : IDisposable
     private long sequence;
     private bool disposed;
 
-    /// <summary>Raised (on any thread) when a job leaves the live set; the session shell uses it to release a closed tab once idle.</summary>
-    public event Action? MembershipChanged;
+    /// <summary>Raised (on any thread) when a job leaves the live set, with the session that owned it; the session shell uses it to release a closed tab once idle and the window to redraw the session's running mark.</summary>
+    public event Action<string>? MembershipChanged;
 
     public BackgroundJobTracker(
         Action<AgentEvent>? events,
@@ -128,7 +128,7 @@ public sealed class BackgroundJobTracker : IDisposable
                 job.Cancellation.Dispose();
                 if (removed)
                 {
-                    NotifyMembershipChanged();
+                    NotifyMembershipChanged(job);
                 }
 
                 throw;
@@ -316,12 +316,12 @@ public sealed class BackgroundJobTracker : IDisposable
             job.Cancellation.Dispose();
             if (removed)
             {
-                NotifyMembershipChanged();
+                NotifyMembershipChanged(job);
             }
         }
     }
 
-    private void NotifyMembershipChanged()
+    private void NotifyMembershipChanged(Job job)
     {
         if (MembershipChanged is not { } changed)
         {
@@ -330,7 +330,7 @@ public sealed class BackgroundJobTracker : IDisposable
 
         try
         {
-            changed();
+            changed(string.IsNullOrEmpty(job.OwnerSessionId) ? job.SessionId : job.OwnerSessionId);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {

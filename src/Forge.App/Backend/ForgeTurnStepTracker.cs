@@ -45,6 +45,42 @@ internal sealed class ForgeTurnStepTracker
         _origin = origin == default ? DateTimeOffset.UtcNow : origin;
     }
 
+    /// <summary>Steps recorded so far in the round, for the running header a reopened transcript draws.</summary>
+    internal int StepCount
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _steps.Count;
+            }
+        }
+    }
+
+    /// <summary>Stage cards the round has opened so far.</summary>
+    internal int StageCount
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _stage;
+            }
+        }
+    }
+
+    /// <summary>Tool calls the round has started so far.</summary>
+    internal int ToolCount
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _toolCalls;
+            }
+        }
+    }
+
     internal void Observe(AgentEvent ev)
     {
         lock (_gate)

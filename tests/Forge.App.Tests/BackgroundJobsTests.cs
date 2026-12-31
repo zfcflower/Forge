@@ -498,7 +498,7 @@ public sealed class BackgroundJobsTests : IDisposable
             outputs: null,
             budget: OutputBudget.Default);
         var changes = 0;
-        tracker.MembershipChanged += () => Interlocked.Increment(ref changes);
+        tracker.MembershipChanged += _ => Interlocked.Increment(ref changes);
         var sink = tracker.SinkFor("session", "session", null);
         var start = sink.StartAsync(
             BackgroundJobKinds.Shell,
@@ -618,7 +618,7 @@ public sealed class BackgroundJobsTests : IDisposable
             store: null,
             outputs: null,
             budget: OutputBudget.Default);
-        tracker.MembershipChanged += () =>
+        tracker.MembershipChanged += _ =>
         {
             if (!tracker.HasAnyOutstanding)
             {

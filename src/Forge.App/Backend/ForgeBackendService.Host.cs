@@ -384,7 +384,7 @@ internal sealed partial class ForgeBackendService
             DynamicContext = agentId => DynamicContextFor(surface, agentId),
             StableContext = instance => StableContextFor(surface, instance, agentReview),
             Options = BuildAgentOptions(preferences, model),
-            LiveRunsChanged = () => SessionLiveWorkSettled?.Invoke(sessionId),
+            LiveRunsChanged = () => NotifySessionLiveWorkSettled(sessionId),
             SessionEvents = ev =>
             {
                 ObserveSubAgentEvent(sessionId, ev);

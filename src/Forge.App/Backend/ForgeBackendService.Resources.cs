@@ -603,8 +603,11 @@ internal sealed partial class ForgeBackendService
         return folders ?? [];
     }
 
-    private static void EnterResourceBusy(ConcurrentDictionary<string, int> map, string sessionId) =>
+    private void EnterResourceBusy(ConcurrentDictionary<string, int> map, string sessionId)
+    {
         map.AddOrUpdate(sessionId, 1, static (_, count) => count + 1);
+        NotifySessionLiveWorkChanged(sessionId);
+    }
 
     private void ExitResourceBusy(ConcurrentDictionary<string, int> map, string sessionId)
     {
@@ -624,7 +627,7 @@ internal sealed partial class ForgeBackendService
         }
 
         ResourceStateChanged?.Invoke();
-        SessionLiveWorkSettled?.Invoke(sessionId);
+        NotifySessionLiveWorkSettled(sessionId);
     }
 
     private AgentHost? ApplyPendingPromptReload(string sessionId)
