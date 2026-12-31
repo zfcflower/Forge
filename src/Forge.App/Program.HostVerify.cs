@@ -4,10 +4,10 @@ using System.Text.Json;
 using Forge.Abstractions;
 using Forge.App.Backend;
 using Forge.App.Localization;
+using Forge.App.UI.Controls;
 using Forge.Core.Agents;
 using Forge.Core.Automations;
 using Forge.Core.Storage;
-using Forge.UI;
 using Forge.Workspace;
 
 namespace Forge.App;

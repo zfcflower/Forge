@@ -1,8 +1,9 @@
 using System.Text;
 using CushtyUI;
 using CushtyUI.Platform;
+using Forge.App.UI.Theme;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 /// <summary>
 /// Allocation-efficient TeX/LaTeX math preprocessor and native CushtyUI display-formula renderer.

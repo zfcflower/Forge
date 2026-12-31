@@ -5,9 +5,10 @@ using CushtyUI.Platform;
 using Forge.Abstractions;
 using Forge.App.Backend;
 using Forge.App.Models;
-using Forge.UI;
 
 using Forge.App.Localization;
+using Forge.App.UI.Controls;
+using Forge.App.UI.Theme;
 
 namespace Forge.App.UI.Prototype;
 
@@ -345,7 +346,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             closedSub.ContextTokens = 0;
             closedSub.Turn = null;
             closedSub.LastTurn = null;
-            closedSub.ScrollState.Reset();
         }
         if (selectNeighbour && wasActive)
         {
@@ -2585,8 +2585,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     {
         public required ForgeLiveSubAgent Sub { get; init; }
         public required ForgeTranscriptCallbacks<Command> Callbacks { get; init; }
-        public required Command WheelCommand { get; init; }
-        public required Command WheelStepCommand { get; init; }
         public required Command BackToParent { get; init; }
         public required Command Stop { get; init; }
         public required Command LoadOlder { get; init; }
@@ -2606,8 +2604,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             Sub = sub,
             Callbacks = callbacks,
-            WheelCommand = wrap(SubAgentTranscriptWheelCommand),
-            WheelStepCommand = wrap(SubAgentTranscriptScrollStepCommand),
             BackToParent = wrap(FocusMainSessionFromSubAgentCommand),
             Stop = wrap(StopSubAgentTabCommand),
             LoadOlder = wrap(SubAgentLoadOlderCommand),
@@ -2659,9 +2655,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 hasTextSelection,
                 viewportWidth,
                 viewportHeight,
-                _transcriptDrawerDrag,
-                wheelState: sub.Items.Count >= 1_000 ? sub.ScrollState.Wheel : null,
-                onWheel: sub.Items.Count >= 1_000 ? context.WheelCommand : null);
+                _transcriptDrawerDrag);
         }
         finally
         {
@@ -2669,16 +2663,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         return true;
-    }
-
-    Command IForgeFloatingBottomTabHost.GetFloatingSubAgentWheelStepCommand(ForgeFloatingBottomTabWindowApp window)
-    {
-        if (window.SubAgentUi is { } context && MathF.Abs(context.Sub.ScrollState.PendingPx) >= 0.5f)
-        {
-            return context.WheelStepCommand;
-        }
-
-        return default;
     }
 
     void IForgeFloatingBottomTabHost.DismissAllContextMenus() => DismissAllContextMenus();
@@ -2744,7 +2728,6 @@ internal interface IForgeFloatingBottomTabHost
         float viewportHeight,
         Command toggleUsage,
         Command dismissUsage);
-    Command GetFloatingSubAgentWheelStepCommand(ForgeFloatingBottomTabWindowApp window);
     void DismissAllContextMenus();
 }
 
@@ -3401,12 +3384,6 @@ internal sealed partial class ForgeFloatingBottomTabWindowApp : CushtyUI.App, ID
                     FloatingSubAgentToggleUsageCommand,
                     FloatingSubAgentDismissUsageCommand))
             {
-                var step = _host.GetFloatingSubAgentWheelStepCommand(this);
-                if (step.IsSet)
-                {
-                    ui.At(Now + 0.008, step);
-                }
-
                 RenderFloatingNotifications(ui, p);
                 return;
             }

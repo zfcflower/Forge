@@ -4,11 +4,12 @@ using CushtyUI;
 using CushtyUI.Platform;
 using CushtyUI.Text;
 using Forge.App.Models;
+using Forge.App.UI.Controls;
+using Forge.App.UI.Theme;
 using Forge.Editor.Highlighting;
 using Forge.Editor.Languages;
 using Forge.Editor.Lsp;
 using Forge.Editor.Text;
-using Forge.UI;
 using EditorTextDocument = Forge.Editor.Text.TextDocument;
 
 using Forge.App.Localization;

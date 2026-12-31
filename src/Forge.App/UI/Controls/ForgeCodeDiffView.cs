@@ -3,11 +3,12 @@ using CushtyUI;
 using CushtyUI.Platform;
 using CushtyUI.Text;
 using Forge.App.Models;
+using Forge.App.UI.Theme;
 using Forge.Workspace;
 
 using Forge.App.Localization;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 public enum ForgeDiffLineKind
 {

@@ -2,9 +2,10 @@ using System.Runtime.InteropServices;
 using CushtyUI;
 using CushtyUI.Imaging;
 using CushtyUI.Platform;
+using Forge.App.UI.Theme;
 using Forge.Logging;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 /// <summary>
 /// Zero-allocation <c>using</c> scope helpers for unified Forge window title bars (<c>WindowFrame.Custom</c>)

@@ -1,6 +1,6 @@
 using System.Buffers;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 /// <summary>
 /// One laid-out visual slot produced by <see cref="ForgeTurnBarLayout.Compute"/>.

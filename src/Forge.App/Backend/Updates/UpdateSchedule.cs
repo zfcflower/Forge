@@ -1,4 +1,4 @@
-namespace Forge.App.Backend;
+namespace Forge.App.Backend.Updates;
 
 /// <summary>
 /// The automatic-check schedule (wave W10b). The preference token (<c>daily</c>/<c>weekly</c>/<c>never</c>) is read live, and

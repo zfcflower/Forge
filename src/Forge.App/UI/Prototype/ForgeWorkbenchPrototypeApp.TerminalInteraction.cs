@@ -3,9 +3,9 @@ using System.Text;
 using CushtyUI;
 using CushtyUI.Platform;
 using Forge.App.Models;
-using Forge.UI;
 using Forge.App.Terminal;
 using Forge.App.Terminal.Vt;
+using Forge.App.UI.Theme;
 using TerminalColor = Forge.App.Terminal.Vt.TerminalColor;
 
 namespace Forge.App.UI.Prototype;

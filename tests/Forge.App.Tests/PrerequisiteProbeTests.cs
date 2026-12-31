@@ -1,4 +1,4 @@
-using Forge.App.Backend;
+using Forge.App.Backend.Prerequisites;
 using Xunit;
 
 namespace Forge.App.Tests;

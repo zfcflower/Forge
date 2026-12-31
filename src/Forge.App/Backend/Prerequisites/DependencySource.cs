@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Forge.Logging;
 
-namespace Forge.App.Backend;
+namespace Forge.App.Backend.Prerequisites;
 
 /// <summary>
 /// Where the installable payloads come from: the snapshot embedded in this build, overridden entry by entry by the remote

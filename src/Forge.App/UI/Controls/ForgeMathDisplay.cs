@@ -1,8 +1,9 @@
 using CushtyUI;
 using CushtyUI.Imaging;
 using CushtyUI.Platform;
+using Forge.App.UI.Theme;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 public static partial class ForgeMath
 {

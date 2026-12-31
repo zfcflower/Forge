@@ -3,7 +3,7 @@ using System.Globalization;
 using System.Text;
 using Forge.Logging;
 
-namespace Forge.App.Backend;
+namespace Forge.App.Backend.Updates;
 
 /// <summary>
 /// Where the update applier keeps its state and how a version becomes a file name. Wave W10c's install protocol is private

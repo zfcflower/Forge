@@ -1,6 +1,6 @@
 using CushtyUI.Text;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 /// <summary>
 /// Bounded LRU cache of parsed <see cref="MarkdownDocument"/> instances for transcript rows so scrolled-off

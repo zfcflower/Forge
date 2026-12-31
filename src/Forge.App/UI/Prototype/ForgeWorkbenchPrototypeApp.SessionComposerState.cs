@@ -1,7 +1,7 @@
 using Forge.Abstractions;
 using Forge.App.Backend;
+using Forge.App.UI.Controls;
 using Forge.Core.Prompts.Templates;
-using Forge.UI;
 
 namespace Forge.App.UI.Prototype;
 

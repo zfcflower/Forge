@@ -4,8 +4,10 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Forge.Acp;
 using Forge.Acp.Registry;
+using Forge.App.Backend.Prerequisites;
+using Forge.App.Backend.Updates;
 
-namespace Forge.App.Backend;
+namespace Forge.App.Backend.Providers;
 
 /// <summary>The marker an installed ACP agent writes beside its files: id, version, executable and integrity.</summary>
 internal sealed class AcpInstallMarker

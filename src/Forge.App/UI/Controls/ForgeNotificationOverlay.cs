@@ -3,8 +3,9 @@ using CushtyUI.Imaging;
 using Forge.App.Backend;
 using Forge.App.Models;
 using Forge.App.Localization;
+using Forge.App.UI.Theme;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 /// <summary>
 /// The one renderer of the shared notification stack. Every window that can show notifications calls this at the end of

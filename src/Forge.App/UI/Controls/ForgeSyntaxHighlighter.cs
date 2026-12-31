@@ -2,8 +2,9 @@ using System.Collections.Frozen;
 using System.Globalization;
 using CushtyUI;
 using Forge.App.Localization;
+using Forge.App.UI.Theme;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 public enum ForgeCodeLanguage
 {

@@ -2,11 +2,13 @@ using System.Globalization;
 using CushtyUI;
 using CushtyUI.Platform;
 using Forge.App.Backend;
+using Forge.App.Backend.Prerequisites;
 using Forge.App.Models;
 
 using Forge.App.Localization;
+using Forge.App.UI.Theme;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 internal sealed partial class ForgeSettingsWindowApp
 {

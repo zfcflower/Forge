@@ -1,4 +1,4 @@
-namespace Forge.App.Backend;
+namespace Forge.App.Backend.Prerequisites;
 
 /// <summary>
 /// Whether the system has a font that can draw CJK glyphs; the environment settings row shows the answer as

@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
+using Forge.App.Backend.Updates;
 
-namespace Forge.App.Backend;
+namespace Forge.App.Backend.Prerequisites;
 
 /// <summary>The dependency the app can install for itself.</summary>
 internal enum DependencyKind

@@ -5,11 +5,12 @@ using CushtyUI.Text;
 using Forge.Abstractions;
 using Forge.App.Backend;
 using Forge.App.Models;
+using Forge.App.UI.Controls;
+using Forge.App.UI.Theme;
 using Forge.Core.Agents;
 using Forge.Core.Providers;
 using Forge.Core.Storage;
 using Forge.Logging;
-using Forge.UI;
 
 using Forge.App.Localization;
 
@@ -1167,7 +1168,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         ClearComposerHistoryEntries();
         if (entry.MessageIndex >= 0 && entry.MessageIndex < _transcriptItems.Count)
         {
-            _transcriptScrollPendingPx = 0f;
             ScrollToRow(TranscriptListId, entry.MessageIndex);
             _statusMessage = "已定位到消息：" + entry.UserText;
         }

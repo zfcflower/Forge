@@ -4,9 +4,10 @@ using CushtyUI.Platform;
 using Forge.Abstractions;
 using Forge.App.Backend;
 using Forge.App.Models;
-using Forge.UI;
 
 using Forge.App.Localization;
+using Forge.App.UI.Controls;
+using Forge.App.UI.Theme;
 
 namespace Forge.App.UI.Prototype;
 
@@ -765,15 +766,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         var transcriptCallbacks = transcriptCallbacksOverride ?? _transcriptCallbacks;
         var composerCallbacks = composerCallbacksOverride ?? _composerCallbacks;
         var composerControl = composerControlOverride ?? _composerControl;
-        Command? wheelCommand = null;
-        if (_transcriptItems.Count >= 1_000)
-        {
-            wheelCommand = TranscriptWheelCommand;
-            if (commandWrapper is not null)
-            {
-                wheelCommand = commandWrapper(wheelCommand.Value);
-            }
-        }
 
         var loadOlderCommand = LoadOlderMessagesCommand;
         if (commandWrapper is not null)
@@ -789,8 +781,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             TranscriptWorkspaceRoot,
             contextMenuRowIndex: _contextMenuRowIndex,
             hasTextSelection: HasTextSelection,
-            wheelState: _transcriptItems.Count >= 1_000 ? _transcriptWheel : null,
-            onWheel: wheelCommand,
             viewportWidth: BoundsOf(TranscriptListId).Width,
             hasOlderMessages: _liveHasOlderMessages,
             isLoadingOlder: _liveLoadingOlderMessages,

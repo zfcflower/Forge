@@ -2,8 +2,8 @@ using CushtyUI;
 using Forge.Abstractions;
 using Forge.App.Backend;
 using Forge.App.Models;
+using Forge.App.UI.Controls;
 using Forge.Core.Storage;
-using Forge.UI;
 
 namespace Forge.App.UI.Prototype;
 
@@ -25,7 +25,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         public int TopRow { get; set; }
         public float TopWithin { get; set; }
         public bool WasAtEnd { get; set; }
-        public float TranscriptScrollPendingPx { get; set; }
         public int ContextMenuRowIndex { get; set; } = -1;
         public ForgeLiveTurnState? LiveTurn { get; set; }
         public required List<ForgeLiveSubAgent> SubAgents { get; set; }
@@ -215,7 +214,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         state.TopRow = _transcriptRows.TopRow;
         state.TopWithin = _transcriptRows.TopWithin;
         state.WasAtEnd = _transcriptRows.AtEnd;
-        state.TranscriptScrollPendingPx = _transcriptScrollPendingPx;
         state.ContextMenuRowIndex = _contextMenuRowIndex;
         state.LiveTurn = _liveTurn;
         state.SubAgents.Clear();
@@ -337,7 +335,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     {
         _transcriptItems = state.Items;
         _transcriptRows = state.Rows;
-        _transcriptScrollPendingPx = state.TranscriptScrollPendingPx;
         _contextMenuRowIndex = state.ContextMenuRowIndex;
         _liveTurn = state.LiveTurn;
         _liveSubAgentsById.Clear();
@@ -476,7 +473,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         TrimSubAgentsForCache(_liveSubAgentList);
         _transcriptItems = new ForgeVirtualTranscriptList();
         _transcriptRows = new ListRows(estimate: 76f, capacity: 256);
-        _transcriptScrollPendingPx = 0f;
         _contextMenuRowIndex = -1;
         StoreSessionUiState(state);
         ScheduleIdleTrim();
@@ -743,7 +739,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         RestoreComposerSelectionForSession(session, state.LiveSessionMetrics);
 
         ApplySessionSnapshot(state);
-        _transcriptScrollPendingPx = 0f;
         _liveSessionLoading = false;
         if (_transcriptItems.Count > 0)
         {

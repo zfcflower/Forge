@@ -11,8 +11,9 @@ using CushtyUI.Text;
 using Forge.App.Backend;
 using Forge.App.Models;
 using Forge.App.Speech;
+using Forge.App.UI.Controls;
+using Forge.App.UI.Theme;
 using Forge.Core.Providers;
-using Forge.UI;
 
 using Forge.App.Localization;
 

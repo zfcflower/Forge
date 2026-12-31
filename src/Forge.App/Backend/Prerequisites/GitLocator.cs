@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 
-namespace Forge.App.Backend;
+namespace Forge.App.Backend.Prerequisites;
 
 /// <summary>A git the probe accepted: its directory (what the process PATH adopts) and the executable it resolved.</summary>
 internal sealed record GitHit(string Directory, string Executable, Version Version);

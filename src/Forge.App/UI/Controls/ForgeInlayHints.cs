@@ -2,7 +2,7 @@ using CushtyUI;
 using Forge.Editor.Lsp;
 using Forge.Editor.Text;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 /// <summary>Where an inlay hint part's definition link goes.</summary>
 public sealed record ForgeLspTarget(string Path, int Line, int Character, PositionEncoding Encoding);

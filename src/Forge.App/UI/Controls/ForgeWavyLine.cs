@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 using CushtyUI;
 using CushtyUI.Imaging;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 /// <summary>
 /// Cached hand-drawn wavy rule (6 px period, 1.1 px amplitude) for round-end

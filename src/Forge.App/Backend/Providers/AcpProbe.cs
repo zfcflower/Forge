@@ -4,7 +4,7 @@ using Forge.Abstractions;
 using Forge.Acp;
 using Forge.Acp.Protocol;
 
-namespace Forge.App.Backend;
+namespace Forge.App.Backend.Providers;
 
 /// <summary>The outcome of 「测试/刷新模型」 on one ACP provider: the models the agent reported, or why it could not answer.</summary>
 /// <param name="Ok">True when the probe read the session's <c>configOptions</c>.</param>

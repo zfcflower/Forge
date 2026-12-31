@@ -2,10 +2,12 @@ using System.Globalization;
 using System.Text;
 using Forge.Abstractions;
 using Forge.App.Localization;
+using Forge.App.UI.Controls;
+using Forge.App.UI.Theme;
 using Forge.Core.Providers;
 using Forge.Core.Storage;
 
-namespace Forge.UI;
+namespace Forge.App.Models;
 
 internal enum ForgeTranscriptRefreshKind : byte
 {

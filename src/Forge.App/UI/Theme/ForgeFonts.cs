@@ -6,7 +6,7 @@ using CushtyUI.Text.FreeType;
 using Forge.App.Backend;
 using Forge.Logging;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Theme;
 
 /// <summary>
 /// Centralized Forge font configuration:

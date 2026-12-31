@@ -1,7 +1,7 @@
 using CushtyUI.Text;
 using Forge.Logging;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 /// <summary>
 /// Resolves file addresses written in transcript Markdown (inline code or link targets) against the session workspace,

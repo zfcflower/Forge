@@ -1,7 +1,7 @@
 using Forge.App.Backend;
 using Forge.Logging;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 internal sealed partial class ForgeSettingsWindowApp
 {

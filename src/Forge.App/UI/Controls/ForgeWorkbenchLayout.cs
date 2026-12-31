@@ -3,8 +3,9 @@ using CushtyUI.Imaging;
 using CushtyUI.Platform;
 using Forge.App.Models;
 using Forge.App.Localization;
+using Forge.App.UI.Theme;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 /// <summary>
 /// Reusable workbench layout chrome helpers: 1px hairline draggable splitters (turns theme accent on hover/drag),

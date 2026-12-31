@@ -1,8 +1,9 @@
 using CushtyUI;
 using CushtyUI.Imaging;
 using CushtyUI.Platform;
+using Forge.App.UI.Theme;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 /// <summary>
 /// Four standard Forge button tiers (Flat, Outlined, Tinted, Primary) plus Danger,

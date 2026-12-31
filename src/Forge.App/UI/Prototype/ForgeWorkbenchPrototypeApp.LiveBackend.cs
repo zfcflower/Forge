@@ -5,8 +5,9 @@ using CushtyUI;
 using Forge.Abstractions;
 using Forge.App.Backend;
 using Forge.App.Models;
+using Forge.App.UI.Controls;
+using Forge.App.UI.Theme;
 using Forge.Core.Agents;
-using Forge.UI;
 using Forge.Workspace;
 
 using Forge.App.Localization;

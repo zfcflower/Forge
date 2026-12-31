@@ -4,11 +4,12 @@ using CushtyUI;
 using CushtyUI.Platform;
 using Forge.App.Backend;
 using Forge.App.Models;
+using Forge.App.UI.Theme;
 using Forge.Logging;
 
 using Forge.App.Localization;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 /// <summary>
 /// Callback bridge connecting the independent native Settings Window (<see cref="ForgeSettingsWindowApp"/>)

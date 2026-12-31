@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using Forge.App.Backend.Updates;
 using Forge.Core.Storage;
 using Forge.Logging;
 

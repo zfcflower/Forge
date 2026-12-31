@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace Forge.App.Backend;
+namespace Forge.App.Backend.Prerequisites;
 
 /// <summary>
 /// Mutates <b>this process's</b> PATH only. That is deliberate: every child the app starts (the CLR worker, terminals,

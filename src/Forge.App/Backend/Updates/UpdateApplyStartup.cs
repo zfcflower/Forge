@@ -1,7 +1,7 @@
 using System.Reflection;
 using Forge.Logging;
 
-namespace Forge.App.Backend;
+namespace Forge.App.Backend.Updates;
 
 /// <summary>What one startup's install housekeeping did; the lists are the paths involved.</summary>
 internal sealed record UpdateApplyMaintenance(IReadOnlyList<string> Removed, IReadOnlyList<string> LeftBehind);

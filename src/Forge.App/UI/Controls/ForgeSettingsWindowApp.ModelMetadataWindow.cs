@@ -5,8 +5,9 @@ using Forge.App.Backend;
 using Forge.App.Models;
 
 using Forge.App.Localization;
+using Forge.App.UI.Theme;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 internal sealed partial class ForgeSettingsWindowApp
 {

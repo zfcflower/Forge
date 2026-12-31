@@ -4,7 +4,7 @@ using CushtyUI.Platform;
 using CushtyUI.Text;
 using Forge.Editor.Folding;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 /// <summary>
 /// Editable code document for <see cref="ForgeCodeDiffView"/>: one block per line, allocation-free typing and undo

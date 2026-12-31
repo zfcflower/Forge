@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace Forge.App.Backend;
+namespace Forge.App.Backend.Prerequisites;
 
 /// <summary>One installable payload from <c>deps.json</c> (or the snapshot built into the app).</summary>
 internal sealed record DependencyEntry(

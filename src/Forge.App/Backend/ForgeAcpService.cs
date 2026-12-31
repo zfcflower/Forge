@@ -3,6 +3,7 @@ using Forge.Abstractions;
 using Forge.Acp;
 using Forge.Acp.Protocol;
 using Forge.Acp.Registry;
+using Forge.App.Backend.Providers;
 
 namespace Forge.App.Backend;
 

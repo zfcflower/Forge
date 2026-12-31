@@ -8,166 +8,18 @@ using CushtyUI.Text;
 using Forge.Abstractions;
 using Forge.App.Backend;
 using Forge.App.Models;
+using Forge.App.UI.Controls;
+using Forge.App.UI.Theme;
 using Forge.Core.Agents;
 using Forge.Core.Providers;
 using Forge.Core.Tools;
 using Forge.IO.Tools;
 using Forge.Logging;
 using Forge.Core.Storage;
-using Forge.UI;
 
 using Forge.App.Localization;
 
 namespace Forge.App.UI.Prototype;
-
-/// <summary>
-/// Wheel acceleration and glide state for one virtualized transcript list. The main transcript and every sub-agent
-/// transcript own an independent instance so their scroll velocities never bleed into each other.
-/// </summary>
-internal sealed class ForgeTranscriptScrollState
-{
-    public WheelState Wheel { get; } = new(static w => MathF.Abs(w.Delta.Y) > 0.01f);
-    private double _lastWheelTime;
-    private double _lastScrollAnimTime;
-    private float _accel = 1f;
-    public float PendingPx;
-
-    public void HandleWheel(ListRows rows, int itemCount, double now) =>
-        HandleWheel(rows, itemCount, Wheel, now, ref _lastWheelTime, ref _accel, ref PendingPx, ref _lastScrollAnimTime);
-
-    public void Step(ListRows rows, double now) =>
-        Step(rows, now, ref PendingPx, ref _lastScrollAnimTime);
-
-    public void Reset()
-    {
-        _lastWheelTime = 0;
-        _lastScrollAnimTime = 0;
-        _accel = 1f;
-        PendingPx = 0f;
-    }
-
-    public static void HandleWheel(
-        ListRows rows,
-        int itemCount,
-        WheelState wheel,
-        double now,
-        ref double lastWheelTime,
-        ref float accel,
-        ref float pendingPx,
-        ref double lastScrollAnimTime)
-    {
-        var dy = wheel.Delta.Y;
-        if (MathF.Abs(dy) <= 0.01f || rows.Count <= 0)
-        {
-            return;
-        }
-
-        var dt = now - lastWheelTime;
-        lastWheelTime = now;
-
-        // Immediate 1:1 tracking on slow ticks; ramp smoothly with rapid wheel spins on large (100k) transcripts.
-        var maxAccel = itemCount >= 10_000 ? 6f : 2.5f;
-        if (dt is > 0.0 and < 0.09)
-        {
-            accel = Math.Min(accel * 1.25f + 0.25f, maxAccel);
-        }
-        else if (dt > 0.18)
-        {
-            accel = 1f;
-        }
-
-        var deltaPx = dy * accel;
-        if ((pendingPx > 0f && deltaPx < 0f) ||
-            (pendingPx < 0f && deltaPx > 0f))
-        {
-            // Cancel residual opposite-direction glide immediately on direction reversal.
-            pendingPx = 0f;
-        }
-
-        pendingPx = Math.Clamp(pendingPx + deltaPx, -12_000f, 12_000f);
-
-        // Apply an immediate initial slice for zero-latency feel, then glide the remainder at ~120Hz.
-        var immediate = MathF.Abs(pendingPx) < 1f
-            ? pendingPx
-            : pendingPx * 0.24f;
-        pendingPx -= immediate;
-        lastScrollAnimTime = now;
-        Advance(rows, ref pendingPx, immediate);
-    }
-
-    public static void Step(ListRows rows, double now, ref float pendingPx, ref double lastScrollAnimTime)
-    {
-        if (MathF.Abs(pendingPx) < 0.5f || rows.Count <= 0)
-        {
-            pendingPx = 0f;
-            return;
-        }
-
-        var dt = Math.Clamp((float)(now - lastScrollAnimTime), 0.004f, 0.05f);
-        lastScrollAnimTime = now;
-
-        var factor = 1f - MathF.Exp(-18f * dt);
-        var step = pendingPx * factor;
-        if (MathF.Abs(pendingPx - step) < 0.5f)
-        {
-            step = pendingPx;
-            pendingPx = 0f;
-        }
-        else
-        {
-            pendingPx -= step;
-        }
-
-        Advance(rows, ref pendingPx, step);
-    }
-
-    private static void Advance(ListRows rows, ref float pendingPx, float deltaPx)
-    {
-        if (MathF.Abs(deltaPx) <= 0.001f || rows.Count <= 0)
-        {
-            return;
-        }
-
-        var row = Math.Clamp(rows.TopRow, 0, rows.Count - 1);
-        var within = rows.TopWithin + deltaPx;
-
-        while (within < 0f && row > 0)
-        {
-            row--;
-            within += Math.Max(1f, rows.HeightOf(row));
-        }
-
-        if (row == 0 && within < 0f)
-        {
-            within = 0f;
-            pendingPx = 0f;
-        }
-
-        while (row < rows.Count - 1)
-        {
-            var rowHeight = Math.Max(1f, rows.HeightOf(row));
-            if (within < rowHeight)
-            {
-                break;
-            }
-
-            within -= rowHeight;
-            row++;
-        }
-
-        if (row == rows.Count - 1)
-        {
-            var lastRowHeight = Math.Max(1f, rows.HeightOf(row));
-            if (within >= lastRowHeight)
-            {
-                within = lastRowHeight;
-                pendingPx = 0f;
-            }
-        }
-
-        rows.ShowAtTop(row, Math.Max(0f, within));
-    }
-}
 
 internal sealed class ForgeLiveStepState
 {
@@ -316,11 +168,8 @@ internal sealed class ForgeLiveSubAgent
     public bool HistoryLoaded { get; set; }
     public bool HistoryLoading { get; set; }
     public bool IsResumed { get; set; }
-    public ForgeTranscriptScrollState ScrollState { get; } = new();
     internal ForgeTranscriptCallbacks<Command>? WrappedCommandCallbacks;
     internal Func<Command, Command>? CommandWrapper;
-    internal Command? WrappedWheelCommand;
-    internal Command? WrappedWheelStepCommand;
     internal ForgeSubAgentWrapCache? WrapCache;
     private bool _wasLiveThisRun;
     public bool WasLiveTab => _wasLiveThisRun || !FromStoredRow;
@@ -379,8 +228,6 @@ internal sealed class ForgeSubAgentWrapCache
     public required Command ToggleUsage { get; init; }
     public required Command DismissUsage { get; init; }
     public required Command LoadOlder { get; init; }
-    public required Command Wheel { get; init; }
-    public required Command WheelStep { get; init; }
 }
 
 internal sealed class ForgeLiveQuestionBinding
@@ -757,7 +604,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private void ApplyTranscriptRowsClean(List<ForgeTranscriptItem> rows, SessionInfo? session, bool resetUsageStats)
     {
-        _transcriptScrollPendingPx = 0f;
         _approvalRecords.Clear();
         PreservePendingQuestionBindings();
         _questionBindings.Clear();
@@ -6259,24 +6105,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         _activeLiveSession?.WorkspacePath ?? _backend?.Paths.WorkspaceDirectory ?? string.Empty;
 
     private ForgeLiveSubAgent? GetTargetSubAgent() => _commandSubAgentTarget ?? GetActiveBottomSubAgent();
-
-    [Command]
-    private void SubAgentTranscriptWheel()
-    {
-        if (GetTargetSubAgent() is { } sub)
-        {
-            sub.ScrollState.HandleWheel(sub.Rows, sub.Items.Count, Now);
-        }
-    }
-
-    [Command]
-    private void SubAgentTranscriptScrollStep()
-    {
-        if (GetTargetSubAgent() is { } sub)
-        {
-            sub.ScrollState.Step(sub.Rows, Now);
-        }
-    }
 
     private void SubmitMermaidFix(IReadOnlyList<ForgeTranscriptItem> items, long blockId)
     {

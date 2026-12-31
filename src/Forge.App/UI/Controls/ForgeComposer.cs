@@ -7,9 +7,10 @@ using CushtyUI.Text;
 using Forge.App.Backend;
 using Forge.App.Models;
 using Forge.App.Localization;
+using Forge.App.UI.Theme;
 using Forge.Core.Prompts.Templates;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 /// <summary>
 /// Active flyout popup anchored to the Forge Composer.

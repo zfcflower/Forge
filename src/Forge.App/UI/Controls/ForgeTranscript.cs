@@ -12,8 +12,9 @@ using Forge.Abstractions;
 using Forge.App.Backend;
 using Forge.App.Models;
 using Forge.App.Localization;
+using Forge.App.UI.Theme;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 /// <summary>
 /// Kind of row rendered inside a virtualized <see cref="ForgeTranscript"/>.
@@ -575,8 +576,8 @@ public static class ForgeTranscript
 
     private static RichTextStyleSnapshot _richTextStyles = new(
         -1,
-        CreateRichTextStyle(ForgePalette.Light, Theme.Light),
-        CreateRichTextStyle(ForgePalette.Dark, Theme.Dark));
+        CreateRichTextStyle(ForgePalette.Light, global::CushtyUI.Theme.Light),
+        CreateRichTextStyle(ForgePalette.Dark, global::CushtyUI.Theme.Dark));
 
     internal static RichTextStyle GetRichTextStyle(ForgePalette p)
     {
@@ -620,8 +621,6 @@ public static class ForgeTranscript
         string? workspaceRoot = null,
         int contextMenuRowIndex = -1,
         bool hasTextSelection = false,
-        WheelState? wheelState = null,
-        TMessage? onWheel = default,
         float viewportWidth = 0f,
         string? emptyTitle = null,
         string? emptySubtitle = null,
@@ -687,11 +686,6 @@ public static class ForgeTranscript
                 .Scrollbars(ForgeMetrics.ScrollBarSize, gutter: true)
                 .Virtualize(rows, callbacks.OnEdgesChanged)
                 .StickToEnd();
-
-            if (wheelState is not null && onWheel.HasValue)
-            {
-                listEl.OnWheel(wheelState, onWheel.Value);
-            }
 
             using (var list = listEl)
             {
@@ -794,7 +788,7 @@ public static class ForgeTranscript
         }
     }
 
-    private static RichTextStyle CreateRichTextStyle(ForgePalette p, Theme theme)
+    private static RichTextStyle CreateRichTextStyle(ForgePalette p, global::CushtyUI.Theme theme)
     {
         return new RichTextStyle
         {

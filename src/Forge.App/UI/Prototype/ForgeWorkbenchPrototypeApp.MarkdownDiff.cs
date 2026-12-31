@@ -3,7 +3,8 @@ using System.Text;
 using CushtyUI;
 using CushtyUI.Imaging;
 using Forge.App.Models;
-using Forge.UI;
+using Forge.App.UI.Controls;
+using Forge.App.UI.Theme;
 using Forge.Workspace;
 
 using Forge.App.Localization;

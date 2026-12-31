@@ -1,7 +1,7 @@
 using CushtyUI;
 using CushtyUI.Platform;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 /// <summary>
 /// Parts of the code editor control: interactive children inside the document root are taken by the editor control

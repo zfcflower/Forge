@@ -5,11 +5,12 @@ using CushtyUI.Imaging;
 using CushtyUI.Platform;
 using CushtyUI.Text;
 using Forge.App.Models;
+using Forge.App.UI.Theme;
 using Forge.Workspace;
 
 using Forge.App.Localization;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 /// <summary>
 /// The editable state of one review composer card in a code, diff or changes surface. The editor keeps the body across

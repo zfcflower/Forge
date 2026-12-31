@@ -2,9 +2,9 @@ using System.Text;
 using CushtyUI;
 using CushtyUI.Hosting;
 using CushtyUI.Platform;
+using Forge.App.UI.Controls;
 using Forge.App.UI.Prototype;
 using Forge.App.Localization;
-using Forge.UI;
 
 namespace Forge.App;
 

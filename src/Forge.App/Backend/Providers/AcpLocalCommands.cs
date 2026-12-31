@@ -1,6 +1,6 @@
 using Forge.Acp.Registry;
 
-namespace Forge.App.Backend;
+namespace Forge.App.Backend.Providers;
 
 /// <summary>A local CLI found on PATH that can run one curated registry agent without downloading it.</summary>
 /// <param name="Command">The executable path the locator answered.</param>

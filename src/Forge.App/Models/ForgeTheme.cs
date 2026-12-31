@@ -1,6 +1,6 @@
 using Microsoft.Win32;
+using Forge.App.UI.Theme;
 using Forge.Logging;
-using Forge.UI;
 
 namespace Forge.App.Models;
 

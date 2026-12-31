@@ -5,10 +5,11 @@ using CushtyUI;
 using CushtyUI.Platform;
 using CushtyUI.Text;
 using Forge.App.Backend;
+using Forge.App.UI.Controls;
+using Forge.App.UI.Theme;
 using Forge.Editor.Folding;
 using Forge.Editor.Lsp;
 using Forge.Editor.Text;
-using Forge.UI;
 
 using Forge.App.Localization;
 

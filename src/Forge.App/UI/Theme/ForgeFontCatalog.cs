@@ -4,7 +4,7 @@ using System.Runtime.Versioning;
 using CushtyUI.Text.Fonts;
 using Forge.Logging;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Theme;
 
 /// <summary>One font file and face index within it (0 for single-face files, 0..n-1 for <c>.ttc</c> collections).</summary>
 internal readonly record struct ForgeFontFace(string Path, int FaceIndex = 0);

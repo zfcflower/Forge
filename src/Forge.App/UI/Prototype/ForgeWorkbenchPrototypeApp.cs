@@ -8,7 +8,8 @@ using CushtyUI.Text;
 using Forge.Abstractions;
 using Forge.App.Backend;
 using Forge.App.Models;
-using Forge.UI;
+using Forge.App.UI.Controls;
+using Forge.App.UI.Theme;
 using Forge.Workspace;
 
 using Forge.App.Localization;
@@ -237,11 +238,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
     // Virtualized Transcript state (flyweight-backed for near-0MB 100k stress memory)
     private ForgeVirtualTranscriptList _transcriptItems = new();
     private ListRows _transcriptRows = new(estimate: 76f, capacity: 256);
-    private readonly WheelState _transcriptWheel = new(static w => MathF.Abs(w.Delta.Y) > 0.01f);
-    private double _lastTranscriptWheelTime;
-    private double _lastScrollAnimTime;
-    private float _transcriptWheelAccel = 1f;
-    private float _transcriptScrollPendingPx;
     private int _contextMenuRowIndex = -1;
     private char[] _selectionBuffer = new char[256];
     private string _telemetryText = Loc.Instance.Format("workbench.telemetry.ready", 0);
@@ -1228,35 +1224,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
     private void TranscriptEdgesChanged() => RefreshTelemetryText();
 
     [Command]
-    private void TranscriptWheel()
-    {
-        ForgeTranscriptScrollState.HandleWheel(
-            _transcriptRows,
-            _transcriptItems.Count,
-            _transcriptWheel,
-            Now,
-            ref _lastTranscriptWheelTime,
-            ref _transcriptWheelAccel,
-            ref _transcriptScrollPendingPx,
-            ref _lastScrollAnimTime);
-    }
-
-    [Command]
-    private void StepTranscriptScroll()
-    {
-        if (MathF.Abs(_transcriptScrollPendingPx) < 0.5f || _transcriptRows.Count <= 0)
-        {
-            _transcriptScrollPendingPx = 0f;
-            return;
-        }
-
-        ForgeTranscriptScrollState.Step(_transcriptRows, Now, ref _transcriptScrollPendingPx, ref _lastScrollAnimTime);
-    }
-
-    [Command]
     private void JumpToLatest()
     {
-        _transcriptScrollPendingPx = 0f;
         if (_transcriptItems.Count > 0)
         {
             ScrollToRow(TranscriptListId, _transcriptItems.Count - 1);
@@ -2020,7 +1989,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
     private void InjectStressRows(int count)
     {
         // Flyweight virtual injection: O(1) time and 0 managed ForgeTranscriptItem/string allocations
-        _transcriptScrollPendingPx = 0f;
         _transcriptItems.AddVirtualStressRows(count);
         _transcriptRows.Add(count);
         _statusMessage = Loc.Instance.Format("workbench.status.stressInjected", count.ToString("N0", CultureInfo.InvariantCulture), _transcriptItems.Count.ToString("N0", CultureInfo.InvariantCulture));
@@ -2127,11 +2095,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
             RenderPullRequestComposeDialog(ui, p);
             RenderMermaidViewerModal(ui, p);
             RenderNotifications(ui, p);
-
-            if (MathF.Abs(_transcriptScrollPendingPx) >= 0.5f)
-            {
-                ui.At(Now + 0.008, StepTranscriptScrollCommand);
-            }
         }
     }
 
@@ -2859,7 +2822,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
 
     internal void ClearTranscriptForTest()
     {
-        _transcriptScrollPendingPx = 0f;
         ForgeMarkdownCache.Clear();
         ClearTranscriptImageCache();
         _transcriptItems.Clear();
@@ -2900,7 +2862,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
 
     internal void ScrollToTopForTest()
     {
-        _transcriptScrollPendingPx = 0f;
         if (_transcriptItems.Count > 0)
         {
             _transcriptRows.ShowAtTop(0, 0f);

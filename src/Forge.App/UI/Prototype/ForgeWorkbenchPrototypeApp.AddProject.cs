@@ -4,8 +4,9 @@ using CushtyUI;
 using Forge.App.Backend;
 using Forge.App.Models;
 using Forge.App.Localization;
+using Forge.App.UI.Controls;
+using Forge.App.UI.Theme;
 using Forge.Logging;
-using Forge.UI;
 using Forge.Workspace;
 
 namespace Forge.App.UI.Prototype;

@@ -1,4 +1,4 @@
-namespace Forge.App.Backend;
+namespace Forge.App.Backend.Prerequisites;
 
 /// <summary>
 /// The live environment report the setup prompt follows: the latest report plus the event raised after each one is published.

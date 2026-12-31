@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
 
-namespace Forge.App.Backend;
+namespace Forge.App.Backend.Prerequisites;
 
 /// <summary>Progress of a payload download; <paramref name="Total"/> is null when the source declares no length.</summary>
 internal sealed record PayloadProgress(long Bytes, long? Total);

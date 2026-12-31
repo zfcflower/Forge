@@ -5,7 +5,7 @@ using Forge.Abstractions;
 
 using Forge.App.Localization;
 
-namespace Forge.UI;
+namespace Forge.App.Models;
 
 /// <summary>
 /// One attachment carried by a user message or tool result, already reduced to what the transcript renders:

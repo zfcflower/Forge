@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 /// <summary>
 /// C# indentation reformatter for the single line a newline creates: earlier lines are parsed

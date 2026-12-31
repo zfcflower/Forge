@@ -4,7 +4,7 @@ using CushtyUI.Text;
 using Forge.App.Backend;
 using Forge.Core.Prompts.Templates;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 /// <summary>
 /// Plain-text composer document edited through <see cref="Element{TMsg}.Edits"/> and drawn by

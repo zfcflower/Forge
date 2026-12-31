@@ -1,4 +1,4 @@
-namespace Forge.App.Backend;
+namespace Forge.App.Backend.Prerequisites;
 
 /// <summary>
 /// Serializes environment probes and publishes their reports. Every refresh chains behind the previous one, so a slow probe

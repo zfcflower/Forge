@@ -2,7 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.Json;
 
-namespace Forge.App.Backend;
+namespace Forge.App.Backend.Updates;
 
 /// <summary>One installable package of an update channel, keyed by runtime identifier (RID).</summary>
 internal sealed record UpdatePackage(string Url, string Sha256, long SizeBytes);

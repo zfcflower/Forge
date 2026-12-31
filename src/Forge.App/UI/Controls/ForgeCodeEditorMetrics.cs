@@ -1,7 +1,8 @@
 using CushtyUI;
 using CushtyUI.Text;
+using Forge.App.UI.Theme;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 public readonly record struct ForgeCodeEditorDisplayOptions(
     bool ShowSpaces,

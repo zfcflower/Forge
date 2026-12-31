@@ -4,10 +4,11 @@ using CushtyUI;
 using Forge.Abstractions;
 using Forge.App.Backend;
 using Forge.App.Models;
+using Forge.App.UI.Controls;
+using Forge.App.UI.Theme;
 using Forge.Core.Agents;
 using Forge.Core.Storage;
 using Forge.Logging;
-using Forge.UI;
 
 using Forge.App.Localization;
 
@@ -127,30 +128,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private Func<Command, Command> GetSubAgentCommandWrapper(ForgeLiveSubAgent sub) =>
         sub.CommandWrapper ??= command => WrapSubAgentCommand(command, sub);
 
-    private Command GetSubAgentWheelCommand(ForgeLiveSubAgent sub)
-    {
-        if (sub.WrappedWheelCommand is { } cached)
-        {
-            return cached;
-        }
-
-        var command = WrapSubAgentCommand(SubAgentTranscriptWheelCommand, sub);
-        sub.WrappedWheelCommand = command;
-        return command;
-    }
-
-    private Command GetSubAgentWheelStepCommand(ForgeLiveSubAgent sub)
-    {
-        if (sub.WrappedWheelStepCommand is { } cached)
-        {
-            return cached;
-        }
-
-        var command = WrapSubAgentCommand(SubAgentTranscriptScrollStepCommand, sub);
-        sub.WrappedWheelStepCommand = command;
-        return command;
-    }
-
     private sealed class SubAgentCommandBinding(Command inner, ForgeLiveSubAgent sub, ForgeFloatingBottomTabWindowApp? window)
     {
         public Command Inner { get; } = inner;
@@ -205,8 +182,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     {
         var callbacks = GetSubAgentTranscriptCallbacks(sub);
         SubAgentDockCommands commands;
-        Command? wheelCommand;
-        Command wheelStepCommand;
         if (wrap is null)
         {
             sub.WrapCache = null;
@@ -216,8 +191,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 ToggleUsage: ToggleSubAgentUsageSummaryCommand,
                 DismissUsage: DismissSubAgentUsageSummaryCommand,
                 LoadOlder: SubAgentLoadOlderCommand);
-            wheelCommand = sub.Items.Count >= 1_000 ? GetSubAgentWheelCommand(sub) : null;
-            wheelStepCommand = GetSubAgentWheelStepCommand(sub);
         }
         else
         {
@@ -233,8 +206,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     ToggleUsage = wrap(ToggleSubAgentUsageSummaryCommand),
                     DismissUsage = wrap(DismissSubAgentUsageSummaryCommand),
                     LoadOlder = wrap(SubAgentLoadOlderCommand),
-                    Wheel = wrap(GetSubAgentWheelCommand(sub)),
-                    WheelStep = wrap(GetSubAgentWheelStepCommand(sub)),
                 };
                 sub.WrapCache = cache;
             }
@@ -246,8 +217,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 cache.ToggleUsage,
                 cache.DismissUsage,
                 cache.LoadOlder);
-            wheelCommand = sub.Items.Count >= 1_000 ? cache.Wheel : null;
-            wheelStepCommand = cache.WheelStep;
         }
 
         if (_subAgentUsagePopup is not null && !ReferenceEquals(_subAgentUsagePopup, sub))
@@ -255,7 +224,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             _subAgentUsagePopup = null;
         }
 
-        var wheelState = sub.Items.Count >= 1_000 ? sub.ScrollState.Wheel : null;
         RenderSubAgentDockView(
             ui,
             p,
@@ -268,14 +236,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             hasTextSelection: HasTextSelection,
             viewportWidth: BoundsOf(SubAgentTranscriptListId).Width,
             viewportHeight: BoundsOf(SubAgentTranscriptListId).Height,
-            drawerGripDrag: _transcriptDrawerDrag,
-            wheelState: wheelState,
-            onWheel: wheelCommand);
-
-        if (MathF.Abs(sub.ScrollState.PendingPx) >= 0.5f)
-        {
-            ui.At(Now + 0.008, wheelStepCommand);
-        }
+            drawerGripDrag: _transcriptDrawerDrag);
     }
 
     /// <summary>
@@ -294,9 +255,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         bool hasTextSelection,
         float viewportWidth,
         float viewportHeight = 0f,
-        PointerDrag? drawerGripDrag = null,
-        WheelState? wheelState = null,
-        Command? onWheel = null)
+        PointerDrag? drawerGripDrag = null)
     {
         using (ui.Column().Grow().MinWidth(0f).MinHeight(0f).Fill(p.CardBg).Gap(0f))
         {
@@ -410,8 +369,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     workspaceRoot,
                     contextMenuRowIndex: contextMenuRowIndex,
                     hasTextSelection: hasTextSelection,
-                    wheelState: wheelState,
-                    onWheel: onWheel,
                     viewportWidth: viewportWidth,
                     hasOlderMessages: sub.HasOlderMessages,
                     isLoadingOlder: sub.LoadingOlderMessages,

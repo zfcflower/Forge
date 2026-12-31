@@ -1,5 +1,5 @@
 
-namespace Forge.App.Backend;
+namespace Forge.App.Backend.Prerequisites;
 
 /// <summary>How much of the product a missing prerequisite takes away. Mirrors the levels the report and the
 /// environment settings section show; the text lives in the localization tables, never here.</summary>

@@ -1,6 +1,6 @@
 using Forge.App.Localization;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 /// <summary>
 /// A label list stored as resource keys and resolved on access for the current language. The resolved array is kept

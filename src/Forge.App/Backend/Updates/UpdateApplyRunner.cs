@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using Forge.Logging;
 
-namespace Forge.App.Backend;
+namespace Forge.App.Backend.Updates;
 
 /// <summary>The time bounds and the executable name of one install; the defaults are the shipped ones.</summary>
 internal sealed record UpdateApplyOptions

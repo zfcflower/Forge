@@ -6,10 +6,11 @@ using CushtyUI.Text;
 using Forge.Abstractions;
 using Forge.App.Models;
 using Forge.App.Localization;
+using Forge.App.UI.Controls;
+using Forge.App.UI.Theme;
 using Forge.Core.Agents;
 using Forge.Core.Storage;
 using Forge.Core.Tools;
-using Forge.UI;
 
 namespace Forge.App.Backend;
 

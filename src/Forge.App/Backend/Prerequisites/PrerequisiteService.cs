@@ -1,6 +1,6 @@
 using Forge.Logging;
 
-namespace Forge.App.Backend;
+namespace Forge.App.Backend.Prerequisites;
 
 /// <summary>
 /// Owns the environment report the app works from: runs the probe off the UI thread at startup, adopts a git found

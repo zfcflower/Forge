@@ -1,7 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 
-namespace Forge.App.Backend;
+namespace Forge.App.Backend.Updates;
 
 /// <summary>
 /// Pure version handling for update checks (wave W10b). The version the app reports is the assembly

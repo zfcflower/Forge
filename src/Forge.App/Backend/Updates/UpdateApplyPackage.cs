@@ -2,7 +2,7 @@ using System.Buffers;
 using System.Formats.Tar;
 using System.IO.Compression;
 
-namespace Forge.App.Backend;
+namespace Forge.App.Backend.Updates;
 
 /// <summary>
 /// The bounds of one unpack. The shipped values are the constants of <see cref="UpdatePackages"/>; a caller passes tighter ones

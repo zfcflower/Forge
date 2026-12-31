@@ -4,12 +4,13 @@ using CushtyUI.Platform;
 using Forge.Abstractions;
 using Forge.App.Backend;
 using Forge.App.Models;
+using Forge.App.UI.Theme;
 using Forge.Core.Tools.Web;
 using Forge.Mcp;
 
 using Forge.App.Localization;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 internal sealed partial class ForgeSettingsWindowApp
 {

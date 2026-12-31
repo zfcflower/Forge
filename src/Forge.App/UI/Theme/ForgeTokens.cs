@@ -1,6 +1,6 @@
 using CushtyUI;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Theme;
 
 /// <summary>
 /// Step family categories for the 13 duration bar families.
@@ -138,7 +138,7 @@ public static class ForgeShadows
 
 /// <summary>
 /// Complete Forge semantic color palette.
-/// for both Light and Dark themes, stored on <see cref="Theme.AppColors"/>.
+/// for both Light and Dark themes, stored on <see cref="global::CushtyUI.Theme.AppColors"/>.
 /// </summary>
 public record ForgePalette
 {
@@ -470,15 +470,15 @@ public record ForgePalette
 }
 
 /// <summary>
-/// Builds CushtyUI <see cref="Theme"/> instances strictly bound to <see cref="ForgePalette"/>
+/// Builds CushtyUI <see cref="global::CushtyUI.Theme"/> instances strictly bound to <see cref="ForgePalette"/>
 /// and <see cref="ForgeMetrics"/>.
 /// </summary>
 public static class ForgeThemeFactory
 {
-    public static Theme CreateLight(ForgePalette? appColors = null)
+    public static global::CushtyUI.Theme CreateLight(ForgePalette? appColors = null)
     {
         var p = appColors ?? ForgePalette.Light;
-        return Theme.Light.WithAccent(p.BrandFill) with
+        return global::CushtyUI.Theme.Light.WithAccent(p.BrandFill) with
         {
             Background = p.WindowBg,
             Surface = p.CardBg,
@@ -512,10 +512,10 @@ public static class ForgeThemeFactory
         };
     }
 
-    public static Theme CreateDark(ForgePalette? appColors = null)
+    public static global::CushtyUI.Theme CreateDark(ForgePalette? appColors = null)
     {
         var p = appColors ?? ForgePalette.Dark;
-        return Theme.Dark.WithAccent(p.BrandFill) with
+        return global::CushtyUI.Theme.Dark.WithAccent(p.BrandFill) with
         {
             Background = p.WindowBg,
             Surface = p.CardBg,
@@ -554,9 +554,9 @@ public static class ForgeThemeFactory
         };
     }
 
-    public static Theme Light { get; } = CreateLight();
-    public static Theme Dark { get; } = CreateDark();
-    public static Theme System { get; } = Theme.Follow(Light, Dark);
+    public static global::CushtyUI.Theme Light { get; } = CreateLight();
+    public static global::CushtyUI.Theme Dark { get; } = CreateDark();
+    public static global::CushtyUI.Theme System { get; } = global::CushtyUI.Theme.Follow(Light, Dark);
 
     public static ForgePalette Palette<TMessage>(this Ui<TMessage> ui) where TMessage : struct => ui.Theme.App<ForgePalette>();
 }

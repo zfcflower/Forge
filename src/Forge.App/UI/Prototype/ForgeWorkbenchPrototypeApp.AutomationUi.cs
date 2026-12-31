@@ -4,9 +4,10 @@ using Forge.Abstractions;
 using Forge.App.Backend;
 using Forge.App.Models;
 using Forge.App.Localization;
+using Forge.App.UI.Controls;
+using Forge.App.UI.Theme;
 using Forge.Core.Agents;
 using Forge.Core.Providers;
-using Forge.UI;
 
 namespace Forge.App.UI.Prototype;
 

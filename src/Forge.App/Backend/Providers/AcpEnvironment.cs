@@ -1,4 +1,4 @@
-namespace Forge.App.Backend;
+namespace Forge.App.Backend.Providers;
 
 /// <summary>One command line and environment for a terminal sign-in method.</summary>
 /// <param name="Program">The executable followed by its arguments.</param>

@@ -1,7 +1,7 @@
 using CushtyUI;
 using CushtyUI.Text;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 /// <summary>
 /// Receives the editable text inputs a render lays out while installed, so a feature that fills text after the render

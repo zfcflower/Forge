@@ -1,7 +1,8 @@
 using System.Globalization;
 using CushtyUI;
 using Forge.App.Backend;
-using Forge.UI;
+using Forge.App.UI.Controls;
+using Forge.App.UI.Theme;
 using Forge.Workspace;
 
 using Forge.App.Localization;

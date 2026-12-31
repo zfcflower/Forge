@@ -6,12 +6,13 @@ using Forge.Acp;
 using Forge.Acp.Protocol;
 using Forge.Acp.Registry;
 using Forge.App.Backend;
+using Forge.App.Backend.Providers;
 using Forge.App.Models;
 using Forge.Core.Providers;
 
 using Forge.App.Localization;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 internal sealed partial class ForgeSettingsWindowApp
 {

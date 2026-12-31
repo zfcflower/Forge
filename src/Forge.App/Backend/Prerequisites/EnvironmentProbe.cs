@@ -1,6 +1,6 @@
 using Forge.IO;
 
-namespace Forge.App.Backend;
+namespace Forge.App.Backend.Prerequisites;
 
 /// <summary>
 /// Everything the probe may look at, passed in so the probe itself never reads <see cref="Environment"/>: tests build a

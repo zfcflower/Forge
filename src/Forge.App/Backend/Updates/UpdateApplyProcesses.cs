@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using Forge.Logging;
 
-namespace Forge.App.Backend;
+namespace Forge.App.Backend.Updates;
 
 /// <summary>
 /// One process the applier started (the new app it must confirm, or the version it restores). Wrapped so the state machine

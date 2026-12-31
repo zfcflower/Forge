@@ -5,8 +5,9 @@ using CushtyUI.Platform;
 using CushtyUI.Text;
 
 using Forge.App.Localization;
+using Forge.App.UI.Theme;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 /// <summary>
 /// Unified Forge form inputs:

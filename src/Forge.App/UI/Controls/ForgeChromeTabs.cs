@@ -4,8 +4,9 @@ using CushtyUI.Motion;
 using CushtyUI.Platform;
 
 using Forge.App.Localization;
+using Forge.App.UI.Theme;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 /// <summary>
 /// Leading icon tone for a Chrome-style Forge tab (1:1 <c>TabIconTone</c> in <c>TabHeaderView.cs</c>).

@@ -2,7 +2,7 @@ using System.Globalization;
 using CushtyUI.Platform;
 using Forge.App.Localization;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 internal readonly record struct ForgeKeymapDef(
     string ActionId,

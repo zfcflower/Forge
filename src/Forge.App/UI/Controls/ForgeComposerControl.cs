@@ -1,7 +1,7 @@
 using CushtyUI;
 using CushtyUI.Platform;
 
-namespace Forge.UI;
+namespace Forge.App.UI.Controls;
 
 /// <summary>
 /// Composer key routing before the platform document sees the key, as element OnKey bindings run after it: plain Enter
