@@ -30,6 +30,25 @@ public sealed partial class SqliteSessionStore
         return EnqueueAsync(new DeleteClaimOp(RunClaimKind.Turn, sessionId, string.Empty, ct), ct);
     }
 
+    /// <summary>Deletes one claim of any kind: the work it names is gone or was given up.</summary>
+    public Task ReleaseRunClaimAsync(RunClaimKind kind, string scope, string target, CancellationToken ct = default) =>
+        EnqueueAsync(new DeleteClaimOp(kind, scope, target, ct), ct);
+
+    /// <summary>
+    /// Sets how many restarts have resumed a claim this process owns: a relaunched background job's fresh row inherits the
+    /// attempts its previous row had used, so a job that keeps dying still runs out of its resume budget.
+    /// </summary>
+    public Task<bool> SetRunClaimAttemptsAsync(
+        RunClaimKind kind,
+        string scope,
+        string target,
+        int attempts,
+        CancellationToken ct = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(attempts);
+        return EnqueueAsync(new SetClaimAttemptsOp(kind, scope, target, attempts, ct), ct);
+    }
+
     /// <summary>Every claim the file holds, earliest started first: what a startup reads to find work left unfinished.</summary>
     public async Task<IReadOnlyList<RunClaim>> ListRunClaimsAsync(CancellationToken ct = default)
     {
@@ -199,6 +218,38 @@ public sealed partial class SqliteSessionStore
             _ = sequences;
             await DeleteClaimAsync(connection, transaction, kind, scope, target).ConfigureAwait(false);
             return true;
+        }
+    }
+
+    private sealed class SetClaimAttemptsOp(
+        RunClaimKind kind,
+        string scope,
+        string target,
+        int attempts,
+        CancellationToken ct) : WriteOp<bool>(ct)
+    {
+        protected override async ValueTask<bool> ExecuteAsync(
+            SqliteConnection connection,
+            SqliteTransaction transaction,
+            SeqAllocator sequences)
+        {
+            _ = sequences;
+            var owner = RunOwner.Current;
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = """
+                UPDATE run_claims
+                SET resume_attempts = $attempts
+                WHERE kind = $kind AND scope = $scope AND target = $target
+                  AND owner_pid = $ownerPid AND owner_started = $ownerStarted
+                """;
+            command.Parameters.AddWithValue("$kind", ClaimKindText(kind));
+            command.Parameters.AddWithValue("$scope", scope);
+            command.Parameters.AddWithValue("$target", target);
+            command.Parameters.AddWithValue("$attempts", attempts);
+            command.Parameters.AddWithValue("$ownerPid", owner.ProcessId);
+            command.Parameters.AddWithValue("$ownerStarted", owner.ProcessStartedAt);
+            return await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false) == 1;
         }
     }
 

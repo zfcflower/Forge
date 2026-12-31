@@ -255,6 +255,18 @@ public interface ISessionStore
     /// <summary>Deletes the turn claim: the turn really ended (its own outcome, or the user stopping it).</summary>
     Task ReleaseTurnRunAsync(string sessionId, CancellationToken ct = default) => Task.CompletedTask;
 
+    /// <summary>Deletes one claim of any kind: the work it names is gone or was given up.</summary>
+    Task ReleaseRunClaimAsync(RunClaimKind kind, string scope, string target, CancellationToken ct = default) =>
+        Task.CompletedTask;
+
+    /// <summary>Sets how many restarts have resumed a claim this process owns (a relaunched job inherits its predecessor's attempts).</summary>
+    Task<bool> SetRunClaimAttemptsAsync(
+        RunClaimKind kind,
+        string scope,
+        string target,
+        int attempts,
+        CancellationToken ct = default) => Task.FromResult(false);
+
     /// <summary>Every durable run claim the store holds, earliest started first.</summary>
     Task<IReadOnlyList<RunClaim>> ListRunClaimsAsync(CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyList<RunClaim>>([]);
