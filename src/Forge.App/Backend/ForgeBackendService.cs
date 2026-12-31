@@ -4938,10 +4938,19 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
 
     /// <summary>
     /// Verification entry point: registers a turn in flight for <paramref name="sessionId"/> the way launching one does, so a
-    /// headless check can meet the backend signal of a running turn. Ended with <see cref="CancelActiveTurn"/>.
+    /// headless check can meet the backend signal of a running turn. Disposing it ends the turn the way the turn itself does.
     /// </summary>
-    internal void BeginActiveTurnForTest(string sessionId) =>
-        BeginSessionTurn(sessionId, static (_, _) => { }, null, null, CancellationToken.None);
+    internal IDisposable BeginActiveTurnForTest(string sessionId) =>
+        new ActiveTurnForTest(this, sessionId, BeginSessionTurn(sessionId, static (_, _) => { }, null, null, CancellationToken.None));
+
+    private sealed class ActiveTurnForTest(ForgeBackendService owner, string sessionId, CancellationTokenSource turnCts) : IDisposable
+    {
+        public void Dispose()
+        {
+            owner.EndSessionTurn(sessionId, turnCts);
+            turnCts.Dispose();
+        }
+    }
 
     public bool TryStartTerminalTab(
         string workingDirectory,

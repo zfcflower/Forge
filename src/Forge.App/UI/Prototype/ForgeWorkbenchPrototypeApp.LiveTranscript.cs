@@ -3345,21 +3345,30 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         var model = GetComposerCurrentConfiguredModel();
         var roundNumber = _liveTurnNumber;
+        var metaRow = FindReplayedRoundMetaRow(roundNumber);
+        var replayed = metaRow?.RefreshState as ForgeTurnMetaRefresh;
+        var now = DateTimeOffset.UtcNow;
+        // The reloaded header already carries the round's gap, start time and elapsed: the attached turn counts on from
+        // those instead of restarting the round at zero (the elapsed it reports at the end is then the whole round, not the
+        // tail after the reload).
+        var elapsedTotal = replayed is { ElapsedTotal: > 0 } known ? TimeSpan.FromSeconds(known.ElapsedTotal) : TimeSpan.Zero;
+        var gap = replayed?.Gap;
         var turn = new ForgeLiveTurnState
         {
             SessionId = session.Id,
             TurnNumber = roundNumber,
-            // The turn's own start is only in the backend: counting from now keeps the row's elapsed honest for what is
-            // left of the turn instead of inventing an earlier start.
-            StartedAt = DateTimeOffset.UtcNow,
-            TimeText = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
+            StartedAt = now - elapsedTotal,
+            TimeText = replayed is { TimeText.Length: > 0 } storedTime
+                ? storedTime.TimeText
+                : DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
             RoundLabel = roundNumber > 0 ? ForgeTranscriptLocalization.RoundLabel(roundNumber) : string.Empty,
+            Gap = gap > TimeSpan.Zero ? gap : null,
+            GapLabel = gap > TimeSpan.Zero ? ForgeTranscriptLocalization.GapLabel(gap.Value) : string.Empty,
             Model = model,
             ModelBadge = FormatLiveModelBadge(model),
             StartStreamElapsed = _lastAgentStreamElapsed.TryGetValue("root", out var prevStream) ? prevStream : TimeSpan.Zero,
         };
 
-        var metaRow = FindReplayedRoundMetaRow(roundNumber);
         if (metaRow is null)
         {
             metaRow = CreateLiveMetaRow(turn);
@@ -3367,13 +3376,13 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
         else
         {
-            if (metaRow.RefreshState is ForgeTurnMetaRefresh replayed)
+            if (replayed is { } replayedMeta)
             {
                 // The reloaded header already counted the round's steps: keep counting from there instead of dropping to
                 // zero on the first tick.
-                turn.StepCount = replayed.StepCount;
-                turn.StageCount = replayed.StageCount;
-                turn.ToolCount = replayed.ToolCount;
+                turn.StepCount = replayedMeta.StepCount;
+                turn.StageCount = replayedMeta.StageCount;
+                turn.ToolCount = replayedMeta.ToolCount;
             }
 
             // Its stored refresh would rewrite the header with the stored numbers on a language switch; the live tick owns

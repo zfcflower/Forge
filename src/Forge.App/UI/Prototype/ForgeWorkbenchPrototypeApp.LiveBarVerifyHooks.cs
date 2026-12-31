@@ -4,6 +4,7 @@ using Forge.App.Models;
 using Forge.App.UI.Controls;
 using Forge.App.UI.Theme;
 using Forge.Core.Agents;
+using Forge.Core.Storage;
 
 namespace Forge.App.UI.Prototype;
 
@@ -188,7 +189,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             };
             replayedMeta.SetRefresh(
                 ForgeTranscriptRefreshKind.TurnMeta,
-                new ForgeTurnMetaRefresh(false, 3, null, "10:00:00", 4, 2, 3, 12.0));
+                new ForgeTurnMetaRefresh(false, 3, TimeSpan.FromSeconds(4), "10:00:00", 4, 2, 3, 134.0));
             var replayedStage = new ForgeTranscriptItem
             {
                 Id = "stage_3_1",
@@ -216,7 +217,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             _isRunning = false;
             _runningLiveSessionId = null;
             // The backend is what says the round is still running.
-            _backend?.BeginActiveTurnForTest(session.Id);
+            var activeTurn = _backend?.BeginActiveTurnForTest(session.Id);
 
             HandleLiveAgentEvent(new AgentThinkingDelta("root", "after reload"), null);
             var attachedMetaCount = _transcriptItems.Count(static row => row.Kind == ForgeTranscriptRowKind.TurnMeta && row.Round == 3);
@@ -224,6 +225,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             var attachedThinking = attachedStage?.Steps?.LastOrDefault(static step => step.Family == ForgeStepFamily.Thinking);
             Check(_liveTurn is { TurnNumber: 3, StepCount: 5, StageCount: 3, ToolCount: 3 } && ReferenceEquals(_liveTurn.MetaRow, replayedMeta),
                 $"Expected the attached turn to take over the reloaded round header and count on from it (4 steps, 2 stages, 3 tools) [turn={_liveTurn?.TurnNumber}; steps={_liveTurn?.StepCount}; stages={_liveTurn?.StageCount}; tools={_liveTurn?.ToolCount}; adopted={ReferenceEquals(_liveTurn?.MetaRow, replayedMeta)}]");
+            Check(_liveTurn?.Gap == TimeSpan.FromSeconds(4) && _liveTurn.TimeText == "10:00:00" &&
+                  _liveTurn.StartedAt < DateTimeOffset.UtcNow - TimeSpan.FromSeconds(120),
+                $"Expected the attached turn to keep the round's gap, start time and elapsed instead of restarting at zero [gap={_liveTurn?.Gap}; time={_liveTurn?.TimeText}; started={_liveTurn?.StartedAt}]");
             Check(attachedMetaCount == 1 && replayedMeta.TurnStatus == ForgeTurnStatus.Running && replayedMeta.RefreshKind == ForgeTranscriptRefreshKind.None,
                 $"Expected one running round header instead of a second one [headers={attachedMetaCount}; status={replayedMeta.TurnStatus}; refresh={replayedMeta.RefreshKind}]");
             Check(_transcriptItems.All(static row => row.Kind != ForgeTranscriptRowKind.SystemDivider),
@@ -233,7 +237,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             Check(attachedStage?.Segments is [{ Family: ForgeStepFamily.Thinking }],
                 $"Expected the attached turn to draw its reasoning timing block [segments={attachedStage?.Segments?.Count}]");
 
-            _backend?.CancelActiveTurn(session.Id);
+            activeTurn?.Dispose();
 
             // Nothing running: a stray root event must not invent a turn.
             _liveTurn = null;
@@ -306,6 +310,63 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             _liveTurn = savedTurn;
             _isRunning = savedRunning;
             _runningLiveSessionId = savedRunningId;
+        }
+
+        // Regression: one reasoning stretch is one timing block. A notice arriving while reasoning streams, and a blank text
+        // chunk (ACP agents send "\n\n" between content blocks), used to end the stretch and open a second reasoning block.
+        {
+            var savedActiveSession = _activeLiveSession;
+            var savedTurn = _liveTurn;
+            var savedRunning = _isRunning;
+            var savedRunningId = _runningLiveSessionId;
+            var savedTurnNumber = _liveTurnNumber;
+            var session = new SessionInfo("verify-bar-stretch", TranscriptWorkspaceRoot, "Stretch", DateTimeOffset.UtcNow);
+            _transcriptItems.Clear();
+            _transcriptRows.Reset(0);
+            _liveTurn = null;
+            _liveTurnNumber = 0;
+            _activeLiveSession = session;
+            _isRunning = true;
+            _runningLiveSessionId = session.Id;
+            StartLiveTurn(session.Id, model, "thinking prompt", null);
+
+            HandleLiveAgentEvent(new AgentThinkingDelta("root", "first part "), null);
+            HandleLiveAgentEvent(new AgentNotice("root", "provider notice"), null);
+            HandleLiveAgentEvent(new AgentTextDelta("root", "\n\n"), null);
+            HandleLiveAgentEvent(new AgentThinkingDelta("root", "second part"), null);
+            var stages = _transcriptItems.Count(static row => row.Kind == ForgeTranscriptRowKind.TurnProcess);
+            var stretchStage = _transcriptItems.LastOrDefault(static row => row.Kind == ForgeTranscriptRowKind.TurnProcess);
+            var thinkingSteps = stretchStage?.Steps?.Count(static step => step.Family == ForgeStepFamily.Thinking) ?? 0;
+            var thinkingStep = stretchStage?.Steps?.LastOrDefault(static step => step.Family == ForgeStepFamily.Thinking);
+            Check(stages == 1 && thinkingSteps == 1 && thinkingStep is { IsCompleted: false } &&
+                  stretchStage?.Segments is [{ Family: ForgeStepFamily.Thinking }],
+                $"Expected one reasoning stretch to stay one step and one timing block across a notice and a blank chunk [stages={stages}; thinking={thinkingSteps}; segments={stretchStage?.Segments?.Count}]");
+            Check(!_transcriptItems.Any(static row => row.Kind == ForgeTranscriptRowKind.AssistantResponse),
+                "Expected a blank text chunk to open no response row");
+
+            // The held blank chunk leads the answer that follows it instead of being dropped.
+            StartLiveTurn(session.Id, model, "prefix prompt", null);
+            HandleLiveAgentEvent(new AgentTextDelta("root", "\n\n"), null);
+            HandleLiveAgentEvent(new AgentTextDelta("root", "answer"), null);
+            var prefixed = _transcriptItems.LastOrDefault(static row => row.Kind == ForgeTranscriptRowKind.AssistantResponse);
+            Check(string.Equals(prefixed?.Text, "\n\nanswer", StringComparison.Ordinal),
+                $"Expected the answer to keep the blank chunk it started with [text={prefixed?.Text}]");
+
+            // The recorded steps of a reopened turn group the same way.
+            var tracker = new ForgeTurnStepTracker(DateTimeOffset.UtcNow.AddSeconds(-1));
+            tracker.Observe(new AgentThinkingDelta("root", "a"));
+            tracker.Observe(new AgentNotice("root", "provider notice"));
+            tracker.Observe(new AgentTextDelta("root", "\n\n"));
+            tracker.Observe(new AgentThinkingDelta("root", "b"));
+            var recorded = TurnStepsJson.Decode(tracker.Finish(DateTimeOffset.UtcNow).StepsJson);
+            Check(recorded.Count == 1 && recorded[0].Kind == TurnStepKind.Thinking,
+                $"Expected the recorded steps to keep one reasoning step across a notice and a blank chunk [steps={recorded.Count}]");
+
+            _activeLiveSession = savedActiveSession;
+            _liveTurn = savedTurn;
+            _isRunning = savedRunning;
+            _runningLiveSessionId = savedRunningId;
+            _liveTurnNumber = savedTurnNumber;
         }
 
         return string.Join(" | ", errors);
