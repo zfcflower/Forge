@@ -52,6 +52,8 @@ public sealed class ForgeReviewInlineControl<TMessage> : ControlState
     private readonly Dictionary<int, TMessage> _partMessages = [];
     private int _heldPart;
 
+    public void ClearParts() => _partMessages.Clear();
+
     public void Bind(int part, TMessage message) => _partMessages[part] = message;
 
     protected override bool OnPress(int part)

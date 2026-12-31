@@ -1745,6 +1745,49 @@ internal static partial class Program
                     exitCode = 1;
                 }
 
+                // The inline card's resolve icon runs the review panel's resolve command: the open comment turns
+                // resolved and its card drops the resolve/dismiss icons.
+                var resolveIcons = mdHost.FindAll(Loc.Instance["review.panel.resolve"], Role.Button);
+                var resolveClicked = false;
+                if (resolveIcons.Count > 0)
+                {
+                    var resolveIcon = resolveIcons[0];
+                    mdHost.Click(
+                        resolveIcon.Bounds.X + (resolveIcon.Bounds.Width * 0.5f),
+                        resolveIcon.Bounds.Y + (resolveIcon.Bounds.Height * 0.5f));
+                    resolveClicked = true;
+                }
+
+                var resolvedDeadline = DateTime.UtcNow.AddSeconds(10);
+                while (DateTime.UtcNow < resolvedDeadline && !mdApp.IsReviewCommentResolvedForTest(storedId))
+                {
+                    mdHost.Advance(0.016);
+                    mdHost.Pump();
+                    await Task.Delay(10).ConfigureAwait(false);
+                }
+
+                mdHost.Settle();
+                var storedResolved = mdApp.IsReviewCommentResolvedForTest(storedId);
+                var resolveIconsAfter = mdHost.FindAll(Loc.Instance["review.panel.resolve"], Role.Button).Count;
+                var resolveComposer = mdApp.ActiveReviewComposerOpenForTest;
+                var resolveProblems = mdHost.Check();
+                sb.AppendLine($"[LiveReviewCardResolve] Icons={resolveIcons.Count}, Clicked={resolveClicked}, Resolved={storedResolved}, IconsAfter={resolveIconsAfter}, Composer={resolveComposer}, Problems={resolveProblems.Count}");
+                if (resolveIcons.Count == 0
+                    || !resolveClicked
+                    || !storedResolved
+                    || resolveIconsAfter != 0
+                    || resolveComposer
+                    || resolveProblems.Count > 0)
+                {
+                    sb.AppendLine("  - Expected the inline card's resolve icon to resolve the comment and drop the open-comment icons from the card");
+                    foreach (var prob in resolveProblems)
+                    {
+                        sb.AppendLine("    * " + prob);
+                    }
+
+                    exitCode = 1;
+                }
+
                 mdApp.CloseReviewComposerForTest();
                 mdApp.OpenChangesDocumentForTest();
                 mdHost.Settle();

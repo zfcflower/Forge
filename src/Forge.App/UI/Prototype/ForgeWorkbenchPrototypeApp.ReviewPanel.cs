@@ -1730,6 +1730,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     internal void OpenReviewRowForTest(long id) => OpenReviewRow(id);
 
+    internal bool IsReviewCommentResolvedForTest(long id) => FindReviewCommentById(id)?.IsResolved == true;
+
     internal async Task<long> SeedReviewSentCommentForActiveContextAsync(
         string relativePath,
         int startLine,

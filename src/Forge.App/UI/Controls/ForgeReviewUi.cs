@@ -515,6 +515,7 @@ public static class ForgeReviewUi
         var isPlainOpen = !isDraft && comment.IsOpen && comment.Status == ReviewCommentStatus.Sent && comment.State == ReviewCommentState.None;
         var isDisputed = !isDraft && comment.IsOpen && comment.State == ReviewCommentState.Disputed;
         var isAwaiting = !isDraft && comment.IsOpen && comment.State == ReviewCommentState.Awaiting;
+        inlineControl?.ClearParts();
         var card = ui.Column(id: (comment.Id * 16) + 2)
             .FillWidth()
             .Pad(new Edges(10f, 6f, 10f, 7f))
