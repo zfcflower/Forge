@@ -169,7 +169,26 @@ public sealed partial class SqliteSessionStore
                 "$finished",
                 state.FinishedAt is { } finishedAt ? StorageDb.FormatTimestamp(finishedAt) : DBNull.Value);
             command.Parameters.AddWithValue("$reusable", state.Reusable ? 1 : 0);
-            return await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false) > 0;
+            var applied = await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false) > 0;
+            // The claim rides the same transaction as the row: a run with no end recorded is work this process is
+            // holding right now, and one that ended releases the claim for good.
+            if (state.FinishedAt is null)
+            {
+                await WriteClaimAsync(
+                    connection,
+                    transaction,
+                    RunClaimKind.SubAgent,
+                    state.SessionId,
+                    string.Empty,
+                    DateTimeOffset.UtcNow).ConfigureAwait(false);
+            }
+            else
+            {
+                await DeleteClaimAsync(connection, transaction, RunClaimKind.SubAgent, state.SessionId, string.Empty)
+                    .ConfigureAwait(false);
+            }
+
+            return applied;
         }
     }
 }

@@ -694,6 +694,18 @@ public sealed partial class SqliteSessionStore
                 await DeleteSessionRowsAsync(connection, transaction, "tool_call_counts", json).ConfigureAwait(false);
             }
 
+            // The run claims are the same kind of side table, keyed by scope rather than session_id: a purged session's
+            // claims must not outlive it, or a later startup would resume work whose session is gone.
+            if (await TableExistsAsync(connection, transaction, "run_claims").ConfigureAwait(false))
+            {
+                await using var claims = Command(
+                    connection,
+                    transaction,
+                    "DELETE FROM run_claims WHERE scope IN (SELECT value FROM json_each($ids))");
+                claims.Parameters.AddWithValue("$ids", json);
+                await claims.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+
             // The ACP continuation state arrives with the v24 step; a database at an older version has no table yet.
             if (await TableExistsAsync(connection, transaction, "provider_sessions").ConfigureAwait(false))
             {

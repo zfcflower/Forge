@@ -98,7 +98,16 @@ public sealed partial class SqliteSessionStore
             command.Parameters.AddWithValue("$kind", record.Kind);
             command.Parameters.AddWithValue("$description", record.Description);
             command.Parameters.AddWithValue("$started", StorageDb.FormatTimestamp(record.StartedAt));
-            return await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false) > 0;
+            var applied = await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false) > 0;
+            // The claim rides the same transaction as the row: the job is running until its row leaves the store.
+            await WriteClaimAsync(
+                connection,
+                transaction,
+                RunClaimKind.Job,
+                record.OwnerSessionId,
+                record.Id,
+                DateTimeOffset.UtcNow).ConfigureAwait(false);
+            return applied;
         }
     }
 
@@ -119,6 +128,8 @@ public sealed partial class SqliteSessionStore
             command.Parameters.AddWithValue("$id", record.Id);
             command.Parameters.AddWithValue("$started", StorageDb.FormatTimestamp(record.StartedAt));
             await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+            await DeleteClaimAsync(connection, transaction, RunClaimKind.Job, record.OwnerSessionId, record.Id)
+                .ConfigureAwait(false);
             return true;
         }
     }
@@ -143,7 +154,10 @@ public sealed partial class SqliteSessionStore
                 remove.Parameters.AddWithValue("$owner", record.OwnerSessionId);
                 remove.Parameters.AddWithValue("$id", record.Id);
                 remove.Parameters.AddWithValue("$started", StorageDb.FormatTimestamp(record.StartedAt));
-                if (await remove.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false) == 0)
+                var removed = await remove.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false) != 0;
+                await DeleteClaimAsync(connection, transaction, RunClaimKind.Job, record.OwnerSessionId, record.Id)
+                    .ConfigureAwait(false);
+                if (!removed)
                 {
                     return null;
                 }
