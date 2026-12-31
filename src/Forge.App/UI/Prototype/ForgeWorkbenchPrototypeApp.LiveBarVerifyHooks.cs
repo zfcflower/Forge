@@ -335,6 +335,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
             Check(collisions.Count == 0,
                 $"Expected the background job colour to differ from every step family [{string.Join(",", collisions)}]");
+
+            // The bar actually picks those colours for a job segment and the family's for a plain one.
+            var palette = ForgePalette.Dark;
+            var jobSegment = new ForgeDurationSegment(ForgeStepFamily.Execute, "shell", 1f, "1s", IsFixed: true);
+            var plainSegment = new ForgeDurationSegment(ForgeStepFamily.Execute, "shell", 1f, "1s");
+            Check(ForgeTranscript.SegmentColors(palette, jobSegment) == palette.GetBackgroundJobColorsForTheme() &&
+                  ForgeTranscript.SegmentColors(palette, plainSegment) == palette.GetSegmentColorsForTheme(ForgeStepFamily.Execute),
+                "Expected the bar to colour a fixed background job segment with the job colours and a plain segment with its family's");
         }
         // Regression: an overflowed parked buffer leaves the session with no cached transcript, so opening it again loads
         // the turn from the store - also while that turn still runs, where the reload used to be skipped.

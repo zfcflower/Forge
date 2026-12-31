@@ -1415,9 +1415,7 @@ public static class ForgeTranscript
                                 }
                                 else
                                 {
-                                    var (fill, edge, ink) = seg.IsFixed
-                                        ? p.GetBackgroundJobColorsForTheme()
-                                        : p.GetSegmentColorsForTheme(seg.Family);
+                                    var (fill, edge, ink) = SegmentColors(p, seg);
                                     var hoverFill = AdjustSegmentHoverFill(fill, p.IsDark);
                                     var border = seg.HasError ? p.SegmentErrorEdge : edge;
                                     var isEmphasized = seg.IsActive || (item.IsStepsExpanded && slotCoversActive);
@@ -2809,8 +2807,14 @@ public static class ForgeTranscript
             : Loc.Instance.Format("turn.clusterTooltip", count.ToString(CultureInfo.InvariantCulture));
     }
 
-    private static ReadOnlySpan<ForgeTurnBarSlot> GetOrComputeBarSlots(
-        ForgeTranscriptItem item,
+    /// <summary>
+    /// The colours of one duration-bar segment: the fixed segment of a background job wears the job colour, every other
+    /// segment its step family's.
+    /// </summary>
+    internal static (ColorF Fill, ColorF Edge, ColorF Ink) SegmentColors(ForgePalette p, in ForgeDurationSegment segment) =>
+        segment.IsFixed ? p.GetBackgroundJobColorsForTheme() : p.GetSegmentColorsForTheme(segment.Family);
+
+    private static ReadOnlySpan<ForgeTurnBarSlot> GetOrComputeBarSlots(        ForgeTranscriptItem item,
         double trackWidth,
         float trackWidthF,
         out int slotCount)
