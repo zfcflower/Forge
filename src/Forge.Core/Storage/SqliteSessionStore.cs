@@ -566,7 +566,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
         return rows;
     }
 
-    /// <summary>Compaction rows of the session with fromSeq &lt;= seq &lt; beforeSeq, oldest first.</summary>
+    /// <summary>Highest message sequence number of the session, or 0 when empty.</summary>
     public async Task<long> GetLastSeqAsync(string sessionId, CancellationToken ct)
     {
         StoragePaths.SafeSegment(sessionId, nameof(sessionId));
@@ -635,6 +635,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
         return value is null or DBNull ? null : Convert.ToInt64(value, CultureInfo.InvariantCulture);
     }
 
+    /// <summary>Compaction rows of the session with fromSeq &lt;= seq &lt; beforeSeq, oldest first.</summary>
     public async Task<IReadOnlyList<CompactionRecord>> GetCompactionsAsync(
         string sessionId,
         long fromSeq,
