@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+using CushtyUI.Imaging;
 using Forge.Abstractions;
 using Forge.App.Backend;
 using Forge.App.Localization;
@@ -677,5 +679,97 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         return string.Join(" | ", errors);
+    }
+
+    private static readonly DateTimeOffset FixedMemoryTestTimestamp = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal (WeakReference TurnWeak, ForgeTranscriptItem MetaRow, int ArgsAfterStart, int ArgsAfterPersist, bool NeedsStoreLoadAfterPersist, string TargetSummary)
+        RunAndFinalizeLiveTurnForTest(ForgeConfiguredModel model, string workspaceDir)
+    {
+        var session = new SessionInfo("live-turn-mem", workspaceDir, "Mem", FixedMemoryTestTimestamp);
+        _activeLiveSession = session;
+        StartLiveTurn(session.Id, model, "write notes", null, null, null, null);
+
+        var turn = _liveTurn!;
+        var turnWeak = new WeakReference(turn);
+        var metaRow = turn.MetaRow!;
+        var argsJson = "{\"path\":\"notes.txt\",\"content\":\"" + new string('A', 64 * 1024) + "\"}";
+        var call = new ToolCall("tc1", "write", argsJson);
+
+        HandleLiveAgentEvent(new AgentAssistantPersisted("root", 2, 0), session.Id);
+        HandleLiveAgentEvent(new AgentToolStarted("root", call) { MessageSeq = 2 }, session.Id);
+
+        var stepItem = turn.AllSteps[0].Item;
+        var argsAfterStart = stepItem.ArgumentsText?.Length ?? 0;
+
+        HandleLiveAgentEvent(new AgentToolFinished("root", call, new ToolResult(new string('B', 32 * 1024), false)), session.Id);
+        HandleLiveAgentEvent(new AgentToolPersisted("root", "tc1", 3), session.Id);
+
+        var argsAfterPersist = stepItem.ArgumentsText?.Length ?? 0;
+        var needsLoad = stepItem.NeedsStoreLoad;
+        var summary = stepItem.TargetSummary;
+
+        FinalizeLiveTurn(turn, ForgeTurnStatus.Completed, "done", null, null);
+        return (turnWeak, metaRow, argsAfterStart, argsAfterPersist, needsLoad, summary);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal (ImageSource ComposerThumb, ImageSource RowImage) ExerciseAttachmentImageLifecycleForTest(byte[] pngBytes)
+    {
+        var composerThumb = ImageSource.FromEncoded(pngBytes);
+        _attachments.Add(new ForgeComposerAttachment(
+            "a1", "x.png", "Image", ForgeIcons.Image, IsImage: true,
+            Thumbnail: composerThumb,
+            Caption: "10 B", Tooltip: "x.png",
+            Block: new ImageBlock("image/png", Convert.ToBase64String(pngBytes)),
+            MediaType: "image/png"));
+        TakeComposerAttachments(keepThumbnails: false);
+
+        var imgAtt = new ForgeMessageAttachment
+        {
+            Id = "row-img",
+            IsImage = true,
+            Name = "x.png",
+            MediaType = "image/png",
+            Base64Data = Convert.ToBase64String(pngBytes),
+        };
+        var rowImage = imgAtt.GetImage()!;
+        ApplyTranscriptRowsClean(
+            [new ForgeTranscriptItem { Id = "u1", Kind = ForgeTranscriptRowKind.UserMessage, Text = "hi", Attachments = [imgAtt] }],
+            null,
+            false,
+            false);
+        ApplyTranscriptRowsClean([], null, false, false);
+        return (composerThumb, rowImage);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal (bool Overflowed, int EntryCount, int TotalEventBytes, bool ParkedStateKept)
+        ExerciseParkedBufferOverflowForTest(ForgeConfiguredModel model, string workspaceDir)
+    {
+        var parked = new SessionInfo("parked-overflow", workspaceDir, "Parked", FixedMemoryTestTimestamp);
+        var other = new SessionInfo("other-active", workspaceDir, "Other", FixedMemoryTestTimestamp);
+        _activeLiveSession = parked;
+        CaptureActiveSessionUiState(parked.Id);
+        _activeLiveSession = other;
+
+        var largePayload = new string('X', 600 * 1024);
+        for (var i = 0; i < 6; i++)
+        {
+            var ev = new AgentToolFinished("root", new ToolCall($"c{i}", "shell", "{}"), new ToolResult(largePayload, false));
+            var stamped = new StampedAgentEvent
+            {
+                SessionId = parked.Id,
+                Event = ev,
+                SessionOwned = true,
+                Model = model,
+                TurnGeneration = 0,
+            };
+            ProcessBackendSessionEntry(stamped, replay: false);
+        }
+
+        var buffer = _sessionEventBuffers[parked.Id];
+        return (buffer.Overflowed, buffer.Entries.Count, buffer.TotalEventBytes, _sessionUiStates.ContainsKey(parked.Id));
     }
 }

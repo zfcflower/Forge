@@ -5102,6 +5102,19 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         return new ActiveTurnForTest(this, sessionId, turnCts);
     }
 
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    internal WeakReference AcquireSessionHostForTest(string sessionId, ForgeConfiguredModel model, string workspaceDir)
+    {
+        var key = $"{sessionId}|{model.ProviderId}|{model.ModelId}|{workspaceDir}";
+        var host = GetOrCreateSessionHost(sessionId, key, model, workspaceDir, false);
+        return new WeakReference(host);
+    }
+
+    internal int CachedHostCountForTest => _hostByKey.Count;
+
+    internal bool HasCachedHostForTest(string sessionId, ForgeConfiguredModel model, string workspaceDir) =>
+        _hostByKey.ContainsKey($"{sessionId}|{model.ProviderId}|{model.ModelId}|{workspaceDir}");
+
     private sealed class ActiveTurnForTest(ForgeBackendService owner, string sessionId, CancellationTokenSource turnCts) : IDisposable
     {
         // EndSessionTurn owns the source: it disposes it.

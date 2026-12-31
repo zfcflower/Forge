@@ -1,5 +1,3 @@
-using System.Collections;
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using CushtyUI.Hosting;
 using CushtyUI.Imaging;
@@ -8,7 +6,6 @@ using Forge.App.Backend;
 using Forge.App.Models;
 using Forge.App.UI.Controls;
 using Forge.App.UI.Prototype;
-using Forge.Core.Agents;
 using Forge.Core.Storage;
 using Microsoft.Data.Sqlite;
 using Xunit;
@@ -21,14 +18,10 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class SessionMemoryLeakTests
 {
+    private static readonly DateTimeOffset FixedTimestamp = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
     private static readonly byte[] OnePixelPng = Convert.FromBase64String(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
-
-    private static readonly FieldInfo ImageSourceByIdField =
-        typeof(ImageSource).GetField("ById", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)!;
-
-    private static int ImageSourceRegistryCount() =>
-        ((IDictionary)ImageSourceByIdField.GetValue(null)!).Count;
 
     private static void ForceFullGc()
     {
@@ -68,6 +61,8 @@ public sealed class SessionMemoryLeakTests
             {
                 Assert.False(weakHosts[i].IsAlive, $"Closed session host #{i} remained rooted after GC.");
             }
+
+            Assert.Equal(0, backend.CachedHostCountForTest);
         }
         finally
         {
@@ -84,13 +79,18 @@ public sealed class SessionMemoryLeakTests
         {
             var paths = CreatePaths(tempRoot);
             using var backend = new ForgeBackendService(paths);
-            var (firstWeak, secondKeyPresent, hostByKeyCount) = SwitchModelHost(backend, paths.WorkspaceDirectory);
+            const string sid = "model-switch-session";
+            var modelA = TestModel("p1", "model-a");
+            var modelB = TestModel("p1", "model-b");
+
+            var firstWeak = backend.AcquireSessionHostForTest(sid, modelA, paths.WorkspaceDirectory);
+            _ = backend.AcquireSessionHostForTest(sid, modelB, paths.WorkspaceDirectory);
 
             ForceFullGc();
 
             Assert.False(firstWeak.IsAlive, "Previous model's idle AgentHost remained rooted after model switch.");
-            Assert.True(secondKeyPresent);
-            Assert.Equal(1, hostByKeyCount);
+            Assert.True(backend.HasCachedHostForTest(sid, modelB, paths.WorkspaceDirectory));
+            Assert.Equal(1, backend.CachedHostCountForTest);
         }
         finally
         {
@@ -173,7 +173,7 @@ public sealed class SessionMemoryLeakTests
             using var host = new HeadlessHost(app, new HeadlessOptions { Render = false });
 
             var (turnWeak, metaRow, argsAfterStart, argsAfterPersist, needsStoreLoadAfterPersist, targetSummary) =
-                RunAndFinalizeLiveTurn(app);
+                app.RunAndFinalizeLiveTurnForTest(TestModel(), paths.WorkspaceDirectory);
 
             ForceFullGc();
 
@@ -205,11 +205,12 @@ public sealed class SessionMemoryLeakTests
             using var app = new ForgeWorkbenchPrototypeApp(paths.UserDataDirectory, paths.WorkspaceDirectory);
             using var host = new HeadlessHost(app, new HeadlessOptions { Render = false });
 
-            var before = ImageSourceRegistryCount();
-            ExerciseImageLifecycles(app);
-            var after = ImageSourceRegistryCount();
+            var (composerThumb, rowImage) = app.ExerciseAttachmentImageLifecycleForTest(OnePixelPng);
 
-            Assert.Equal(before, after);
+            Assert.True(composerThumb.IsDisposed);
+            Assert.Null(ImageSource.Find(composerThumb.Id));
+            Assert.True(rowImage.IsDisposed);
+            Assert.Null(ImageSource.Find(rowImage.Id));
         }
         finally
         {
@@ -228,44 +229,13 @@ public sealed class SessionMemoryLeakTests
             using var app = new ForgeWorkbenchPrototypeApp(paths.UserDataDirectory, paths.WorkspaceDirectory);
             using var host = new HeadlessHost(app, new HeadlessOptions { Render = false });
 
-            var type = typeof(ForgeWorkbenchPrototypeApp);
-            var activeField = type.GetField("_activeLiveSession", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            var uiStatesField = type.GetField("_sessionUiStates", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            var buffersField = type.GetField("_sessionEventBuffers", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            var capture = type.GetMethod("CaptureActiveSessionUiState", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            var processEntry = type.GetMethod("ProcessBackendSessionEntry", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            var stampedType = type.GetNestedType("StampedAgentEvent", BindingFlags.NonPublic)!;
-
-            var parked = new SessionInfo("parked-overflow", paths.WorkspaceDirectory, "Parked", DateTimeOffset.UtcNow);
-            var other = new SessionInfo("other-active", paths.WorkspaceDirectory, "Other", DateTimeOffset.UtcNow);
-            activeField.SetValue(app, parked);
-            capture.Invoke(app, [parked.Id]);
-            activeField.SetValue(app, other);
-
-            var largePayload = new string('X', 600 * 1024);
-            var model = TestModel();
-            for (var i = 0; i < 6; i++)
-            {
-                var ev = new AgentToolFinished("root", new ToolCall($"c{i}", "shell", "{}"), new ToolResult(largePayload, false));
-                var stamped = Activator.CreateInstance(stampedType)!;
-                stampedType.GetProperty("SessionId")!.SetValue(stamped, parked.Id);
-                stampedType.GetProperty("Event")!.SetValue(stamped, ev);
-                stampedType.GetProperty("SessionOwned")!.SetValue(stamped, true);
-                stampedType.GetProperty("Model")!.SetValue(stamped, model);
-                stampedType.GetProperty("TurnGeneration")!.SetValue(stamped, 0L);
-                processEntry.Invoke(app, [stamped, false]);
-            }
-
-            var buffers = (IDictionary)buffersField.GetValue(app)!;
-            var buffer = buffers[parked.Id]!;
-            var overflowed = (bool)buffer.GetType().GetField("Overflowed")!.GetValue(buffer)!;
-            var entries = (IList)buffer.GetType().GetField("Entries")!.GetValue(buffer)!;
-            var totalBytes = (int)buffer.GetType().GetField("TotalEventBytes")!.GetValue(buffer)!;
+            var (overflowed, entryCount, totalEventBytes, parkedStateKept) =
+                app.ExerciseParkedBufferOverflowForTest(TestModel(), paths.WorkspaceDirectory);
 
             Assert.True(overflowed);
-            Assert.Empty(entries);
-            Assert.Equal(0, totalBytes);
-            Assert.True(((IDictionary)uiStatesField.GetValue(app)!).Contains(parked.Id));
+            Assert.Equal(0, entryCount);
+            Assert.Equal(0, totalEventBytes);
+            Assert.True(parkedStateKept);
         }
         finally
         {
@@ -303,7 +273,7 @@ public sealed class SessionMemoryLeakTests
                     null,
                     null,
                     null,
-                    DateTimeOffset.UtcNow)
+                    FixedTimestamp)
                 {
                     NativeJson = "[{\"type\":\"compaction\",\"encrypted_content\":\"huge\"}]",
                 },
@@ -328,120 +298,17 @@ public sealed class SessionMemoryLeakTests
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static List<WeakReference> BuildOpenAndCloseHosts(ForgeBackendService backend, string workspaceDir, int count)
     {
-        var hostByKeyField = typeof(ForgeBackendService).GetField("_hostByKey", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        var hostBySessionField = typeof(ForgeBackendService).GetField("_hostBySession", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        var buildHost = typeof(ForgeBackendService).GetMethod("BuildAgentHost", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        var hostByKey = (IDictionary)hostByKeyField.GetValue(backend)!;
-        var hostBySession = (IDictionary)hostBySessionField.GetValue(backend)!;
         var model = TestModel();
-
         var weaks = new List<WeakReference>(count);
         for (var i = 0; i < count; i++)
         {
             var sid = $"sess-{i}";
-            var key = $"{sid}|{model.ProviderId}|{model.ModelId}|{workspaceDir}";
-            var host = (AgentHost)buildHost.Invoke(backend, [key, model, workspaceDir, sid, false])!;
-            hostByKey[key] = host;
-            hostBySession[sid] = host;
+            var weak = backend.AcquireSessionHostForTest(sid, model, workspaceDir);
             backend.MarkSessionOpenInUi(sid);
-            weaks.Add(new WeakReference(host));
+            weaks.Add(weak);
             backend.MarkSessionClosedInUi(sid);
         }
 
         return weaks;
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static (WeakReference FirstWeak, bool SecondKeyPresent, int HostByKeyCount) SwitchModelHost(
-        ForgeBackendService backend,
-        string workspaceDir)
-    {
-        var getOrCreate = typeof(ForgeBackendService).GetMethod("GetOrCreateSessionHost", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        var hostByKeyField = typeof(ForgeBackendService).GetField("_hostByKey", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        var hostByKey = (IDictionary)hostByKeyField.GetValue(backend)!;
-
-        const string sid = "model-switch-session";
-        var modelA = TestModel("p1", "model-a");
-        var modelB = TestModel("p1", "model-b");
-        var keyA = $"{sid}|{modelA.ProviderId}|{modelA.ModelId}|{workspaceDir}";
-        var keyB = $"{sid}|{modelB.ProviderId}|{modelB.ModelId}|{workspaceDir}";
-
-        var hostA = (AgentHost)getOrCreate.Invoke(backend, [sid, keyA, modelA, workspaceDir, false])!;
-        var firstWeak = new WeakReference(hostA);
-        hostA = null!;
-
-        _ = (AgentHost)getOrCreate.Invoke(backend, [sid, keyB, modelB, workspaceDir, false])!;
-        return (firstWeak, hostByKey.Contains(keyB), hostByKey.Count);
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static (WeakReference TurnWeak, ForgeTranscriptItem MetaRow, int ArgsAfterStart, int ArgsAfterPersist, bool NeedsStoreLoadAfterPersist, string TargetSummary)
-        RunAndFinalizeLiveTurn(ForgeWorkbenchPrototypeApp app)
-    {
-        var type = typeof(ForgeWorkbenchPrototypeApp);
-        var activeField = type.GetField("_activeLiveSession", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        var liveTurnField = type.GetField("_liveTurn", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        var startLiveTurn = type.GetMethod("StartLiveTurn", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        var handleEvent = type.GetMethod("HandleLiveAgentEvent", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        var finalizeTurn = type.GetMethod("FinalizeLiveTurn", BindingFlags.Instance | BindingFlags.NonPublic)!;
-
-        var session = new SessionInfo("live-turn-mem", Path.GetTempPath(), "Mem", DateTimeOffset.UtcNow);
-        activeField.SetValue(app, session);
-        startLiveTurn.Invoke(app, [session.Id, TestModel(), "write notes", null, null, null, null]);
-
-        var turn = liveTurnField.GetValue(app)!;
-        var turnWeak = new WeakReference(turn);
-        var metaRow = (ForgeTranscriptItem)turn.GetType().GetProperty("MetaRow")!.GetValue(turn)!;
-        var argsJson = "{\"path\":\"notes.txt\",\"content\":\"" + new string('A', 64 * 1024) + "\"}";
-        var call = new ToolCall("tc1", "write", argsJson);
-
-        handleEvent.Invoke(app, [new AgentAssistantPersisted("root", 2, 0), session.Id]);
-        handleEvent.Invoke(app, [new AgentToolStarted("root", call) { MessageSeq = 2 }, session.Id]);
-
-        var allSteps = (IList)turn.GetType().GetField("AllSteps", BindingFlags.Instance | BindingFlags.Public)!.GetValue(turn)!;
-        var stepItem = (ForgeStepItem)allSteps[0]!.GetType().GetProperty("Item")!.GetValue(allSteps[0])!;
-        var argsAfterStart = stepItem.ArgumentsText?.Length ?? 0;
-
-        handleEvent.Invoke(app, [new AgentToolFinished("root", call, new ToolResult(new string('B', 32 * 1024), false)), session.Id]);
-        handleEvent.Invoke(app, [new AgentToolPersisted("root", "tc1", 3), session.Id]);
-
-        var argsAfterPersist = stepItem.ArgumentsText?.Length ?? 0;
-        var needsLoad = stepItem.NeedsStoreLoad;
-        var summary = stepItem.TargetSummary;
-
-        finalizeTurn.Invoke(app, [turn, ForgeTurnStatus.Completed, "done", null, null]);
-        return (turnWeak, metaRow, argsAfterStart, argsAfterPersist, needsLoad, summary);
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void ExerciseImageLifecycles(ForgeWorkbenchPrototypeApp app)
-    {
-        var type = typeof(ForgeWorkbenchPrototypeApp);
-        var attachmentsField = type.GetField("_attachments", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        var takeAtts = type.GetMethod("TakeComposerAttachments", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        var applyClean = type.GetMethod("ApplyTranscriptRowsClean", BindingFlags.Instance | BindingFlags.NonPublic)!;
-
-        // 1. Sending composer attachments with keepThumbnails: false disposes thumbnails.
-        var attList = (IList)attachmentsField.GetValue(app)!;
-        attList.Add(new ForgeComposerAttachment(
-            "a1", "x.png", "Image", ForgeIcons.Image, IsImage: true,
-            Thumbnail: ImageSource.FromEncoded(OnePixelPng),
-            Caption: "10 B", Tooltip: "x.png",
-            Block: new ImageBlock("image/png", Convert.ToBase64String(OnePixelPng)),
-            MediaType: "image/png"));
-        takeAtts.Invoke(app, [false]);
-
-        // 2. Reloading transcript disposes decoded row images before clearing.
-        var imgAtt = new ForgeMessageAttachment
-        {
-            Id = "row-img",
-            IsImage = true,
-            Name = "x.png",
-            MediaType = "image/png",
-            Base64Data = Convert.ToBase64String(OnePixelPng),
-        };
-        _ = imgAtt.GetImage();
-        applyClean.Invoke(app, [new List<ForgeTranscriptItem> { new() { Id = "u1", Kind = ForgeTranscriptRowKind.UserMessage, Text = "hi", Attachments = [imgAtt] } }, null, false, false]);
-        applyClean.Invoke(app, [new List<ForgeTranscriptItem>(), null, false, false]);
     }
 }
