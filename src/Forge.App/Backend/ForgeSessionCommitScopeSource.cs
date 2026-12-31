@@ -13,11 +13,13 @@ namespace Forge.App.Backend;
 /// running has no after-tree yet, so it is measured against the worktree as it is now - otherwise the work of the very step
 /// being committed would be missing from its own commit. Both checkpoints and that current-worktree comparison use the
 /// shared <see cref="GitSnapshotPolicy.ForDirectory"/> snapshot policy, so an omitted untracked file cannot look like a
-/// change. The diffs are whole-tree diffs, so a path another session wrote
-/// concurrently in the same window counts as this session's too; the sessions' write journals (the paths each session's
-/// own tool calls recorded in the same worktree, see <c>ITurnCheckpointStore.ListWrittenPathsAsync</c>) take those out - a
-/// path is kept only when this session's own subtree recorded it and no other session did, so a file two sessions' journals
-/// both claim is left to the session that owns it. A path nobody recorded keeps the window attribution.</para>
+/// change. The diffs are whole-tree diffs, so a path another session wrote concurrently in the same window counts as this
+/// session's too; the sessions' write journals (the paths each session's own tool calls recorded in the same worktree, see
+/// <c>ITurnCheckpointStore.ListWrittenPathsAsync</c>) take those out - a path is kept only when this session's own subtree
+/// recorded it and no other session did. A path two sessions' journals both claim is in neither scope: no step commit and
+/// no <c>git_commit</c> carries it, it stays in the worktree for the user to commit. Committing a path releases the claims
+/// over it (<c>ITurnCheckpointStore.ReleaseWrittenPathsAsync</c>), so only claims over uncommitted work veto. A path nobody
+/// recorded keeps the window attribution.</para>
 /// </summary>
 internal sealed class ForgeSessionCommitScopeSource(
     ISessionStore sessions,
@@ -346,7 +348,8 @@ internal sealed class ForgeSessionCommitScopeSource(
     /// Keeps only the candidate paths this session (or a model-spawned descendant it owns) recorded writing and no other
     /// session recorded: the turn window says what changed while the turn ran, the write journal says who changed it. A
     /// command's working-tree snapshot records whatever changed while it ran, so a file another session wrote at the same
-    /// time is in this journal too: neither session's step commit carries it and the session that owns it commits it. A
+    /// time is in this journal too: it is then in neither session's step commit and not in <c>git_commit</c> either, and
+    /// stays in the worktree for the user to commit. A
     /// path no session recorded - a hand edit in the user's editor, an IDE save, any writer that does not name its paths -
     /// was not this session's work, so a step commit must not carry it.
     /// </summary>
@@ -577,62 +580,6 @@ internal sealed class ForgeSessionCommitScopeSource(
                 finishedOrder.RemoveLast();
                 finished.Remove(oldest.Value.SessionId);
             }
-        }
-    }
-
-    /// <summary>
-    /// Records a <c>turn = 0</c> baseline checkpoint on <paramref name="newSessionId"/> carrying only the uncommitted paths
-    /// owned by <paramref name="oldSessionId"/> (never unrelated worktree WIP).
-    /// </summary>
-    internal static async Task CarryBaselineAsync(
-        ISessionCommitScopeSource scopes,
-        ITurnCheckpointStore checkpoints,
-        GitCli git,
-        string directory,
-        string oldSessionId,
-        string newSessionId,
-        CancellationToken ct)
-    {
-        var oldScope = await scopes.ResolveAsync(oldSessionId, ct).ConfigureAwait(false);
-        var merged = new HashSet<string>(StringComparer.Ordinal);
-        if (oldScope.Kind == SessionCommitScopeKind.Own && oldScope.Paths is { Count: > 0 } oldPaths)
-        {
-            foreach (var path in oldPaths)
-            {
-                merged.Add(path);
-            }
-        }
-
-        var existing = await checkpoints.ListAsync(newSessionId, ct).ConfigureAwait(false);
-        foreach (var checkpoint in existing)
-        {
-            if (checkpoint.Turn == 0
-                && !string.IsNullOrWhiteSpace(checkpoint.TreeBefore)
-                && !string.IsNullOrWhiteSpace(checkpoint.TreeAfter))
-            {
-                var baseDirectory = string.IsNullOrWhiteSpace(checkpoint.WorktreePath) ? directory : checkpoint.WorktreePath;
-                foreach (var path in await git.GetTreeDiffPathsAsync(baseDirectory, checkpoint.TreeBefore, checkpoint.TreeAfter, ct).ConfigureAwait(false))
-                {
-                    merged.Add(path);
-                }
-            }
-        }
-
-        if (merged.Count == 0)
-        {
-            return;
-        }
-
-        var carriedPaths = merged.ToList();
-        carriedPaths.Sort(StringComparer.Ordinal);
-        var treeBefore = await git.SnapshotRevisionPathsTreeAsync(directory, "HEAD", carriedPaths, ct).ConfigureAwait(false);
-        var treeAfter = await git.SnapshotPathsTreeAsync(directory, carriedPaths, ct).ConfigureAwait(false);
-        if (!string.Equals(treeBefore, treeAfter, StringComparison.Ordinal))
-        {
-            await checkpoints.SetBaselineAsync(newSessionId, directory, treeBefore, treeAfter, DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
-            // The carried paths become the new session's own: without this record, the old session's write journal would
-            // take them for another session's work and drop them from the carried session's scope.
-            await checkpoints.RecordWrittenPathsAsync(newSessionId, directory, carriedPaths, ct).ConfigureAwait(false);
         }
     }
 }

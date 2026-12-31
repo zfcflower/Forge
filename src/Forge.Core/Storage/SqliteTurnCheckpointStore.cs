@@ -229,6 +229,37 @@ public sealed class SqliteTurnCheckpointStore : ITurnCheckpointStore, IAsyncDisp
     private static string WorktreeKey(string worktreePath) =>
         Path.TrimEndingDirectorySeparator(Path.GetFullPath(worktreePath));
 
+    /// <inheritdoc />
+    public Task ReleaseWrittenPathsAsync(string worktreePath, IReadOnlyList<string> paths, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(worktreePath);
+        ArgumentNullException.ThrowIfNull(paths);
+        if (paths.Count == 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        var worktree = WorktreeKey(worktreePath);
+        return _writer.WriteAsync(
+            async (connection, transaction) =>
+            {
+                await using var command = connection.CreateCommand();
+                command.Transaction = transaction;
+                command.CommandText =
+                    "DELETE FROM session_written_paths WHERE worktree_path = $worktree COLLATE NOCASE AND path = $path";
+                command.Parameters.AddWithValue("$worktree", worktree);
+                var pathParameter = command.Parameters.Add("$path", Microsoft.Data.Sqlite.SqliteType.Text);
+                foreach (var path in paths)
+                {
+                    pathParameter.Value = path;
+                    await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                }
+
+                return true;
+            },
+            ct);
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)

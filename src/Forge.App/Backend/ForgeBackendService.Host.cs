@@ -460,7 +460,7 @@ internal sealed partial class ForgeBackendService
             ModelsTool = new ForgeModelsTool(
                 () => ForgeProviderConfigReader.Load(_paths.SettingsPath, _paths.UserDataDirectory).Models,
                 () => ForgeSettingsStore.LoadPreferencesSnapshot(_paths.SettingsPath).ModelsHidden ?? []),
-            GitTools = gitEnabled ? new GitTools(_git, BuildGitToolSettings(), _commitScopes) : null,
+            GitTools = gitEnabled ? new GitTools(_git, BuildGitToolSettings(), _commitScopes, _turnCheckpoints) : null,
             ReviewTools = gitEnabled
                 ? ReviewCommentTools.Create(
                     _git,

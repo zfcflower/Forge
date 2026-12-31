@@ -41,7 +41,15 @@ public sealed class GitTools
     /// Where a session may commit and over which paths; null leaves <c>git_commit</c> unregistered, which is what a host without
     /// a session store (a test, a standalone tool set) gets.
     /// </param>
-    public GitTools(GitCli git, GitToolSettings settings, ISessionCommitScopeSource? commitScopes = null)
+    /// <param name="turnCheckpoints">
+    /// The write journal a committed path is released from, so a path two sessions recorded stays committable once it lands;
+    /// null leaves the journal alone.
+    /// </param>
+    public GitTools(
+        GitCli git,
+        GitToolSettings settings,
+        ISessionCommitScopeSource? commitScopes = null,
+        ITurnCheckpointStore? turnCheckpoints = null)
     {
         ArgumentNullException.ThrowIfNull(git);
         ArgumentNullException.ThrowIfNull(settings);
@@ -52,7 +60,7 @@ public sealed class GitTools
         Fetch = new GitFetchTool(git, settings);
         Branch = new GitBranchTool(git);
         Sync = new GitSyncTool(git, settings);
-        Commit = commitScopes is null ? null : new GitCommitTool(git, commitScopes);
+        Commit = commitScopes is null ? null : new GitCommitTool(git, commitScopes, turnCheckpoints);
         All = Commit is null ? [Status, Log, Diff, Fetch, Branch, Sync] : [Status, Log, Diff, Fetch, Branch, Sync, Commit];
     }
 

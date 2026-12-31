@@ -402,6 +402,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             _git,
             _todos,
             _commitScopes,
+            _turnCheckpoints,
             () => ForgeSettingsStore.LoadPreferencesSnapshot(_paths.SettingsPath).GitStepCommits);
         _turnCheckpointService = new ForgeTurnCheckpointService(
             _git,

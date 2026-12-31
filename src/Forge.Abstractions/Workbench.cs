@@ -402,6 +402,12 @@ public interface ITurnCheckpointStore
     /// of the directory answer for the same directory).
     /// </summary>
     Task<IReadOnlyList<SessionWrittenPath>> ListWrittenPathsAsync(string worktreePath, CancellationToken ct);
+
+    /// <summary>
+    /// Drops every session's claim over <paramref name="paths"/> in the worktree at <paramref name="worktreePath"/> once
+    /// they are committed: a committed path must not veto a later step commit of a session that edits it again.
+    /// </summary>
+    Task ReleaseWrittenPathsAsync(string worktreePath, IReadOnlyList<string> paths, CancellationToken ct);
 }
 
 /// <summary>One session's write claim over one path: the path was recorded as changed by that session's own tool calls.</summary>

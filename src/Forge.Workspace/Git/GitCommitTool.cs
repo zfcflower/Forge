@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Forge.Abstractions;
+using Forge.Logging;
 
 namespace Forge.Workspace;
 
@@ -9,12 +10,12 @@ namespace Forge.Workspace;
 /// it).
 /// <para>The change set is the session's own: when the scope is <see cref="SessionCommitScopeKind.Own"/> only the paths its turns
 /// changed are committed, with <see cref="GitCli.CommitPathsAsync"/>'s pathspec-limited semantics - anything else that happens
-/// to be staged in the shared worktree stays staged and out of the commit. A file it shares with another session is committed
-/// as it stands now, byte for byte: one worktree cannot split a file.</para>
+/// to be staged in the shared worktree stays staged and out of the commit. A file this session and another one both recorded
+/// writing is in neither scope: this tool leaves it in the worktree for the user to commit.</para>
 /// <para>Failures a model can act on (a merge in progress, a detached HEAD, nothing of its own to commit) are results; a git
 /// failure is a tool error naming git's own words.</para>
 /// </summary>
-internal sealed class GitCommitTool(GitCli git, ISessionCommitScopeSource scopes) : GitToolBase(
+internal sealed class GitCommitTool(GitCli git, ISessionCommitScopeSource scopes, ITurnCheckpointStore? checkpoints = null) : GitToolBase(
     git,
     GitTools.CommitName,
     "Commit only files changed by your turns on this session's branch (leaves other worktree changes untouched). " +
@@ -95,12 +96,39 @@ internal sealed class GitCommitTool(GitCli git, ISessionCommitScopeSource scopes
             ? await Git.CommitPathsAsync(directory, paths, Message(subject, body), alsoCommitted, ct).ConfigureAwait(false)
             : await Git.CommitAsync(directory, [], Message(subject, body), ct).ConfigureAwait(false);
 
+        await ReleaseCommittedClaimsAsync(directory, paths, alsoCommitted, ct).ConfigureAwait(false);
+
         var text = "Committed " + Short(commit.Id) + " on " + (branch.Branch ?? "the current branch") + ": " +
                    (string.IsNullOrWhiteSpace(commit.Subject) ? subject : commit.Subject.Trim());
         return new ToolResult(
             owned
                 ? text + "\nOnly the files your own turns changed are in it; other changes in this worktree are still uncommitted."
                 : text);
+    }
+
+    /// <summary>
+    /// Drops the write journal's claims over the paths this commit landed, so a path two sessions recorded becomes
+    /// committable again. A journal that cannot be written costs attribution, never the commit.
+    /// </summary>
+    private async Task ReleaseCommittedClaimsAsync(
+        string directory,
+        IReadOnlyList<string> paths,
+        IReadOnlyList<string> alsoCommitted,
+        CancellationToken ct)
+    {
+        if (checkpoints is null || (paths.Count == 0 && alsoCommitted.Count == 0))
+        {
+            return;
+        }
+
+        try
+        {
+            await checkpoints.ReleaseWrittenPathsAsync(directory, [.. paths, .. alsoCommitted], ct).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException and not OperationCanceledException)
+        {
+            ForgeLog.Warn("commit", $"the write journal kept its claims over the paths {directory} just committed: {exception.Message}");
+        }
     }
 
     /// <summary>The commit message: the subject line, then the body after a blank line when one was given.</summary>

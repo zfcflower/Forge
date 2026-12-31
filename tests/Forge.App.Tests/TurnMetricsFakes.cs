@@ -121,4 +121,11 @@ internal sealed class FakeTurnCheckpointStore : ITurnCheckpointStore
                 .Where(row => string.Equals(row.WorktreePath, worktreePath, StringComparison.OrdinalIgnoreCase))
                 .Select(row => new SessionWrittenPath(row.SessionId, row.Path)),
         ]);
+
+    public Task ReleaseWrittenPathsAsync(string worktreePath, IReadOnlyList<string> paths, CancellationToken ct)
+    {
+        Written.RemoveAll(row => string.Equals(row.WorktreePath, worktreePath, StringComparison.OrdinalIgnoreCase) &&
+            paths.Contains(row.Path, StringComparer.Ordinal));
+        return Task.CompletedTask;
+    }
 }
