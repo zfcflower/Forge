@@ -261,6 +261,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IForgeSettingsWindowHos
             _backend.ReviewCompleted -= OnBackendReviewCompleted;
             _backend.SessionTitled -= OnBackendSessionTitled;
             _backend.SessionLiveWorkSettled -= OnBackendSessionLiveWorkSettled;
+            _backend.SessionLiveWorkChanged -= OnBackendSessionLiveWorkChanged;
             _backend.SessionsArchived -= OnBackendSessionsArchived;
             _backend.ResourceStateChanged -= OnBackendResourceStateChanged;
             _backend.ModelCatalogRefreshed -= OnBackendModelCatalogRefreshed;

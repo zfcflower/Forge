@@ -193,8 +193,25 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     /// </summary>
     private bool IsSidebarLiveSessionRunning(string sessionId) =>
         !string.IsNullOrEmpty(sessionId)
-        && (string.Equals(_runningLiveSessionId, sessionId, StringComparison.Ordinal)
-            || (_backend?.HasLiveWork(sessionId) ?? false));
+        && (HasRunningUiView(sessionId) || (_backend?.HasLiveWork(sessionId) ?? false));
+
+    /// <summary>
+    /// Whether this window's own view of <paramref name="sessionId"/> is running a turn: the session on screen keeps it in
+    /// the open fields, a parked one in its own view. The backend's live work covers everything else, including work a
+    /// session has while the window holds no view of it at all.
+    /// </summary>
+    private bool HasRunningUiView(string sessionId)
+    {
+        if (_activeLiveSession is { } active && string.Equals(active.Id, sessionId, StringComparison.Ordinal))
+        {
+            return _isRunning
+                || string.Equals(_runningLiveSessionId, sessionId, StringComparison.Ordinal)
+                || _liveTurn is { Finalized: false };
+        }
+
+        return _sessionUiStates.TryGetValue(sessionId, out var view)
+            && (view.IsRunning || view.LiveTurn is { Finalized: false });
+    }
 
     private IReadOnlyList<ForgeProjectSnapshot> IncludeActiveSessionInSnapshots(IReadOnlyList<ForgeProjectSnapshot> snapshots)
     {
@@ -553,7 +570,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                         Id = session.Id,
                         Title = SidebarSessionName(session.Title) ?? session.Title,
                         TimeText = FormatRelativeTime(session.LastActiveAt),
-                        IsRunning = false,
+                        IsRunning = IsSidebarLiveSessionRunning(session.Id),
                         HasUnread = IsSidebarSessionUnread(session),
                         IsArchived = session.Status == SessionStatus.Archived,
                         LiveSession = session,
