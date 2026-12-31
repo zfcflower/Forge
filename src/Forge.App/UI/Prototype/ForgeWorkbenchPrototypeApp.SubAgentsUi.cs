@@ -585,7 +585,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
                         stateBySession.TryGetValue(child.Id, out var restorable);
                         var state = restorable?.State;
-                        var status = await _backend.DeriveSubAgentStatusAsync(child.Id).ConfigureAwait(false);
+                        // Facts only: the scheduler's live run, then the child's own stored turn records - never the message
+                        // tail, whose last message of a turn still running is a tool call and no ending at all.
+                        var restored = await _backend.DeriveSubAgentStateAsync(root.Id, child.Id).ConfigureAwait(false);
                         // A finished child still inside the scheduler's reuse window comes back on the live roster;
                         // everything else keeps only what the store alone can say (a replayed history row).
                         var reusable = state is { Reusable: true, FinishedAt: { } reuseFinishedAt }
@@ -618,11 +620,18 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                             Thinking = child.Model?.Thinking ?? stateForRow?.Model.Thinking,
                             BottomTabId = "btab_sub_" + agentId,
                             StartedAt = endedAt,
-                            FinishedAt = endedAt,
-                            Status = status ?? SubAgentStatus.Completed,
-                            OutcomeUnknown = status is null,
+                            FinishedAt = restored == SubAgentRestoreState.Running ? null : endedAt,
+                            Status = restored switch
+                            {
+                                SubAgentRestoreState.Running => SubAgentStatus.Running,
+                                SubAgentRestoreState.Stopped or SubAgentRestoreState.Interrupted => SubAgentStatus.Stopped,
+                                SubAgentRestoreState.Failed => SubAgentStatus.Failed,
+                                _ => SubAgentStatus.Completed,
+                            },
+                            OutcomeUnknown = restored == SubAgentRestoreState.Unknown,
+                            Interrupted = restored == SubAgentRestoreState.Interrupted,
                             StatusNote = string.Empty,
-                            IsReadOnly = !reusable,
+                            IsReadOnly = !reusable && restored != SubAgentRestoreState.Running,
                             FromStoredRow = true,
                             HistoryLoaded = false,
                         });

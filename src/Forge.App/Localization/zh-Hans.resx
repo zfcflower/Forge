@@ -7416,6 +7416,9 @@
   <data name="subagent.ended" feature="session" xml:space="preserve">
     <value>已结束</value>
   </data>
+  <data name="subagent.interrupted" feature="session" xml:space="preserve">
+    <value>已中断</value>
+  </data>
   <data name="subagent.waitingSlot" feature="session" xml:space="preserve">
     <value>等待运行名额</value>
   </data>

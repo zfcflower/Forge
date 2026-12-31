@@ -7460,6 +7460,9 @@ Try again once it is idle.</value>
   <data name="subagent.ended" feature="session" xml:space="preserve">
     <value>Finished</value>
   </data>
+  <data name="subagent.interrupted" feature="session" xml:space="preserve">
+    <value>Interrupted</value>
+  </data>
   <data name="subagent.waitingSlot" feature="session" xml:space="preserve">
     <value>Waiting for a run slot</value>
   </data>

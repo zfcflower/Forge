@@ -327,6 +327,37 @@ public sealed partial class SubAgentScheduler : ISubAgentControl
         }
     }
 
+    /// <summary>
+    /// Whether a run of the child session <paramref name="childSessionId"/> is executing, waiting for a run slot, or still
+    /// owes its report to the caller. A window rebuilding a stored sub-agent row asks this so a run that is merely in flight
+    /// is shown as running instead of being guessed at from the child's last stored message.
+    /// </summary>
+    public bool HasLiveRunForSession(string childSessionId)
+    {
+        if (string.IsNullOrEmpty(childSessionId))
+        {
+            return false;
+        }
+
+        lock (gate)
+        {
+            foreach (var (agentId, instance) in instances)
+            {
+                if (!string.Equals(instance.SessionId, childSessionId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (instance.IsAcquired || runs.ContainsKey(agentId) || reporting.Contains(agentId))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
     /// <summary>Announces that <see cref="HasLiveRuns"/> may have changed; called after the state change, outside the lock.</summary>
     private void NotifyLiveRunsChanged() => LiveRunsChanged?.Invoke();
 

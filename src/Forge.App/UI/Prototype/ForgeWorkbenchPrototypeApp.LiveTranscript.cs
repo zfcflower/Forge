@@ -166,6 +166,9 @@ internal sealed class ForgeLiveSubAgent
     public string StatusNote { get; set; } = Loc.Instance["subagent.waitingSlot"];
     public bool StopRequested { get; set; }
     public bool OutcomeUnknown { get; set; }
+
+    /// <summary>The child was mid-turn when the process went away: it has no ending of its own, which is not a failure.</summary>
+    public bool Interrupted { get; init; }
     public bool IsReadOnly { get; set; }
     public bool FromStoredRow { get; init; }
     public bool HistoryLoaded { get; set; }
@@ -207,14 +210,16 @@ internal sealed class ForgeLiveSubAgent
 
     public string StatusText => OutcomeUnknown
         ? Loc.Instance["subagent.ended"]
-        : Status switch
-        {
-            SubAgentStatus.Queued => Loc.Instance["subagent.queued"],
-            SubAgentStatus.Running => Loc.Instance["subagent.running"],
-            SubAgentStatus.Completed => Loc.Instance["subagent.completed"],
-            SubAgentStatus.Stopped => Loc.Instance["subagent.stopped"],
-            _ => Loc.Instance["subagent.failed"],
-        };
+        : Interrupted
+            ? Loc.Instance["subagent.interrupted"]
+            : Status switch
+            {
+                SubAgentStatus.Queued => Loc.Instance["subagent.queued"],
+                SubAgentStatus.Running => Loc.Instance["subagent.running"],
+                SubAgentStatus.Completed => Loc.Instance["subagent.completed"],
+                SubAgentStatus.Stopped => Loc.Instance["subagent.stopped"],
+                _ => Loc.Instance["subagent.failed"],
+            };
 
     /// <summary>Old <c>BackToParentText</c>: the breadcrumb button's tooltip and accessible name.</summary>
     public string BackToParentLabel => ParentSessionTitle.Length == 0
@@ -3344,11 +3349,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         var model = GetComposerCurrentConfiguredModel();
-        var roundNumber = _liveTurnNumber;
-        // The running round is the page's trailing round: its prompt row is persisted as the turn starts, so the highest round
-        // the reloaded page carries is that round's. A page read before that row landed would still name the previous,
-        // finished round - taking its header over would then own a finished round's header.
-        var metaRow = FindReplayedRoundMetaRow(roundNumber);
+        // The backend names the round in flight by the seq of the message that opened it. Reading the round from that row
+        // keeps a page read before the prompt row landed from adopting the previous, finished round's header instead.
+        var runningSeq = _backend?.ActiveTurnUserSeq(session.Id) ?? 0;
+        var runningRound = runningSeq > 0 ? RoundOfReplayedRow(runningSeq) : 0;
+        var roundNumber = runningRound > 0 ? runningRound : _liveTurnNumber + 1;
+        var metaRow = runningRound > 0 ? FindReplayedRoundMetaRow(runningRound) : null;
         var replayed = metaRow?.RefreshState as ForgeTurnMetaRefresh;
         var now = DateTimeOffset.UtcNow;
         // The reloaded header already carries the round's gap, start time and elapsed: the attached turn counts on from
@@ -3400,14 +3406,34 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         turn.MetaRowIndex = FindRowIndex(turn, metaRow);
         DropReplayedTurnDivider(turn.MetaRowIndex, roundNumber);
         _liveTurn = turn;
+        _liveTurnNumber = Math.Max(_liveTurnNumber, roundNumber);
         _isRunning = true;
         _runningLiveSessionId = session.Id;
         RefreshLiveTurnMeta(turn, force: true, scroll: false);
     }
 
-    /// <summary>The round header of <paramref name="roundNumber"/> in the reloaded transcript, when it carried that round.</summary>
-    private ForgeTranscriptItem? FindReplayedRoundMetaRow(int roundNumber)
+    /// <summary>The round of the reloaded row a stored message seq belongs to; zero when that row is not in the replayed page.</summary>
+    private int RoundOfReplayedRow(long seq)
     {
+        for (var i = _transcriptItems.Count - 1; i >= 0; i--)
+        {
+            if (!_transcriptItems.IsRealRow(i))
+            {
+                continue;
+            }
+
+            var row = _transcriptItems[i];
+            if (row.Seq == seq && row.Round > 0)
+            {
+                return row.Round;
+            }
+        }
+
+        return 0;
+    }
+
+    /// <summary>The round header of <paramref name="roundNumber"/> in the reloaded transcript, when it carried that round.</summary>
+    private ForgeTranscriptItem? FindReplayedRoundMetaRow(int roundNumber)    {
         for (var i = _transcriptItems.Count - 1; i >= 0; i--)
         {
             if (!_transcriptItems.IsRealRow(i))

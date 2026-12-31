@@ -208,6 +208,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
     private int _lastTermCols = 120;
     private int _lastTermRows = 24;
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _activeTurnCtsBySession = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, long> _activeTurnUserSeqBySession = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> _uiOpenSessions = new(StringComparer.Ordinal);
     private readonly SessionActivityTracker _sessionActivity = new();
     private int _disposed;
@@ -1708,68 +1709,34 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
     public Task<IReadOnlyList<RestorableSubAgent>> LoadSubAgentStatesAsync(string rootSessionId, CancellationToken ct = default) =>
         _sessions.LoadSubAgentStatesAsync(rootSessionId, ct);
 
-    public async Task<SubAgentStatus?> DeriveSubAgentStatusAsync(string sessionId, CancellationToken ct = default)
+    /// <summary>Whether a run of the child session <paramref name="childSessionId"/> is still in flight in this process.</summary>
+    public bool IsChildSessionLive(string rootSessionId, string childSessionId) =>
+        !string.IsNullOrEmpty(rootSessionId)
+        && !string.IsNullOrEmpty(childSessionId)
+        && _hostBySession.TryGetValue(rootSessionId, out var host)
+        && host.SubAgents.HasLiveRunForSession(childSessionId);
+
+    /// <summary>
+    /// What a sub-agent row rebuilt from storage may say about the child's run. The scheduler's live run comes first; without
+    /// one the child's own stored turn records decide, and only while the last of them covers the child's last message. The
+    /// message tail never decides: a turn still running ends its stored history with a tool call, which is not an ending.
+    /// </summary>
+    public async Task<SubAgentRestoreState> DeriveSubAgentStateAsync(string rootSessionId, string childSessionId, CancellationToken ct = default)
     {
-        var last = await _sessions.LastSeqAsync(sessionId, ct).ConfigureAwait(false);
-        if (last <= 0)
+        if (IsChildSessionLive(rootSessionId, childSessionId))
         {
-            return null;
+            return SubAgentRestoreState.Running;
         }
 
-        StoredMessage? tail = null;
-        await foreach (var message in _sessions.ReadAsync(sessionId, Math.Max(1, last - 3), last, ct).ConfigureAwait(false))
+        if (!await HasTurnMetricsAsync().ConfigureAwait(false))
         {
-            tail = message;
+            // A database from before turn metrics records no ending at all: nothing may be claimed.
+            return SubAgentRestoreState.Unknown;
         }
 
-        if (tail is null)
-        {
-            return null;
-        }
-
-        if (tail.Message.Role == MessageRole.Tool)
-        {
-            SubAgentStatus? seen = null;
-            foreach (var block in tail.Message.Content)
-            {
-                if (block is not ToolResultBlock result)
-                {
-                    continue;
-                }
-
-                if (result.Content.TrimStart().StartsWith("Cancelled", StringComparison.OrdinalIgnoreCase))
-                {
-                    return SubAgentStatus.Stopped;
-                }
-
-                if (result.IsError)
-                {
-                    seen = SubAgentStatus.Failed;
-                }
-            }
-
-            return seen;
-        }
-
-        if (tail.Message.Role == MessageRole.Assistant)
-        {
-            var sawText = false;
-            foreach (var block in tail.Message.Content)
-            {
-                switch (block)
-                {
-                    case ToolCallBlock:
-                        return SubAgentStatus.Failed;
-                    case TextBlock content when content.Text.Trim().Length > 0:
-                        sawText = true;
-                        break;
-                }
-            }
-
-            return sawText ? SubAgentStatus.Completed : null;
-        }
-
-        return null;
+        var lastSeq = await _sessions.LastSeqAsync(childSessionId, ct).ConfigureAwait(false);
+        var metrics = await _turnMetrics.ListAsync(childSessionId, ct).ConfigureAwait(false);
+        return ForgeSubAgentRestore.Decide(live: false, metrics.Count > 0 ? metrics[^1] : null, lastSeq);
     }
 
     /// <summary>Reads the stored arguments JSON of a tool call from its assistant message.</summary>
@@ -4331,6 +4298,13 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                             rootTracker.Observe(ev);
                         }
 
+                        if (ev is AgentUserMessagePersisted { AgentId: "root" } persistedUser)
+                        {
+                            // The round in flight is the one this message opened, so a reloaded transcript reads it from
+                            // here instead of guessing the running round from the last round the page happens to carry.
+                            _activeTurnUserSeqBySession[session.Id] = persistedUser.Seq;
+                        }
+
                         if (generateTitle
                             && !titleStarted
                             && ev is AgentUserMessagePersisted { AgentId: "root" })
@@ -4855,6 +4829,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
     {
         _ = onSessionEvent;
         var turnCts = CancellationTokenSource.CreateLinkedTokenSource(externalCt);
+        _activeTurnUserSeqBySession.TryRemove(sessionId, out _);
         CancellationTokenSource? replaced = null;
         _activeTurnCtsBySession.AddOrUpdate(
             sessionId,
@@ -4881,6 +4856,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         if (_activeTurnCtsBySession.TryGetValue(sessionId, out var current) && ReferenceEquals(current, turnCts))
         {
             _activeTurnCtsBySession.TryRemove(sessionId, out _);
+            _activeTurnUserSeqBySession.TryRemove(sessionId, out _);
             _approvalHandler.SetCallback(null, sessionId);
             _questionHandler.SetCallback(null, sessionId);
             _approvalHandler.CancelPending(sessionId);
@@ -4927,6 +4903,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
 
         if (_activeTurnCtsBySession.TryRemove(sessionId, out var cts))
         {
+            _activeTurnUserSeqBySession.TryRemove(sessionId, out _);
             CancelTurnSource(cts);
         }
 
@@ -4937,11 +4914,30 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
     public bool HasActiveTurn(string sessionId) => _activeTurnCtsBySession.ContainsKey(sessionId);
 
     /// <summary>
+    /// The stored seq of the user message that opened the turn in flight for <paramref name="sessionId"/>: the round a
+    /// reloaded transcript has to attach to. Zero when no turn is in flight or its message is not stored yet.
+    /// </summary>
+    public long ActiveTurnUserSeq(string sessionId) =>
+        !string.IsNullOrEmpty(sessionId)
+        && _activeTurnCtsBySession.ContainsKey(sessionId)
+        && _activeTurnUserSeqBySession.TryGetValue(sessionId, out var seq)
+            ? seq
+            : 0;
+
+    /// <summary>
     /// Verification entry point: registers a turn in flight for <paramref name="sessionId"/> the way launching one does, so a
     /// headless check can meet the backend signal of a running turn. Disposing it ends the turn the way the turn itself does.
     /// </summary>
-    internal IDisposable BeginActiveTurnForTest(string sessionId) =>
-        new ActiveTurnForTest(this, sessionId, BeginSessionTurn(sessionId, static (_, _) => { }, null, null, CancellationToken.None));
+    internal IDisposable BeginActiveTurnForTest(string sessionId, long userSeq = 0)
+    {
+        var turnCts = BeginSessionTurn(sessionId, static (_, _) => { }, null, null, CancellationToken.None);
+        if (userSeq > 0)
+        {
+            _activeTurnUserSeqBySession[sessionId] = userSeq;
+        }
+
+        return new ActiveTurnForTest(this, sessionId, turnCts);
+    }
 
     private sealed class ActiveTurnForTest(ForgeBackendService owner, string sessionId, CancellationTokenSource turnCts) : IDisposable
     {

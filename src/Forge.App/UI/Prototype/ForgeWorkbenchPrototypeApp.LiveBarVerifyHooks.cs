@@ -177,11 +177,20 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             // in-flight turn has no metric yet, so the stored round reads as completed).
             _transcriptItems.Clear();
             _transcriptRows.Reset(0);
+            var replayedPrompt = new ForgeTranscriptItem
+            {
+                Id = "msg_42_user",
+                Kind = ForgeTranscriptRowKind.UserMessage,
+                Seq = 42,
+                Round = 3,
+                Text = "running prompt",
+            };
             var replayedMeta = new ForgeTranscriptItem
             {
                 Id = "meta_3",
                 Kind = ForgeTranscriptRowKind.TurnMeta,
                 Round = 3,
+                Seq = 42,
                 TurnStatus = ForgeTurnStatus.Completed,
                 TurnStatusBadge = ForgeTranscriptLocalization.TurnBadge(ForgeTurnStatus.Completed),
                 TurnHeaderMeta = "第 3 轮 · 10:00:00",
@@ -195,6 +204,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 Id = "stage_3_1",
                 Kind = ForgeTranscriptRowKind.TurnProcess,
                 Round = 3,
+                Seq = 42,
                 TurnStatus = ForgeTurnStatus.Completed,
             };
             var replayedDivider = new ForgeTranscriptItem
@@ -202,12 +212,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 Id = "divider_3",
                 Kind = ForgeTranscriptRowKind.SystemDivider,
                 Round = 3,
+                Seq = 42,
                 TurnStatus = ForgeTurnStatus.Completed,
             };
+            _transcriptItems.Add(replayedPrompt);
             _transcriptItems.Add(replayedMeta);
             _transcriptItems.Add(replayedStage);
             _transcriptItems.Add(replayedDivider);
-            _transcriptRows.Reset(3);
+            _transcriptRows.Reset(4);
 
             // The reload itself: the live state is dropped first, then the stored rows land (ApplyTranscriptRowsClean).
             ClearLiveSessionTranscriptState();
@@ -216,8 +228,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             _activeLiveSession = session;
             _isRunning = false;
             _runningLiveSessionId = null;
-            // The backend is what says the round is still running.
-            var activeTurn = _backend?.BeginActiveTurnForTest(session.Id);
+            // The backend names the round in flight: the seq of the message that opened it.
+            var activeTurn = _backend?.BeginActiveTurnForTest(session.Id, userSeq: 42);
 
             HandleLiveAgentEvent(new AgentThinkingDelta("root", "after reload"), null);
             var attachedMetaCount = _transcriptItems.Count(static row => row.Kind == ForgeTranscriptRowKind.TurnMeta && row.Round == 3);
@@ -247,6 +259,78 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             Check(_liveTurn is null && _transcriptItems.Count == 0,
                 $"Expected no live turn to be attached when the session has no running turn [rows={_transcriptItems.Count}]");
 
+            _activeLiveSession = savedActiveSession;
+            _liveTurn = savedTurn;
+            _isRunning = savedRunning;
+            _runningLiveSessionId = savedRunningId;
+            _liveTurnNumber = savedTurnNumber;
+        }
+
+        // Regression: a page read before the running round's prompt row landed carries only the previous, finished round. The
+        // attach must take the round from the backend (its seq is not in the page), never take over that finished round.
+        {
+            var savedActiveSession = _activeLiveSession;
+            var savedTurn = _liveTurn;
+            var savedRunning = _isRunning;
+            var savedRunningId = _runningLiveSessionId;
+            var savedTurnNumber = _liveTurnNumber;
+            var session = new SessionInfo("verify-bar-stale-page", TranscriptWorkspaceRoot, "Stale", DateTimeOffset.UtcNow);
+
+            _transcriptItems.Clear();
+            _transcriptRows.Reset(0);
+            var previousPrompt = new ForgeTranscriptItem
+            {
+                Id = "msg_30_user",
+                Kind = ForgeTranscriptRowKind.UserMessage,
+                Seq = 30,
+                Round = 2,
+                Text = "finished prompt",
+            };
+            var previousMeta = new ForgeTranscriptItem
+            {
+                Id = "meta_2",
+                Kind = ForgeTranscriptRowKind.TurnMeta,
+                Round = 2,
+                Seq = 30,
+                TurnStatus = ForgeTurnStatus.Completed,
+                TurnStatusBadge = ForgeTranscriptLocalization.TurnBadge(ForgeTurnStatus.Completed),
+                TurnHeaderMeta = "第 2 轮 · 09:00:00",
+            };
+            previousMeta.SetRefresh(
+                ForgeTranscriptRefreshKind.TurnMeta,
+                new ForgeTurnMetaRefresh(false, 2, null, "09:00:00", 2, 1, 1, 60.0));
+            var previousDivider = new ForgeTranscriptItem
+            {
+                Id = "divider_2",
+                Kind = ForgeTranscriptRowKind.SystemDivider,
+                Round = 2,
+                Seq = 30,
+                TurnStatus = ForgeTurnStatus.Completed,
+            };
+            _transcriptItems.Add(previousPrompt);
+            _transcriptItems.Add(previousMeta);
+            _transcriptItems.Add(previousDivider);
+            _transcriptRows.Reset(3);
+
+            ClearLiveSessionTranscriptState();
+            _liveTurn = null;
+            _liveTurnNumber = 2;
+            _activeLiveSession = session;
+            _isRunning = false;
+            _runningLiveSessionId = null;
+            var activeTurn = _backend?.BeginActiveTurnForTest(session.Id, userSeq: 77);
+
+            HandleLiveAgentEvent(new AgentThinkingDelta("root", "third round"), null);
+            Check(!ReferenceEquals(_liveTurn?.MetaRow, previousMeta) && previousMeta.TurnStatus == ForgeTurnStatus.Completed &&
+                  previousMeta.RefreshKind == ForgeTranscriptRefreshKind.TurnMeta,
+                $"Expected the finished round's header to stay finished and unowned [owned={ReferenceEquals(_liveTurn?.MetaRow, previousMeta)}; status={previousMeta.TurnStatus}; refresh={previousMeta.RefreshKind}]");
+            Check(_transcriptItems.Any(static row => row.Kind == ForgeTranscriptRowKind.SystemDivider && row.Round == 2),
+                "Expected the finished round's divider to stay in the transcript");
+            Check(_liveTurn is { TurnNumber: 3 } &&
+                  _transcriptItems.Any(static row => row.Kind == ForgeTranscriptRowKind.TurnMeta && row.Round == 3 && row.TurnStatus == ForgeTurnStatus.Running),
+                $"Expected a fresh running header for the round the backend names [turn={_liveTurn?.TurnNumber}]");
+
+            activeTurn?.Dispose();
             _activeLiveSession = savedActiveSession;
             _liveTurn = savedTurn;
             _isRunning = savedRunning;
