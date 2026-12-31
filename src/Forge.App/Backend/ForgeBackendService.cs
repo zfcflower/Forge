@@ -1949,14 +1949,6 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             ? host.SubAgentControl.FollowUp(agentId, instruction)
             : SubAgentControlResult.NotFound;
 
-    public void StopBackgroundChildren(string sessionId, string? reason = null)
-    {
-        if (_hostBySession.TryGetValue(sessionId, out var host))
-        {
-            host.StopBackgroundChildren(parentSessionId: null, reason ?? "stopped by user");
-        }
-    }
-
     private const string ForkNoticeText = """
         <fork-notice>
         This conversation is a fork of another conversation, copied up to the previous message. The original conversation keeps going on its own and may be active right now, as may other forks of it.

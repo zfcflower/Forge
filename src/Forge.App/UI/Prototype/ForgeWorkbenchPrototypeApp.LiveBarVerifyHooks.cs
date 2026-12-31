@@ -628,11 +628,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         // Regression: a rewind refuses while a sub-agent is still running instead of stopping it on its own - only the
-        // sub-agent's own stop button may stop it.
+        // sub-agent's own stop button may stop it. Only the running-row half of the guard is exercised here: the fabricated
+        // session has no host in the headless app, so the backend's HasLiveSubAgents reads false.
         {
             var savedActiveSession = _activeLiveSession;
             var savedStatus = _statusMessage;
             var savedSubAgents = _liveSubAgentList.ToList();
+            var savedTranscriptItems = _transcriptItems;
+            var savedTranscriptRows = _transcriptRows;
             _liveSubAgentList.Clear();
             var session = new SessionInfo("verify-stop-session", TranscriptWorkspaceRoot, "Stop", DateTimeOffset.UtcNow);
             _activeLiveSession = session;
@@ -654,8 +657,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 FromStoredRow = true,
                 HistoryLoaded = true,
             });
-            _transcriptItems.Clear();
-            _transcriptRows.Reset(0);
+            _transcriptItems = new ForgeVirtualTranscriptList();
+            _transcriptRows = new ListRows(estimate: 76f, capacity: 256);
             _transcriptItems.Add(new ForgeTranscriptItem
             {
                 Id = "msg_verify_stop_user",
@@ -670,8 +673,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                   string.Equals(_activeLiveSession?.Id, session.Id, StringComparison.Ordinal),
                 $"Expected a rewind to refuse while a sub-agent runs [status={_statusMessage}; revert={_revertOperationRunning}]");
 
-            _transcriptItems.Clear();
-            _transcriptRows.Reset(0);
+            _transcriptItems = savedTranscriptItems;
+            _transcriptRows = savedTranscriptRows;
             _liveSubAgentList.Clear();
             _liveSubAgentList.AddRange(savedSubAgents);
             _statusMessage = savedStatus;
