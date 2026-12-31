@@ -39,7 +39,7 @@ internal static class ForgeNotificationOverlay
 
         using (ui.Column()
             .OverWindow(16f)
-            .Pin(Align.End, Align.Start, 0f, 80f)
+            .Pin(Align.End, Align.End)
             .Width(372f)
             .Gap(8f))
         {

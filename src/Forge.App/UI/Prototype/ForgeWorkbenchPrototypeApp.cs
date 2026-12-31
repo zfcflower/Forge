@@ -1896,6 +1896,13 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
             }
         }
 
+        return count + CountRunningBackgroundJobs();
+    }
+
+    /// <summary>The running background jobs of the session on screen, as the jobs panel badge counts them.</summary>
+    private int CountRunningBackgroundJobs()
+    {
+        var count = 0;
         for (var i = 0; i < _liveBackgroundJobs.Count; i++)
         {
             if (_liveBackgroundJobs[i].IsRunning)

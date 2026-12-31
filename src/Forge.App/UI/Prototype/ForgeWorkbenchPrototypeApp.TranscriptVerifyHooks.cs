@@ -410,24 +410,17 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         return true;
     }
 
-    /// <summary>Background job rows of one session's job list, as the bottom jobs panel holds them.</summary>
-    internal IReadOnlyList<(string JobId, BackgroundJobState State)> BackgroundJobStatesForTest(string sessionId) =>
-        [.. GetOrCreateStoredLiveBackgroundJobs(sessionId).Select(static job => (job.JobId, job.State))];
-
-    /// <summary>The running job count the bottom jobs panel badge and the composer button show for the on-screen session.</summary>
-    internal int RunningBackgroundJobCountForTest()
+    /// <summary>Background job rows of one session's job list, as the bottom jobs panel holds them; creates nothing.</summary>
+    internal IReadOnlyList<(string JobId, BackgroundJobState State)> BackgroundJobStatesForTest(string sessionId)
     {
-        var count = 0;
-        for (var i = 0; i < _liveBackgroundJobs.Count; i++)
-        {
-            if (_liveBackgroundJobs[i].IsRunning)
-            {
-                count++;
-            }
-        }
-
-        return count;
+        var jobs = string.Equals(sessionId, _liveJobsOwnerSessionId, StringComparison.Ordinal)
+            ? _liveBackgroundJobs
+            : _liveBackgroundJobsBySession.TryGetValue(sessionId, out var stored) ? stored : null;
+        return jobs is null ? [] : [.. jobs.Select(static job => (job.JobId, job.State))];
     }
+
+    /// <summary>The running background job count the bottom jobs panel badge shows for the session on screen.</summary>
+    internal int RunningBackgroundJobCountForTest() => CountRunningBackgroundJobs();
 
     internal void EmitBackgroundTextDeltaForTest(string sessionId, string text)
     {
@@ -667,6 +660,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             var savedTurn = _liveTurn;
             var savedJobsOwner = _liveJobsOwnerSessionId;
             var savedJobs = _liveBackgroundJobs;
+            var savedSelectedJobId = _selectedBackgroundJobId;
+            var savedSelectedJobIndex = _selectedBackgroundJobIndex;
             var parkedSession = new SessionInfo("verify-jobs-session-a", TranscriptWorkspaceRoot, "A", DateTimeOffset.UtcNow);
             var otherSession = new SessionInfo("verify-jobs-session-b", TranscriptWorkspaceRoot, "B", DateTimeOffset.UtcNow);
             const string parkedJobId = "shell-verify-1";
@@ -721,12 +716,17 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 replay: false);
             var settledWhileParked = BackgroundJobStatesForTest(parkedSession.Id);
 
-            // Switching back adopts the parked session's job list and then replays its buffered events.
+            // The parked session's event buffer can be dropped before it is ever replayed (overflow, eviction); the settled
+            // state must not depend on that replay.
+            _sessionEventBuffers.Remove(parkedSession.Id);
+
+            // Switching back adopts the parked session's job list and then replays whatever its buffer still holds.
             _activeLiveSession = parkedSession;
             AdoptLiveBackgroundJobsForSession(parkedSession.Id);
             ReplayBufferedSessionEvents(parkedSession.Id);
             var settledAfterReturn = BackgroundJobStatesForTest(parkedSession.Id);
-            var runningOnScreen = RunningBackgroundJobCountForTest();
+            var badgeRunningCount = RunningBackgroundJobCountForTest();
+            var composerRunningCount = CountRunningSubAgents();
             var otherSessionJobs = BackgroundJobStatesForTest(otherSession.Id);
 
             Check(startedJobs.Count == 1 && startedJobs[0] == (parkedJobId, BackgroundJobState.Running),
@@ -734,19 +734,24 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             Check(settledWhileParked.Count == 1 && settledWhileParked[0] == (parkedJobId, BackgroundJobState.Completed),
                 $"Expected a background job that settled while its session was parked to stop running [jobs={string.Join(",", settledWhileParked)}]");
             Check(settledAfterReturn.Count == 1 && settledAfterReturn[0] == (parkedJobId, BackgroundJobState.Completed) &&
-                  runningOnScreen == 0,
-                $"Expected the parked session's job list to read completed after returning to it [jobs={string.Join(",", settledAfterReturn)}; running={runningOnScreen}]");
+                  badgeRunningCount == 0 && composerRunningCount == 0,
+                $"Expected the parked session's job list to read completed after returning to it [jobs={string.Join(",", settledAfterReturn)}; badge={badgeRunningCount}; composer={composerRunningCount}]");
             Check(otherSessionJobs.Count == 0,
                 $"Expected the parked session's job events to leave the on-screen session's job list empty [jobs={string.Join(",", otherSessionJobs)}]");
 
             _sessionUiStates.Remove(parkedSession.Id);
             _sessionUiStateOrder.Remove(parkedSession.Id);
+            _sessionEventBuffers.Remove(parkedSession.Id);
             _liveBackgroundJobsBySession.Remove(parkedSession.Id);
             _liveBackgroundJobsBySession.Remove(otherSession.Id);
+            _selectedBackgroundJobBySession.Remove(parkedSession.Id);
+            _selectedBackgroundJobBySession.Remove(otherSession.Id);
             _activeLiveSession = savedActiveSession;
             _liveTurn = savedTurn;
             _liveJobsOwnerSessionId = savedJobsOwner;
             _liveBackgroundJobs = savedJobs;
+            _selectedBackgroundJobId = savedSelectedJobId;
+            _selectedBackgroundJobIndex = savedSelectedJobIndex;
             SyncBottomJobsTab();
         }
 

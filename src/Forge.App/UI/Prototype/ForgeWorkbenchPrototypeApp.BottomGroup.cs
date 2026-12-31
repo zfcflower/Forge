@@ -111,18 +111,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private List<ForgeBackgroundJobItem> GetBottomBackgroundJobs() => _liveBackgroundJobs;
 
-    private bool HasRunningLiveBackgroundJob()
-    {
-        for (var i = 0; i < _liveBackgroundJobs.Count; i++)
-        {
-            if (_liveBackgroundJobs[i].IsRunning)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    private bool HasRunningLiveBackgroundJob() => CountRunningBackgroundJobs() > 0;
 
     private ForgeLiveSubAgent? FindBottomSubAgent(string tabId)
     {
@@ -1092,8 +1081,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         _liveJobsOwnerSessionId = sessionId;
         _selectedBackgroundJobId = _selectedBackgroundJobBySession.TryGetValue(sessionId, out var selected) ? selected : null;
         _selectedBackgroundJobIndex = -1;
-        OrderLiveBackgroundJobs();
-        TrimRetainedLiveBackgroundJobs();
+        SettleBackgroundJobs(_liveBackgroundJobs);
         EnsureSelectedBackgroundJob(_liveBackgroundJobs);
         SyncBottomJobsTab();
     }
@@ -1109,99 +1097,38 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         return list;
     }
 
-    private void HandleInactiveSessionBackgroundJobEvent(string? sessionId, AgentEvent ev)
+    /// <summary>
+    /// The job list of <paramref name="sessionId"/>: the list on screen while that session is the adopted one, the stored
+    /// list of a parked session otherwise. A background job event names its own session, so its state lands there no matter
+    /// which session the window shows.
+    /// </summary>
+    private List<ForgeBackgroundJobItem> BackgroundJobsFor(string? sessionId)
     {
-        if (string.IsNullOrEmpty(sessionId) ||
-            string.Equals(sessionId, _liveJobsOwnerSessionId, StringComparison.Ordinal))
+        var owner = _liveJobsOwnerSessionId ?? _activeLiveSession?.Id;
+        if (string.IsNullOrEmpty(sessionId) || string.Equals(sessionId, owner, StringComparison.Ordinal))
         {
-            return;
+            return _liveBackgroundJobs;
         }
 
-        var list = GetOrCreateStoredLiveBackgroundJobs(sessionId);
-        switch (ev)
-        {
-            case AgentBackgroundJobStarted started:
-            {
-                for (var i = 0; i < list.Count; i++)
-                {
-                    if (string.Equals(list[i].JobId, started.JobId, StringComparison.Ordinal))
-                    {
-                        return;
-                    }
-                }
-
-                list.Add(CreateLiveBackgroundJobItem(
-                    started.JobId,
-                    started.Kind,
-                    started.Description,
-                    started.SessionId,
-                    started.ResolvedOwnerSessionId,
-                    started.AgentId,
-                    started.CallId,
-                    started.StartedAt == default ? DateTimeOffset.UtcNow : started.StartedAt,
-                    BackgroundJobState.Running,
-                    TimeSpan.Zero,
-                    tail: null,
-                    body: null,
-                    isError: false));
-                break;
-            }
-            case AgentBackgroundJobProgress progress:
-            {
-                for (var i = 0; i < list.Count; i++)
-                {
-                    if (string.Equals(list[i].JobId, progress.JobId, StringComparison.Ordinal))
-                    {
-                        list[i].Tail = progress.Tail;
-                        break;
-                    }
-                }
-
-                break;
-            }
-            case AgentBackgroundJobFinished finished:
-            {
-                var job = FindJobInList(list, finished.JobId);
-                var normalized = NormalizeBackgroundJobState(finished.State, finished.IsError);
-                if (job is null)
-                {
-                    list.Add(CreateLiveBackgroundJobItem(
-                        finished.JobId,
-                        finished.Kind,
-                        finished.Description,
-                        finished.SessionId,
-                        finished.ResolvedOwnerSessionId,
-                        finished.AgentId,
-                        finished.CallId,
-                        DateTimeOffset.UtcNow - finished.Elapsed,
-                        normalized,
-                        finished.Elapsed,
-                        tail: null,
-                        body: finished.Body,
-                        isError: finished.IsError));
-                }
-                else
-                {
-                    job.State = normalized;
-                    job.Elapsed = finished.Elapsed;
-                    job.Body = finished.Body;
-                    job.Tail = null;
-                    job.IsError = normalized == BackgroundJobState.Error;
-                }
-
-                SignalSessionIdle(sessionId);
-                break;
-            }
-        }
+        return GetOrCreateStoredLiveBackgroundJobs(sessionId);
     }
 
-    private static ForgeBackgroundJobItem? FindJobInList(List<ForgeBackgroundJobItem> list, string jobId)
+    /// <summary>The session a background job event belongs to; the job tree's root session, the same key the backend routes by.</summary>
+    private static string BackgroundJobSessionId(AgentEvent ev) => ev switch
     {
-        for (var i = 0; i < list.Count; i++)
+        AgentBackgroundJobStarted started => started.ResolvedOwnerSessionId,
+        AgentBackgroundJobProgress progress => progress.OwnerSessionId.Length > 0 ? progress.OwnerSessionId : progress.SessionId,
+        AgentBackgroundJobFinished finished => finished.ResolvedOwnerSessionId,
+        _ => string.Empty,
+    };
+
+    private static ForgeBackgroundJobItem? FindBackgroundJob(List<ForgeBackgroundJobItem> jobs, string jobId)
+    {
+        for (var i = 0; i < jobs.Count; i++)
         {
-            if (string.Equals(list[i].JobId, jobId, StringComparison.Ordinal))
+            if (string.Equals(jobs[i].JobId, jobId, StringComparison.Ordinal))
             {
-                return list[i];
+                return jobs[i];
             }
         }
 
@@ -1248,14 +1175,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private static bool LiveJobComesFirst(ForgeBackgroundJobItem left, ForgeBackgroundJobItem right) =>
         left.IsRunning != right.IsRunning ? left.IsRunning : left.Sequence < right.Sequence;
 
-    private void OrderLiveBackgroundJobs()
+    private void OrderLiveBackgroundJobs(List<ForgeBackgroundJobItem> jobs)
     {
-        for (var target = 0; target < _liveBackgroundJobs.Count; target++)
+        for (var target = 0; target < jobs.Count; target++)
         {
             var earliest = target;
-            for (var index = target + 1; index < _liveBackgroundJobs.Count; index++)
+            for (var index = target + 1; index < jobs.Count; index++)
             {
-                if (LiveJobComesFirst(_liveBackgroundJobs[index], _liveBackgroundJobs[earliest]))
+                if (LiveJobComesFirst(jobs[index], jobs[earliest]))
                 {
                     earliest = index;
                 }
@@ -1263,127 +1190,129 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
             if (earliest != target)
             {
-                var job = _liveBackgroundJobs[earliest];
-                _liveBackgroundJobs.RemoveAt(earliest);
-                _liveBackgroundJobs.Insert(target, job);
+                var job = jobs[earliest];
+                jobs.RemoveAt(earliest);
+                jobs.Insert(target, job);
             }
         }
     }
 
-    private void TrimRetainedLiveBackgroundJobs()
+    private void TrimRetainedLiveBackgroundJobs(List<ForgeBackgroundJobItem> jobs)
     {
         var finishedCount = 0;
-        for (var i = 0; i < _liveBackgroundJobs.Count; i++)
+        for (var i = 0; i < jobs.Count; i++)
         {
-            if (_liveBackgroundJobs[i].IsFinished)
+            if (jobs[i].IsFinished)
             {
                 finishedCount++;
             }
         }
 
-        for (var i = 0; i < _liveBackgroundJobs.Count && finishedCount > 20;)
+        for (var i = 0; i < jobs.Count && finishedCount > 20;)
         {
-            if (!_liveBackgroundJobs[i].IsFinished)
+            if (!jobs[i].IsFinished)
             {
                 i++;
                 continue;
             }
 
-            if (string.Equals(_liveBackgroundJobs[i].JobId, _selectedBackgroundJobId, StringComparison.Ordinal))
+            if (ReferenceEquals(jobs, _liveBackgroundJobs) &&
+                string.Equals(jobs[i].JobId, _selectedBackgroundJobId, StringComparison.Ordinal))
             {
                 _selectedBackgroundJobId = null;
             }
 
-            _liveBackgroundJobs.RemoveAt(i);
+            jobs.RemoveAt(i);
             finishedCount--;
         }
     }
 
-    private void InsertLiveBackgroundJob(ForgeBackgroundJobItem job)
+    /// <summary>Re-orders a changed job list, caps its finished rows and re-syncs the panel when it is the list on screen.</summary>
+    private void SettleBackgroundJobs(List<ForgeBackgroundJobItem> jobs)
     {
-        _liveBackgroundJobs.Add(job);
-        OrderLiveBackgroundJobs();
-        SyncBottomJobsTab();
+        OrderLiveBackgroundJobs(jobs);
+        TrimRetainedLiveBackgroundJobs(jobs);
+        if (ReferenceEquals(jobs, _liveBackgroundJobs))
+        {
+            SyncBottomJobsTab();
+        }
     }
 
-    private ForgeBackgroundJobItem AddLiveBackgroundJobStarted(
-        string jobId,
-        string kind,
-        string description,
-        string sessionId,
-        string ownerSessionId,
-        string? agentId,
-        string? callId,
-        DateTimeOffset startedAt)
+    /// <summary>Records a started background job in the job list of its own session; returns the row that shows it.</summary>
+    private ForgeBackgroundJobItem TrackBackgroundJobStarted(AgentBackgroundJobStarted started)
     {
-        if (FindLiveBackgroundJob(jobId) is { } existing)
+        var jobs = BackgroundJobsFor(started.ResolvedOwnerSessionId);
+        if (FindBackgroundJob(jobs, started.JobId) is { } existing)
         {
             return existing;
         }
 
         var job = CreateLiveBackgroundJobItem(
-            jobId,
-            kind,
-            description,
-            sessionId,
-            ownerSessionId,
-            agentId,
-            callId,
-            startedAt == default ? DateTimeOffset.UtcNow : startedAt,
+            started.JobId,
+            started.Kind,
+            started.Description,
+            started.SessionId,
+            started.ResolvedOwnerSessionId,
+            started.AgentId,
+            started.CallId,
+            started.StartedAt == default ? DateTimeOffset.UtcNow : started.StartedAt,
             BackgroundJobState.Running,
             TimeSpan.Zero,
             tail: null,
             body: null,
             isError: false);
-        InsertLiveBackgroundJob(job);
+        jobs.Add(job);
+        SettleBackgroundJobs(jobs);
         return job;
     }
 
-    private ForgeBackgroundJobItem FinishLiveBackgroundJob(
-        string jobId,
-        string kind,
-        string description,
-        string sessionId,
-        string ownerSessionId,
-        string? agentId,
-        string? callId,
-        BackgroundJobState state,
-        TimeSpan elapsed,
-        string? body,
-        bool isError)
+    /// <summary>Records one bounded output tail on the job of its own session; null when that session knows no such job.</summary>
+    private ForgeBackgroundJobItem? TrackBackgroundJobProgress(AgentBackgroundJobProgress progress)
     {
-        var normalized = NormalizeBackgroundJobState(state, isError);
-        var job = FindLiveBackgroundJob(jobId);
+        var job = FindBackgroundJob(BackgroundJobsFor(BackgroundJobSessionId(progress)), progress.JobId);
+        if (job is null)
+        {
+            return null;
+        }
+
+        job.Tail = progress.Tail;
+        return job;
+    }
+
+    /// <summary>Records a settled background job in the job list of its own session; returns the row that shows it.</summary>
+    private ForgeBackgroundJobItem TrackBackgroundJobFinished(AgentBackgroundJobFinished finished)
+    {
+        var jobs = BackgroundJobsFor(finished.ResolvedOwnerSessionId);
+        var normalized = NormalizeBackgroundJobState(finished.State, finished.IsError);
+        var job = FindBackgroundJob(jobs, finished.JobId);
         if (job is null)
         {
             job = CreateLiveBackgroundJobItem(
-                jobId,
-                kind,
-                description,
-                sessionId,
-                ownerSessionId,
-                agentId,
-                callId,
-                DateTimeOffset.UtcNow - elapsed,
+                finished.JobId,
+                finished.Kind,
+                finished.Description,
+                finished.SessionId,
+                finished.ResolvedOwnerSessionId,
+                finished.AgentId,
+                finished.CallId,
+                DateTimeOffset.UtcNow - finished.Elapsed,
                 normalized,
-                elapsed,
+                finished.Elapsed,
                 tail: null,
-                body: body,
-                isError: isError);
-            _liveBackgroundJobs.Add(job);
+                body: finished.Body,
+                isError: finished.IsError);
+            jobs.Add(job);
         }
         else
         {
             job.State = normalized;
-            job.Elapsed = elapsed;
-            job.Body = body;
+            job.Elapsed = finished.Elapsed;
+            job.Body = finished.Body;
             job.Tail = null;
             job.IsError = normalized == BackgroundJobState.Error;
         }
 
-        OrderLiveBackgroundJobs();
-        TrimRetainedLiveBackgroundJobs();
-        SyncBottomJobsTab();
+        SettleBackgroundJobs(jobs);
         return job;
     }
 
@@ -1430,8 +1359,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         if (changed)
         {
-            OrderLiveBackgroundJobs();
-            TrimRetainedLiveBackgroundJobs();
+            SettleBackgroundJobs(_liveBackgroundJobs);
         }
 
         SyncBottomJobsTab();
