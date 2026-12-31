@@ -4308,6 +4308,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                 turnCts.Token,
                 definition).ConfigureAwait(false);
             _rootBySession[session.Id] = root;
+            WorktreeActivity.SeedFromHistory(session.Id, root.History);
             root.ReceiptTurn = receiptTurn;
 
             var turnStartedAt = DateTimeOffset.UtcNow;
@@ -4531,6 +4532,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                 var definition = ResolveTurnRootDefinition(session, workspaceDir, modelSettings, model, null, surface?.Skills);
                 root = await host.ResumeRootAsync(session.Id, workspaceDir, externalCt, definition).ConfigureAwait(false);
                 _rootBySession[session.Id] = root;
+                WorktreeActivity.SeedFromHistory(session.Id, root.History);
             }
 
             return await host.SpawnChildAsync(
@@ -4733,6 +4735,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                 var definition = ResolveTurnRootDefinition(session, workspaceDir, modelSettings, model, rootDefinition, surface?.Skills);
                 root = await host.ResumeRootAsync(session.Id, workspaceDir, ct, definition).ConfigureAwait(false);
                 _rootBySession[session.Id] = root;
+                WorktreeActivity.SeedFromHistory(session.Id, root.History);
             }
 
             return await host.CompactAsync(root, new ActionEventSink(onEvent), ct).ConfigureAwait(false);

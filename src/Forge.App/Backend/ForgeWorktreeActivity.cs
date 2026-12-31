@@ -22,6 +22,14 @@ internal static class WorktreeActivity
 
     private static readonly Dictionary<string, Dictionary<string, string>> Active = new(StringComparer.Ordinal);
 
+    // One reminder per session: the notice is worked out once and kept, so later changes in who shares the worktree never
+    // append another dynamic-context update (or withdraw the one already sent). A null value marks a session whose stored
+    // history already withdrew the notice, which stays silent too.
+    private static readonly Dictionary<string, string?> Issued = new(StringComparer.Ordinal);
+
+    // Sessions whose stored history has already been checked for a persisted notice in this process.
+    private static readonly HashSet<string> Seeded = new(StringComparer.Ordinal);
+
     /// <summary>Registers one running turn. The same session re-entering replaces its title.</summary>
     public static void Enter(string worktreeKey, string sessionId, string title)
     {
@@ -59,19 +67,30 @@ internal static class WorktreeActivity
     }
 
     /// <summary>
-    /// The dynamic-context line for one session, or null when it shares the worktree with nobody. Read once per model request,
-    /// so a change is recorded as a system update at the moment the model is about to act.
+    /// The dynamic-context line for one session, or null when it shares the worktree with nobody. A session is reminded at
+    /// most once: the first notice it produces is kept for the rest of the session, so the persisted system update never
+    /// changes again as other sessions come and go.
     /// </summary>
     public static string? Notice(string worktreeKey, string sessionId)
     {
-        if (string.IsNullOrWhiteSpace(worktreeKey))
+        if (string.IsNullOrWhiteSpace(sessionId))
         {
             return null;
         }
 
-        List<string>? others = null;
         lock (Gate)
         {
+            if (Issued.TryGetValue(sessionId, out var issued))
+            {
+                return issued;
+            }
+
+            if (string.IsNullOrWhiteSpace(worktreeKey))
+            {
+                return null;
+            }
+
+            List<string>? others = null;
             if (Active.TryGetValue(worktreeKey, out var sessions))
             {
                 foreach (var (id, title) in sessions)
@@ -82,13 +101,58 @@ internal static class WorktreeActivity
                     }
                 }
             }
-        }
 
-        if (others is null)
+            if (others is null)
+            {
+                return null;
+            }
+
+            var notice = Compose(others);
+            Issued[sessionId] = notice;
+            return notice;
+        }
+    }
+
+    /// <summary>
+    /// Marks the reminder state of a resumed session from its stored history: a session whose history already carries the
+    /// dynamic-context update stays reminded across restarts instead of receiving a second notice.
+    /// </summary>
+    public static void SeedFromHistory(string sessionId, IReadOnlyList<ChatMessage> history)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+        ArgumentNullException.ThrowIfNull(history);
+        lock (Gate)
         {
-            return null;
-        }
+            if (!Seeded.Add(sessionId) || Issued.ContainsKey(sessionId))
+            {
+                return;
+            }
 
+            for (var i = history.Count - 1; i >= 0; i--)
+            {
+                var message = history[i];
+                if (message.Role != MessageRole.System)
+                {
+                    continue;
+                }
+
+                if (string.Equals(message.Source, SystemUpdateSources.DynamicContext, StringComparison.Ordinal))
+                {
+                    Issued[sessionId] = TextOf(message);
+                    return;
+                }
+
+                if (string.Equals(message.Source, SystemUpdateSources.DynamicContextWithdrawn, StringComparison.Ordinal))
+                {
+                    Issued[sessionId] = null;
+                    return;
+                }
+            }
+        }
+    }
+
+    private static string Compose(List<string> others)
+    {
         others.Sort(StringComparer.Ordinal);
         // One renderer, one separator: the titles are already flattened to a line by Enter, and the marker's own brackets and
         // separators are never written by hand here.
@@ -122,6 +186,32 @@ internal static class WorktreeActivity
             "workspace: " + text.ToString(),
             "is active in this worktree",
             "re-read a file before rewriting it, and do not commit or discard its work");
+    }
+
+    private static string TextOf(ChatMessage message)
+    {
+        if (message.Content is [TextBlock single])
+        {
+            return single.Text;
+        }
+
+        var builder = new StringBuilder();
+        foreach (var block in message.Content)
+        {
+            if (block is not TextBlock text || text.Text.Length == 0)
+            {
+                continue;
+            }
+
+            if (builder.Length > 0)
+            {
+                builder.Append('\n');
+            }
+
+            builder.Append(text.Text);
+        }
+
+        return builder.ToString();
     }
 
     private static string OneLine(string title)

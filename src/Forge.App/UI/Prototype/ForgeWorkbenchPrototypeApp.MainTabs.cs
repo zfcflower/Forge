@@ -30,6 +30,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private void NormalizeActiveMainTab()
     {
+        if (_homePageActive && _activeTabIndex < 0)
+        {
+            return;
+        }
+
         if (_tabs.Count == 0)
         {
             _activeTabIndex = -1;
@@ -40,6 +45,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             _activeTabIndex < _tabs.Count &&
             !_floatingMainTabIds.Contains(_tabs[_activeTabIndex].Id))
         {
+            _homePageActive = false;
             return;
         }
 
@@ -67,6 +73,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         _activeTabIndex = chosen;
+        if (chosen >= 0)
+        {
+            _homePageActive = false;
+        }
     }
 
     private WorkbenchTab? GetActiveMainTab()

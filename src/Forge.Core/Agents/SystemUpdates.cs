@@ -5,9 +5,9 @@ namespace Forge.Core.Agents;
 
 internal static class SystemUpdates
 {
-    internal const string DynamicContextSource = "dynamic-context";
+    internal const string DynamicContextSource = SystemUpdateSources.DynamicContext;
 
-    internal const string DynamicContextWithdrawnSource = "dynamic-context-withdrawn";
+    internal const string DynamicContextWithdrawnSource = SystemUpdateSources.DynamicContextWithdrawn;
 
     /// <summary>The update appended when a previously non-empty dynamic context becomes empty.</summary>
     internal const string WithdrawnText = "The earlier harness context update no longer applies.";

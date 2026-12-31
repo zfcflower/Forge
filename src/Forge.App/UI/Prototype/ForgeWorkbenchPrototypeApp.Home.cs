@@ -18,6 +18,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private const float HomeMaxWidth = 1120f;
 
     private string? _homeFollowedProjectId;
+    private bool _homePageActive;
     private bool _homeVisible;
     private bool _homeShowSpec;
     private bool _homeProjectReadable = true;
@@ -61,6 +62,20 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             RequestHomeSpecCheck();
         }
     }
+
+    private void ShowHomePage(string? projectId)
+    {
+        FollowHomeProject(projectId);
+        _homePageActive = true;
+        _activeTabIndex = -1;
+        _previewPaneActive = false;
+        _contextMenuTabIndex = -1;
+        _mainOverflowOpen = false;
+    }
+
+    internal bool IsHomePageActiveForTest => _homePageActive && GetActiveMainTab() is null;
+
+    internal int MainTabCountForTest => _tabs.Count;
 
     private void SyncHomeVisibility(bool visible)
     {

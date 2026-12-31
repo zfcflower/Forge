@@ -27,6 +27,18 @@ public static class SyntheticSources
     public const string Background = "background";
 }
 
+/// <summary>
+/// The <c>metadata.source</c> values of chronological harness system updates
+/// (<see cref="ChatMessage.SystemUpdate(string, string?, string?)"/>): the active dynamic context, and the update that
+/// withdraws a previously persisted one.
+/// </summary>
+public static class SystemUpdateSources
+{
+    public const string DynamicContext = "dynamic-context";
+
+    public const string DynamicContextWithdrawn = "dynamic-context-withdrawn";
+}
+
 /// <summary>Provider-independent content block.</summary>
 public abstract record ContentBlock;
 
