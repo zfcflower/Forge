@@ -917,7 +917,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                         {
                             using (ui.Row().PadX(6f).Height(18f).Radius(ForgeMetrics.RadiusSm).Fill(p.BrandTint).ItemsCenter())
                             {
-                                ui.Text(Loc.Instance["resources.prompts.stale"]).FontSize(ForgeMetrics.FontSizeXs).TextColor(p.BrandAction);
+                                ui.Text(Loc.Instance["resources.prompts.stale"]).FontSize(10f).TextColor(p.BrandAction);
                             }
                         }
 

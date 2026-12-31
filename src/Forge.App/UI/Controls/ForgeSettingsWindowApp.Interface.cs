@@ -1913,7 +1913,7 @@ internal sealed partial class ForgeSettingsWindowApp
                                             {
                                                 using (ui.Row().Size(16f).Radius(8f).Fill(p.BrandTintStrong).ItemsCenter().Justify(Justify.Center))
                                                 {
-                                                    ui.Text(ui.Format($"{order + 1}")).FontSize(ForgeMetrics.FontSizeXs).TextColor(p.BrandAction);
+                                                    ui.Text(ui.Format($"{order + 1}")).FontSize(10f).TextColor(p.BrandAction);
                                                 }
                                             }
                                         }
@@ -2048,7 +2048,7 @@ internal sealed partial class ForgeSettingsWindowApp
                                         var tagName = MermaidTypeTokens[tokenIndex];
                                         using (ui.Row(id: 5500 + t).MinHeight(20f).Pad(new Edges(6f, 0f, 1f, 0f)).Gap(4f).Radius(ForgeMetrics.RadiusSm).Fill(p.BrandTint).Border(1f, p.BrandTintBorder).ItemsCenter())
                                         {
-                                            ui.Text(tagName).FontSize(ForgeMetrics.FontSizeSm).TextColor(p.BrandAction);
+                                            ui.Text(tagName).FontSize(10f).TextColor(p.BrandAction);
                                             ui.ForgeIconButton(
                                                 ForgeIcons.Close,
                                                 tagName,
@@ -2137,7 +2137,7 @@ internal sealed partial class ForgeSettingsWindowApp
                                             {
                                                 using (ui.Row().Size(16f).Radius(8f).Fill(p.BrandTintStrong).ItemsCenter().Justify(Justify.Center))
                                                 {
-                                                    ui.Text(ui.Format($"{order + 1}")).FontSize(ForgeMetrics.FontSizeXs).TextColor(p.BrandAction);
+                                                    ui.Text(ui.Format($"{order + 1}")).FontSize(10f).TextColor(p.BrandAction);
                                                 }
                                             }
                                         }
