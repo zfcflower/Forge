@@ -16,10 +16,23 @@ public sealed partial class GitCli
     /// path, sorted by git. Renames are not folded: a rename lists both its old and its new path, because a path-scoped commit
     /// needs both sides or it splits the rename. A deletion lists its gone path - a pathspec a commit can take.
     /// </summary>
+    public Task<IReadOnlyList<string>> GetTreeDiffPathsAsync(
+        string workingDirectory,
+        string? fromTree,
+        string toTree,
+        CancellationToken ct = default) =>
+        GetTreeDiffPathsAsync(workingDirectory, fromTree, toTree, null, ct);
+
+    /// <summary>
+    /// As <see cref="GetTreeDiffPathsAsync(string, string?, string, CancellationToken)" />, narrowed to
+    /// <paramref name="paths" />: a null list compares the whole trees, otherwise only differences at exactly those
+    /// repository-relative paths are reported (literal pathspecs, so names with wildcard characters match themselves).
+    /// </summary>
     public async Task<IReadOnlyList<string>> GetTreeDiffPathsAsync(
         string workingDirectory,
         string? fromTree,
         string toTree,
+        IReadOnlyList<string>? paths,
         CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
@@ -32,23 +45,31 @@ public sealed partial class GitCli
                 1,
                 string.Empty);
 
-        var arguments = Args("diff", "--name-only", "--no-renames", "-z", fromTree ?? EmptyTreeSha, toTree, "--");
+        var arguments = paths is { Count: > 0 }
+            ? Args("--literal-pathspecs", "diff", "--name-only", "--no-renames", "-z", fromTree ?? EmptyTreeSha, toTree, "--")
+            : Args("diff", "--name-only", "--no-renames", "-z", fromTree ?? EmptyTreeSha, toTree, "--");
+        if (paths is { Count: > 0 })
+        {
+            arguments.AddRange(paths);
+        }
+
         var output = await RunCheckedAsync(root, arguments, ct).ConfigureAwait(false);
         if (output.Length == 0)
         {
             return [];
         }
 
-        var paths = new List<string>();
+        var result = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var entry in output.Split('\0'))
         {
-            if (entry.Length > 0 && !paths.Contains(entry, StringComparer.Ordinal))
+            if (entry.Length > 0 && seen.Add(entry))
             {
-                paths.Add(entry);
+                result.Add(entry);
             }
         }
 
-        return paths;
+        return result;
     }
 
     /// <summary>
