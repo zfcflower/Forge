@@ -130,8 +130,10 @@ internal static partial class Program
                          windowsInfo.FileName == "powershell.exe" &&
                          windowsInfo.Environment[ForgeSystemNotifier.TitleVariable] == "Title" &&
                          windowsInfo.Environment[ForgeSystemNotifier.BodyVariable] == "Body" &&
+                         windowsInfo.Environment[ForgeSystemNotifier.LogoVariable] == ForgeNotificationIdentity.IconPath &&
                          windowsInfo.ArgumentList.Count > 3 &&
                          windowsInfo.ArgumentList[3].Contains(ForgeNotificationIdentity.AppUserModelId, StringComparison.Ordinal) &&
+                         windowsInfo.ArgumentList[3].Contains("appLogoOverride", StringComparison.Ordinal) &&
                          linuxInfo is not null &&
                          linuxInfo.FileName == "notify-send" &&
                          linuxInfo.ArgumentList.Contains("--app-name=Forge") &&

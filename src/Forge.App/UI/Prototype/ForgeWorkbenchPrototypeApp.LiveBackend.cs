@@ -635,8 +635,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
         }
 
         AdoptBottomGroupWishForSession(session.Id);
-        ActivateSessionUi(session);
         AdoptLiveBackgroundJobsForSession(session.Id);
+        ActivateSessionUi(session);
         ResetTodoPanelForSession();
         var loadGen = Interlocked.Increment(ref _sessionLoadGeneration);
         var readOnly = _activeLiveSessionReadOnly;

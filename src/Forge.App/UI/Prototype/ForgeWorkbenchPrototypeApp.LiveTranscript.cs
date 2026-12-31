@@ -583,17 +583,23 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             if (!IsCurrentLiveScope(stamped.SessionId, stamped.TurnGeneration, stamped.SessionOwned))
             {
-                if (TryBufferInactiveSessionEntry(stamped.SessionId, stamped))
+                // A background job event settles the job state of the session it names, so that state lands on that
+                // session's job list even while another session is on screen; buffering below only replays its live rows.
+                switch (stamped.Event)
                 {
-                    return;
+                    case AgentBackgroundJobStarted started:
+                        TrackBackgroundJobStarted(started);
+                        break;
+                    case AgentBackgroundJobProgress progress:
+                        TrackBackgroundJobProgress(progress);
+                        break;
+                    case AgentBackgroundJobFinished finished:
+                        TrackBackgroundJobFinished(finished);
+                        SignalSessionIdle(stamped.SessionId);
+                        break;
                 }
 
-                if (stamped.SessionOwned && stamped.Event is AgentBackgroundJobStarted
-                        or AgentBackgroundJobProgress or AgentBackgroundJobFinished)
-                {
-                    HandleInactiveSessionBackgroundJobEvent(stamped.SessionId, stamped.Event);
-                }
-
+                TryBufferInactiveSessionEntry(stamped.SessionId, stamped);
                 return;
             }
 
@@ -2690,15 +2696,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             case AgentBackgroundJobStarted started:
             {
-                var job = AddLiveBackgroundJobStarted(
-                    started.JobId,
-                    started.Kind,
-                    started.Description,
-                    started.SessionId,
-                    started.ResolvedOwnerSessionId,
-                    started.AgentId,
-                    started.CallId,
-                    started.StartedAt);
+                var job = TrackBackgroundJobStarted(started);
                 if (started.CallId is { Length: > 0 } callId &&
                     turn.ToolStepsById.TryGetValue(callId, out var stepState))
                 {
@@ -2711,50 +2709,26 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             }
             case AgentBackgroundJobProgress progress:
             {
-                var job = FindLiveBackgroundJob(progress.JobId);
-                if (job is null)
+                if (TrackBackgroundJobProgress(progress) is not { } job)
                 {
                     break;
                 }
 
-                job.Tail = progress.Tail;
                 UpdateLiveBackgroundJobRow(job);
                 RefreshLiveStage(turn, force: false);
                 break;
             }
             case AgentBackgroundJobFinished finished:
             {
-                var job = FinishLiveBackgroundJob(
-                    finished.JobId,
-                    finished.Kind,
-                    finished.Description,
-                    finished.SessionId,
-                    finished.ResolvedOwnerSessionId,
-                    finished.AgentId,
-                    finished.CallId,
-                    finished.State,
-                    finished.Elapsed,
-                    finished.Body,
-                    finished.IsError);
-                UpdateLiveBackgroundJobRow(job);
+                UpdateLiveBackgroundJobRow(TrackBackgroundJobFinished(finished));
                 RefreshLiveStage(turn, force: true);
                 break;
             }
         }
     }
 
-    private ForgeBackgroundJobItem? FindLiveBackgroundJob(string jobId)
-    {
-        for (var i = 0; i < _liveBackgroundJobs.Count; i++)
-        {
-            if (string.Equals(_liveBackgroundJobs[i].JobId, jobId, StringComparison.Ordinal))
-            {
-                return _liveBackgroundJobs[i];
-            }
-        }
-
-        return null;
-    }
+    private ForgeBackgroundJobItem? FindLiveBackgroundJob(string jobId) =>
+        FindBackgroundJob(_liveBackgroundJobs, jobId);
 
     private void AddLiveBackgroundJobRow(ForgeLiveTurnState turn, ForgeBackgroundJobItem job)
     {
@@ -3965,41 +3939,18 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         switch (ev)
         {
             case AgentBackgroundJobStarted started:
-            {
-                AddLiveBackgroundJobStarted(
-                    started.JobId,
-                    started.Kind,
-                    started.Description,
-                    started.SessionId,
-                    started.ResolvedOwnerSessionId,
-                    started.AgentId,
-                    started.CallId,
-                    started.StartedAt);
+                TrackBackgroundJobStarted(started);
                 break;
-            }
             case AgentBackgroundJobProgress progress:
-                if (FindLiveBackgroundJob(progress.JobId) is { } progressJob)
+                if (TrackBackgroundJobProgress(progress) is { } progressJob)
                 {
-                    progressJob.Tail = progress.Tail;
                     UpdateLiveBackgroundJobRow(progressJob);
                 }
 
                 break;
             case AgentBackgroundJobFinished finished:
             {
-                var finishedJob = FinishLiveBackgroundJob(
-                    finished.JobId,
-                    finished.Kind,
-                    finished.Description,
-                    finished.SessionId,
-                    finished.ResolvedOwnerSessionId,
-                    finished.AgentId,
-                    finished.CallId,
-                    finished.State,
-                    finished.Elapsed,
-                    finished.Body,
-                    finished.IsError);
-                UpdateLiveBackgroundJobRow(finishedJob);
+                UpdateLiveBackgroundJobRow(TrackBackgroundJobFinished(finished));
                 if (_activeLiveSession is { } activeSession)
                 {
                     SignalSessionIdle(activeSession.Id);
