@@ -775,4 +775,23 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         var buffer = _sessionEventBuffers[parked.Id];
         return (buffer.Overflowed, buffer.Entries.Count, buffer.TotalEventBytes, _sessionUiStates.ContainsKey(parked.Id));
     }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal ForgeMessageAttachment RunLiveToolImagePersistForTest(ForgeConfiguredModel model, string workspaceDir, byte[] pngBytes)
+    {
+        var session = new SessionInfo("live-tool-img-mem", workspaceDir, "ImgMem", FixedMemoryTestTimestamp);
+        _activeLiveSession = session;
+        StartLiveTurn(session.Id, model, "capture", null, null, null, null);
+        var turn = _liveTurn!;
+        var call = new ToolCall("tc-img", "view", "{}");
+        var imgBlock = new ImageBlock("image/png", Convert.ToBase64String(pngBytes)) { Name = "shot.png" };
+
+        HandleLiveAgentEvent(new AgentToolStarted("root", call), session.Id);
+        HandleLiveAgentEvent(new AgentToolFinished("root", call, new ToolResult("ok", false) { Blocks = [imgBlock] }), session.Id);
+        var image = turn.AllSteps[0].Item.Images![0];
+        _ = image.GetImage();
+        HandleLiveAgentEvent(new AgentToolPersisted("root", "tc-img", 42), session.Id);
+        FinalizeLiveTurn(turn, ForgeTurnStatus.Completed, "done", null, null);
+        return image;
+    }
 }

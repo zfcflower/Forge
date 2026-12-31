@@ -1,4 +1,5 @@
 using Forge.Abstractions;
+using Forge.Core.Agents;
 using Forge.Logging;
 using Forge.Workspace;
 

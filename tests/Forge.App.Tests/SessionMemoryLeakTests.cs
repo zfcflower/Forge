@@ -60,6 +60,7 @@ public sealed class SessionMemoryLeakTests
             for (var i = 0; i < weakHosts.Count; i++)
             {
                 Assert.False(weakHosts[i].IsAlive, $"Closed session host #{i} remained rooted after GC.");
+                Assert.False(backend.IsToolRouterRegisteredForTest($"sess-{i}"), $"Closed session #{i} remained registered in tool router.");
             }
 
             Assert.Equal(0, backend.CachedHostCountForTest);
@@ -184,8 +185,19 @@ public sealed class SessionMemoryLeakTests
             Assert.Contains("notes.txt", targetSummary, StringComparison.Ordinal);
 
             metaRow.RefreshLocalizedText();
-            Assert.NotEmpty(metaRow.TurnHeaderMeta);
-            Assert.NotEqual("0 steps", metaRow.TurnHeaderMeta);
+            var refreshedMeta = Assert.IsType<ForgeTurnMetaRefresh>(metaRow.RefreshState);
+            Assert.Equal(1, refreshedMeta.StepCount);
+            Assert.Equal(1, refreshedMeta.StageCount);
+            Assert.Equal(1, refreshedMeta.ToolCount);
+            var expectedHeaderMeta = ForgeTranscriptLocalization.TurnMetaText(
+                metaRow.RoundLabel,
+                metaRow.GapLabel,
+                metaRow.Timestamp,
+                totalSteps: 1,
+                stageCount: 1,
+                totalTools: 1,
+                totalElapsedSec: refreshedMeta.ElapsedTotal);
+            Assert.Equal(expectedHeaderMeta, metaRow.TurnHeaderMeta);
             GC.KeepAlive(metaRow);
         }
         finally
@@ -293,6 +305,100 @@ public sealed class SessionMemoryLeakTests
             SqliteConnection.ClearAllPools();
             TempDirectories.Delete(tempRoot);
         }
+    }
+
+    [Fact]
+    public void Missing_lazy_attachment_image_stops_retrying_until_released()
+    {
+        var att = new ForgeMessageAttachment
+        {
+            Id = "missing-img",
+            IsImage = true,
+            Name = "missing.png",
+            MediaType = "image/png",
+            MessageSeq = 7,
+            BlockIndex = 0,
+        };
+
+        Assert.True(att.NeedsImageReload);
+        att.SetLoadedImage(null);
+        Assert.False(att.NeedsImageReload);
+
+        att.ReleaseImage();
+        Assert.True(att.NeedsImageReload);
+    }
+
+    [Fact]
+    public void Model_switch_does_not_dispose_leased_host_until_idle()
+    {
+        var tempRoot = TempDirectories.Create("forge-mem-leased-switch-");
+        try
+        {
+            var paths = CreatePaths(tempRoot);
+            using var backend = new ForgeBackendService(paths);
+            const string sid = "leased-model-switch";
+            var modelA = TestModel("p1", "model-a");
+            var modelB = TestModel("p1", "model-b");
+
+            var (firstWeak, activeCountWhileLeased) = SwitchModelWhileFirstLeased(backend, sid, modelA, modelB, paths.WorkspaceDirectory);
+            ForceFullGc();
+
+            Assert.Equal(2, activeCountWhileLeased);
+            Assert.True(firstWeak.IsAlive, "Leased host for model A must not be disposed while in use.");
+
+            // After lease release, switching to model A again and then model B should evict and collect model A.
+            _ = backend.AcquireSessionHostForTest(sid, modelA, paths.WorkspaceDirectory);
+            _ = backend.AcquireSessionHostForTest(sid, modelB, paths.WorkspaceDirectory);
+            ForceFullGc();
+
+            Assert.False(firstWeak.IsAlive, "Idle host for model A should be disposed once its lease is released.");
+            Assert.Equal(1, backend.CachedHostCountForTest);
+            Assert.True(backend.HasCachedHostForTest(sid, modelB, paths.WorkspaceDirectory));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            TempDirectories.Delete(tempRoot);
+        }
+    }
+
+    [Fact]
+    public void Live_tool_persisted_binds_image_seq_and_releases_base64()
+    {
+        var tempRoot = TempDirectories.Create("forge-mem-live-tool-img-");
+        try
+        {
+            var paths = CreatePaths(tempRoot);
+            using var app = new ForgeWorkbenchPrototypeApp(paths.UserDataDirectory, paths.WorkspaceDirectory);
+            using var host = new HeadlessHost(app, new HeadlessOptions { Render = false });
+
+            var image = app.RunLiveToolImagePersistForTest(TestModel(), paths.WorkspaceDirectory, OnePixelPng);
+
+            Assert.Equal(42, image.MessageSeq);
+            Assert.Equal("tc-img", image.ToolCallId);
+            Assert.Null(image.Base64Data);
+            Assert.Null(image.SourceBlock);
+            Assert.True(image.NeedsImageReload);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            TempDirectories.Delete(tempRoot);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (WeakReference FirstWeak, int HostCountWhileLeased) SwitchModelWhileFirstLeased(
+        ForgeBackendService backend,
+        string sid,
+        ForgeConfiguredModel modelA,
+        ForgeConfiguredModel modelB,
+        string workspaceDir)
+    {
+        using var leaseA = backend.LeaseSessionHostForTest(sid, modelA, workspaceDir);
+        var firstWeak = backend.AcquireSessionHostForTest(sid, modelA, workspaceDir);
+        _ = backend.AcquireSessionHostForTest(sid, modelB, workspaceDir);
+        return (firstWeak, backend.CachedHostCountForTest);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

@@ -105,6 +105,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private void ClearComposerDraftAttachments()
     {
+        _composerDraftRestoreVersion++;
         if (_attachments.Count > 0)
         {
             for (var i = 0; i < _attachments.Count; i++)
@@ -116,11 +117,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         _attachmentError = null;
-        for (var j = imageIndex; j < imageViews.Count; j++)
-        {
-            imageViews[j].Thumbnail?.Dispose();
-        }
-
         RefreshComposerAttachmentGate();
     }
 
@@ -466,11 +462,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         _attachments.Clear();
         _attachmentError = null;
-        for (var j = imageIndex; j < imageViews.Count; j++)
-        {
-            imageViews[j].Thumbnail?.Dispose();
-        }
-
         RefreshComposerAttachmentGate();
         return taken;
     }
@@ -563,11 +554,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         views.AddRange(orderedViews);
         _attachments.Clear();
         _attachmentError = null;
-        for (var j = imageIndex; j < imageViews.Count; j++)
-        {
-            imageViews[j].Thumbnail?.Dispose();
-        }
-
         RefreshComposerAttachmentGate();
         EndComposerSlotSession(finalized);
         ClearComposerEditorAfterTake();
