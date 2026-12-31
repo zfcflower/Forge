@@ -356,7 +356,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     if (!string.IsNullOrEmpty(sub.StatusNote))
                     {
                         ui.Text(sub.StatusNote)
-                            .FontSize(11f)
+                            .FontSize(10f)
                             .TextColor(p.TextMuted)
                             .Ellipsis()
                             .Tooltip(sub.StatusNote);
@@ -370,7 +370,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                                 ? p.StatusWarning
                                 : p.TextMuted;
                         ui.Text(sub.QuotaLabel)
-                            .FontSize(11f)
+                            .FontSize(10f)
                             .TextColor(quotaColor)
                             .Tooltip(sub.QuotaTooltip);
                     }
@@ -434,7 +434,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 if (sub.HasRoundHeader && !string.IsNullOrEmpty(sub.RoundHeader))
                 {
                     ui.Text(sub.RoundHeader)
-                        .FontSize(11f)
+                        .FontSize(10f)
                         .TextColor(p.TextMuted)
                         .Ellipsis()
                         .Grow()
@@ -450,7 +450,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     if (!string.IsNullOrEmpty(sub.CacheTtlLabel))
                     {
                         ui.Text(sub.CacheTtlLabel)
-                            .FontSize(11f)
+                            .FontSize(10f)
                             .TextColor(p.TextMuted)
                             .Tooltip(sub.CacheTtlTooltip);
                     }
@@ -523,7 +523,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                             .Size(ForgeComposer.GaugeLogicalWidth, ForgeComposer.GaugeLogicalHeight)
                             .Decorative();
                         ui.Text(sub.ContextLabel)
-                            .FontSize(11f)
+                            .FontSize(10f)
                             .TextColor(labelColor);
                     }
                 }

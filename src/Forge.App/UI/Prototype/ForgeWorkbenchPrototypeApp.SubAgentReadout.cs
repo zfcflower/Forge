@@ -316,7 +316,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     (sub.Metrics?.Count ?? 0) == 0)
                 {
                     ui.Text(Loc.Instance["usage.summary.empty"])
-                        .FontSize(11f)
+                        .FontSize(10f)
                         .TextColor(p.TextMuted)
                         .Wrap();
                 }
@@ -326,13 +326,13 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     var row = sub.UsageDetailRows[i];
                     using (ui.Row(id: row.Id).FillWidth().Pad(new Edges(0f, 1f, 0f, 1f)).Gap(10f).ItemsCenter())
                     {
-                        ui.Text(row.Label).FontSize(11f).TextColor(p.TextSecondary).Grow();
-                        ui.Text(row.Meta ?? string.Empty).Font(ForgeFonts.Code).FontSize(11f).TextColor(p.TextPrimary);
+                        ui.Text(row.Label).FontSize(10f).TextColor(p.TextSecondary).Grow();
+                        ui.Text(row.Meta ?? string.Empty).Font(ForgeFonts.Code).FontSize(10f).TextColor(p.TextPrimary);
                     }
                 }
 
                 ui.Text(Loc.Instance["usage.summary.hint"])
-                    .FontSize(11f)
+                    .FontSize(10f)
                     .TextColor(p.TextMuted)
                     .Wrap()
                     .Pad(new Edges(0f, 4f, 0f, 0f));

@@ -1117,7 +1117,7 @@ public static class ForgeTranscript
             {
                 ui.Text(item.TurnHeaderMeta)
                     .Font(ForgeFonts.Code)
-                    .FontSize(11f)
+                    .FontSize(10f)
                     .TextColor(p.BrandAction)
                     .Ellipsis()
                     .Grow()

@@ -3025,7 +3025,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             if (_gitBehindCount > 0)
             {
                 ui.Text(_gitBehindBadgeCache)
-                    .FontSize(ForgeMetrics.FontSizeBase)
+                    .FontSize(10f)
                     .TextColor(canPull ? p.StatusWarning : p.TextMuted);
             }
 
@@ -3059,7 +3059,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             if (_gitAheadCount > 0)
             {
                 ui.Text(_gitAheadBadgeCache)
-                    .FontSize(ForgeMetrics.FontSizeBase)
+                    .FontSize(10f)
                     .TextColor(canPush ? p.BrandAction : p.TextMuted);
             }
             }

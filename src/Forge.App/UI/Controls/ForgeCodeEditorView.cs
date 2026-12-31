@@ -1284,7 +1284,7 @@ public static partial class ForgeCodeDiffView
                         .Pad(0f)
                         .Fill(ColorF.Transparent)
                         .Border(0f, ColorF.Transparent)
-                        .FontSize(11f);
+                        .FontSize(10f);
                 }
 
                 if (findMatches.Count > 0)
@@ -1295,7 +1295,7 @@ public static partial class ForgeCodeDiffView
                     {
                         var matchLabel = ui.Text(matchBuf[..mLen])
                             .Font(ForgeFonts.Code)
-                            .FontSize(11f)
+                            .FontSize(10f)
                             .TextColor(p.TextMuted)
                             .KeepSize();
                         if (findTruncated)
@@ -1311,7 +1311,7 @@ public static partial class ForgeCodeDiffView
                 {
                     ui.Text(Loc.Instance["terminal.search.noMatches"])
                         .Font(ForgeFonts.Code)
-                        .FontSize(11f)
+                        .FontSize(10f)
                         .TextColor(p.TextMuted)
                         .KeepSize();
                 }
@@ -1354,7 +1354,7 @@ public static partial class ForgeCodeDiffView
                             .Pad(0f)
                             .Fill(ColorF.Transparent)
                             .Border(0f, ColorF.Transparent)
-                            .FontSize(11f);
+                            .FontSize(10f);
                     }
 
                     ui.ForgeIconButton(

@@ -791,7 +791,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 using (ui.Column().FillWidth().Gap(12f))
                 {
                     ui.Text(clone ? ForgeSidebarText.ProjectCreateCloneIntro() : ForgeSidebarText.ProjectCreateCreateIntro())
-                        .FontSize(11f)
+                        .FontSize(10f)
                         .TextColor(p.TextMuted)
                         .Wrap();
 
@@ -855,7 +855,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                         if (_addProjectHint.Length > 0)
                         {
                             ui.Text(_addProjectHint)
-                                .FontSize(11f)
+                                .FontSize(10f)
                                 .TextColor(p.StatusError)
                                 .Wrap()
                                 .MaxHeight(72f);
@@ -866,7 +866,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     {
                         ui.Text(ForgeSidebarText.ProjectCreateDestinationLabel()).FontSize(13f).TextColor(p.TextSecondary);
                         ui.Text(_addProjectDestinationText)
-                            .FontSize(11f)
+                            .FontSize(10f)
                             .TextColor(p.TextMuted)
                             .Ellipsis()
                             .Grow()
@@ -890,7 +890,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                             if (_addProjectProgressText.Length > 0)
                             {
                                 ui.Text(_addProjectProgressText)
-                                    .FontSize(11f)
+                                    .FontSize(10f)
                                     .TextColor(p.TextMuted)
                                     .Ellipsis();
                             }
@@ -900,7 +900,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     if (_addProjectError is { Length: > 0 } error)
                     {
                         ui.Text(error)
-                            .FontSize(11f)
+                            .FontSize(10f)
                             .TextColor(p.StatusError)
                             .Wrap()
                             .MaxHeight(120f);

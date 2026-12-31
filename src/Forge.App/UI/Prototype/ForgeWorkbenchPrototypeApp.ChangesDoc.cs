@@ -2385,13 +2385,13 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             {
                 ui.Text(line.OldNoText)
                     .Font(ForgeFonts.Code)
-                    .FontSize(11f)
+                    .FontSize(10f)
                     .TextColor(p.TextMuted)
                     .Width(36f)
                     .TextAlign(TextAlign.End);
                 ui.Text(line.NewNoText)
                     .Font(ForgeFonts.Code)
-                    .FontSize(11f)
+                    .FontSize(10f)
                     .TextColor(p.TextMuted)
                     .Width(36f)
                     .TextAlign(TextAlign.End);
@@ -2509,7 +2509,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             ui.Text(line is null ? string.Empty : (isLeft ? line.OldNoText : line.NewNoText))
                 .Font(ForgeFonts.Code)
-                .FontSize(11f)
+                .FontSize(10f)
                 .TextColor(p.TextMuted)
                 .Width(34f)
                 .TextAlign(TextAlign.End);

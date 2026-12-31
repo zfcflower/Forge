@@ -1540,7 +1540,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                                             .ItemsCenter())
                                         {
                                             ui.Text(row.Badge)
-                                                .FontSize(ForgeMetrics.FontSize2xs)
+                                                .FontSize(10f)
                                                 .TextColor(p.TextSecondary);
                                         }
                                     }

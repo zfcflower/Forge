@@ -69,11 +69,11 @@ public static class ForgeOverlays
         {
             if (count is >= 0 and < 100)
             {
-                ui.Text(SmallCounts[count]).FontSize(ForgeMetrics.FontSize2xs).TextColor(fg);
+                ui.Text(SmallCounts[count]).FontSize(10f).TextColor(fg);
             }
             else
             {
-                ui.Text(ui.Format($"{count}")).FontSize(ForgeMetrics.FontSize2xs).TextColor(fg);
+                ui.Text(ui.Format($"{count}")).FontSize(10f).TextColor(fg);
             }
         }
     }
@@ -112,13 +112,13 @@ public static class ForgeOverlays
                 ui.Icon(leadingIcon).Size(11f).TextColor(fg).Decorative();
             }
 
-            ui.Text(text).FontSize(ForgeMetrics.FontSizeXs).UiBold(bold).TextColor(fg);
+            ui.Text(text).FontSize(10f).UiBold(bold).TextColor(fg);
         }
     }
 
     /// <summary>
     /// Quiet rounded badge matching the old <c>Border.group-badge</c> settings vocabulary: 4px corners,
-    /// 6/1 padding and 12px secondary ink, with semantic tinted variants.
+    /// 6/1 padding and 10px secondary ink, with semantic tinted variants.
     /// </summary>
     public static void ForgeGroupBadge<TMessage>(
         this Ui<TMessage> ui,
@@ -154,7 +154,7 @@ public static class ForgeOverlays
                 ui.Icon(leadingIcon).Size(10f).TextColor(fg).Decorative();
             }
 
-            ui.Text(text).FontSize(ForgeMetrics.FontSizeXs).TextColor(fg);
+            ui.Text(text).FontSize(10f).TextColor(fg);
         }
     }
 

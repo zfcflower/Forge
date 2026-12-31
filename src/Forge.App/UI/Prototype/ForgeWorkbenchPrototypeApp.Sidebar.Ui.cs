@@ -1621,7 +1621,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                                 id: "sidebar_dialog_input");
                             if (_sidebarWorkspaceHint.Length > 0)
                             {
-                                ui.Text(_sidebarWorkspaceHint).FontSize(11f).TextColor(p.StatusError).Wrap();
+                                ui.Text(_sidebarWorkspaceHint).FontSize(10f).TextColor(p.StatusError).Wrap();
                             }
                         }
 
@@ -1752,7 +1752,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                         if (_sidebarDialogCheckReason.Length > 0)
                         {
                             ui.Text(_sidebarDialogCheckReason)
-                                .FontSize(11f)
+                                .FontSize(10f)
                                 .TextColor(p.StatusError)
                                 .Wrap();
                         }
@@ -1929,7 +1929,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         if (_sidebarWorkspaceBranches.Count == 0)
         {
             ui.Text(ForgeSidebarText.PickerNone())
-                .FontSize(11f)
+                .FontSize(10f)
                 .TextColor(p.TextMuted)
                 .Pad(new Edges(8f, 4f, 8f, 4f))
                 .Wrap();
@@ -1939,7 +1939,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         if (matches == 0)
         {
             ui.Text(ForgeSidebarText.PickerNoMatch())
-                .FontSize(11f)
+                .FontSize(10f)
                 .TextColor(p.TextMuted)
                 .Pad(new Edges(8f, 4f, 8f, 4f))
                 .Wrap();
@@ -1981,7 +1981,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
                 renderedRemote = remote;
                 ui.Text(remote, id: _sidebarWorkspaceRemoteHeaderIds[i])
-                    .FontSize(11f)
+                    .FontSize(10f)
                     .TextColor(p.TextSecondary)
                     .Ellipsis()
                     .Pad(new Edges(8f, 4f, 8f, 0f));

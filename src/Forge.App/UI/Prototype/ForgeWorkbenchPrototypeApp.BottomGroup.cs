@@ -1781,7 +1781,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         using (ui.Column().Grow().FillWidth().MinHeight(0f).ItemsCenter().JustifyCenter())
         {
             ui.Text(Loc.Instance["workbench.bottomGroupEmpty"])
-                .FontSize(11f)
+                .FontSize(10f)
                 .TextColor(p.TextMuted);
         }
     }
@@ -2030,15 +2030,15 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     .MinWidth(0f);
                 if (!string.IsNullOrEmpty(_sessionCacheTtlLabel))
                 {
-                    ui.Text(_sessionCacheTtlLabel).FontSize(11f).TextColor(p.TextMuted);
+                    ui.Text(_sessionCacheTtlLabel).FontSize(10f).TextColor(p.TextMuted);
                 }
 
                 if (!string.IsNullOrEmpty(_sessionUsageLabel))
                 {
-                    ui.Text(_sessionUsageLabel).Font(ForgeFonts.Code).FontSize(11f).TextColor(p.TextSecondary);
+                    ui.Text(_sessionUsageLabel).Font(ForgeFonts.Code).FontSize(10f).TextColor(p.TextSecondary);
                 }
 
-                ui.Text(_contextUsageLabel).Font(ForgeFonts.CodeBold).FontSize(11f).TextColor(p.BrandAction);
+                ui.Text(_contextUsageLabel).Font(ForgeFonts.CodeBold).FontSize(10f).TextColor(p.BrandAction);
             }
         }
     }

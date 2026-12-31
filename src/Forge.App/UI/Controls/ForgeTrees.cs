@@ -894,7 +894,7 @@ public static class ForgeTrees
                     ui.Box().Width(6f).Height(1f).KeepSize();
                     ui.Text(item.StatusCode)
                         .Font(ForgeFonts.CodeBold)
-                        .FontSize(11f)
+                        .FontSize(10f)
                         .TextColor(FileStatusColor(p, item.StatusCode) ?? p.TextMuted)
                         .Width(12f)
                         .TextAlign(TextAlign.Center);
@@ -1021,7 +1021,7 @@ public static class ForgeTrees
                     {
                         ui.Text(node.AddedText)
                             .Font(ForgeFonts.Code)
-                            .FontSize(11f)
+                            .FontSize(10f)
                             .TextColor(p.StatusSuccess);
                         ui.Box().Width(6f).Height(1f).KeepSize();
                     }
@@ -1030,14 +1030,14 @@ public static class ForgeTrees
                     {
                         ui.Text(node.RemovedText)
                             .Font(ForgeFonts.Code)
-                            .FontSize(11f)
+                            .FontSize(10f)
                             .TextColor(p.StatusError);
                         ui.Box().Width(6f).Height(1f).KeepSize();
                     }
 
                     ui.Text(node.StatusCode)
                         .Font(ForgeFonts.CodeBold)
-                        .FontSize(11f)
+                        .FontSize(10f)
                         .TextColor(statusColor)
                         .Width(12f)
                         .TextAlign(TextAlign.Center);
@@ -1049,7 +1049,7 @@ public static class ForgeTrees
                     {
                         ui.Text(node.AggregateAddedText)
                             .Font(ForgeFonts.Code)
-                            .FontSize(11f)
+                            .FontSize(10f)
                             .TextColor(p.StatusSuccess);
                         ui.Box().Width(6f).Height(1f).KeepSize();
                     }
@@ -1058,7 +1058,7 @@ public static class ForgeTrees
                     {
                         ui.Text(node.AggregateRemovedText)
                             .Font(ForgeFonts.Code)
-                            .FontSize(11f)
+                            .FontSize(10f)
                             .TextColor(p.StatusError);
                     }
                 }
@@ -1149,7 +1149,7 @@ public static class ForgeTrees
                     {
                         ui.Box().Width(8f).Height(1f).KeepSize();
                         ui.Text(node.StatusBadge)
-                            .FontSize(ForgeMetrics.FontSizeXs)
+                            .FontSize(10f)
                             .TextColor(p.TextMuted);
                     }
                 }

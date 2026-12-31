@@ -415,7 +415,7 @@ public static class ForgeComposer
                                         .ItemsCenter())
                                     {
                                         ui.Text(sug.Badge)
-                                            .FontSize(11f)
+                                            .FontSize(10f)
                                             .TextColor(p.TextMuted);
                                     }
                                 }
@@ -534,7 +534,7 @@ public static class ForgeComposer
                                 ? p.StatusWarning
                                 : p.TextMuted;
                         ui.Text(model.QuotaLabel)
-                            .FontSize(11f)
+                            .FontSize(10f)
                             .TextColor(quotaColor)
                             .Tooltip(string.IsNullOrEmpty(model.QuotaTooltip) ? null : model.QuotaTooltip);
                     }
@@ -542,7 +542,7 @@ public static class ForgeComposer
                     if (!string.IsNullOrEmpty(model.CacheTtlLabel))
                     {
                         ui.Text(model.CacheTtlLabel)
-                            .FontSize(11f)
+                            .FontSize(10f)
                             .TextColor(p.TextMuted)
                             .Tooltip(string.IsNullOrEmpty(model.CacheTtlTooltip) ? null : model.CacheTtlTooltip);
                     }
@@ -602,7 +602,7 @@ public static class ForgeComposer
                                     if (model.IsUsageSummaryEmpty)
                                     {
                                         ui.Text(usageSummaryEmptyText)
-                                            .FontSize(11f)
+                                            .FontSize(10f)
                                             .TextColor(p.TextMuted)
                                             .Wrap();
                                     }
@@ -614,14 +614,14 @@ public static class ForgeComposer
                                             var row = model.UsageDetailRows[i];
                                             using (ui.Row(id: row.Id).FillWidth().Pad(new Edges(0f, 1f, 0f, 1f)).Gap(10f).ItemsCenter())
                                             {
-                                                ui.Text(row.Label).FontSize(11f).TextColor(p.TextSecondary).Grow();
-                                                ui.Text(row.Meta ?? string.Empty).Font(ForgeFonts.Code).FontSize(11f).TextColor(p.TextPrimary);
+                                                ui.Text(row.Label).FontSize(10f).TextColor(p.TextSecondary).Grow();
+                                                ui.Text(row.Meta ?? string.Empty).Font(ForgeFonts.Code).FontSize(10f).TextColor(p.TextPrimary);
                                             }
                                         }
                                     }
 
                                     ui.Text(usageSummaryHint)
-                                        .FontSize(11f)
+                                        .FontSize(10f)
                                         .TextColor(p.TextMuted)
                                         .Wrap()
                                         .Pad(new Edges(0f, 4f, 0f, 0f));
@@ -679,7 +679,7 @@ public static class ForgeComposer
                                 .Decorative();
 
                             ui.Text(model.ContextUsageLabel)
-                                .FontSize(11f)
+                                .FontSize(10f)
                                 .TextColor(labelColor);
                         }
                     }
@@ -717,7 +717,7 @@ public static class ForgeComposer
                                             .Tooltip(chip.Tooltip))
                                         {
                                             ui.Text(chip.Label)
-                                                .FontSize(11f)
+                                                .FontSize(10f)
                                                 .TextColor(p.TextMuted);
 
                                             if (chip.Attachments is { Count: > 0 } chipAttachments)
@@ -774,7 +774,7 @@ public static class ForgeComposer
                                                         {
                                                             ui.Icon(ForgeIcons.Document).Size(11f).TextColor(p.TextSecondary).Decorative();
                                                             ui.Text(att.Name)
-                                                                .FontSize(11f)
+                                                                .FontSize(10f)
                                                                 .TextColor(p.TextPrimary)
                                                                 .MaxWidth(90f)
                                                                 .Ellipsis();
@@ -806,7 +806,7 @@ public static class ForgeComposer
                             if (model.QueuePaused)
                             {
                                 ui.Text(Loc.Instance["session.composer.queuePaused"])
-                                    .FontSize(11f)
+                                    .FontSize(10f)
                                     .TextColor(p.TextMuted);
                             }
                         }
@@ -844,7 +844,7 @@ public static class ForgeComposer
 
                                         using (slotBtn)
                                         {
-                                            ui.Text(model.SlotHintText).FontSize(11f).TextColor(p.TextSecondary);
+                                            ui.Text(model.SlotHintText).FontSize(10f).TextColor(p.TextSecondary);
                                         }
                                     }
                                 }
@@ -979,7 +979,7 @@ public static class ForgeComposer
                                                             if (!string.IsNullOrEmpty(att.Caption ?? att.KindHint))
                                                             {
                                                                 ui.Text(att.Caption ?? att.KindHint)
-                                                                    .FontSize(11f)
+                                                                    .FontSize(10f)
                                                                     .TextColor(p.TextMuted);
                                                             }
                                                         }
@@ -1001,7 +1001,7 @@ public static class ForgeComposer
                                 {
                                     using (ui.Row().FillWidth().Pad(new Edges(10f, 0f, 8f, 0f)))
                                     {
-                                        ui.Text(model.PickedMentionHint).FontSize(11f).TextColor(p.TextMuted);
+                                        ui.Text(model.PickedMentionHint).FontSize(10f).TextColor(p.TextMuted);
                                     }
                                 }
 
@@ -1010,7 +1010,7 @@ public static class ForgeComposer
                                     using (ui.Row().FillWidth().Pad(new Edges(10f, 4f, 8f, 0f)))
                                     {
                                         ui.Text(model.AttachmentsBlockedHint)
-                                            .FontSize(11f)
+                                            .FontSize(10f)
                                             .TextColor(p.StatusWarning)
                                             .Wrap();
                                     }
@@ -1021,7 +1021,7 @@ public static class ForgeComposer
                                     using (ui.Row().FillWidth().Pad(new Edges(10f, 4f, 8f, 0f)).Gap(4f).ItemsCenter())
                                     {
                                         ui.Text(model.AttachmentError)
-                                            .FontSize(11f)
+                                            .FontSize(10f)
                                             .TextColor(p.StatusError)
                                             .Wrap()
                                             .Grow();
@@ -1466,7 +1466,7 @@ public static class ForgeComposer
                     if (model.ModelRows is not { Count: > 0 } rows)
                     {
                         ui.Text(Loc.Instance["session.composer.noModels"])
-                            .FontSize(11f)
+                            .FontSize(10f)
                             .TextColor(p.TextMuted)
                             .Pad(new Edges(8f, 2f, 8f, 2f));
                     }
@@ -1565,7 +1565,7 @@ public static class ForgeComposer
                 if (!string.IsNullOrEmpty(model.ModelStatus))
                 {
                     ui.Text(model.ModelStatus)
-                        .FontSize(11f)
+                        .FontSize(10f)
                         .TextColor(p.TextMuted)
                         .PadX(8f);
                 }
@@ -1698,7 +1698,7 @@ public static class ForgeComposer
                         .FontSize(ForgeMetrics.FontSizeBase)
                         .TextColor(p.TextSecondary);
                     ui.Text(Loc.Instance["session.composer.orchestrationHint"])
-                        .FontSize(11f)
+                        .FontSize(10f)
                         .TextColor(p.TextMuted)
                         .Wrap();
                 }
@@ -1871,7 +1871,7 @@ public static class ForgeComposer
                                     using (ui.Row().Pad(new Edges(4f, 0f, 4f, 0f)).ItemsCenter())
                                     {
                                         ui.Text(entry.TimestampLabel)
-                                            .FontSize(11f)
+                                            .FontSize(10f)
                                             .TextColor(p.TextMuted);
                                     }
                                 }
@@ -1925,7 +1925,7 @@ public static class ForgeComposer
                         using (ui.Row().FillWidth().Justify(Justify.Center).Pad(new Edges(0f, 12f, 0f, 12f)))
                         {
                             ui.Text(entries is null || entries.Count == 0 ? Loc.Instance["session.history.empty"] : Loc.Instance["session.history.noMatch"])
-                                .FontSize(11f)
+                                .FontSize(10f)
                                 .TextColor(p.TextMuted);
                         }
                     }
