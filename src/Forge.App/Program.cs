@@ -274,29 +274,38 @@ internal static partial class Program
                 exitCode = 1;
             }
 
-            // The background tasks panel renders the session's jobs, keeps its selection when a job settles and gives the
-            // tab back once the finished rows are cleared.
+            // The background tasks panel renders the session's jobs, moves its selection with a click, flips each row's own
+            // status text when the job settles, keeps its selection and gives the tab back once the finished rows are cleared.
+            var runningLabel = Forge.App.Localization.Loc.Instance["automations.settings.global.running"];
+            var completedLabel = Forge.App.Localization.Loc.Instance["automations.settings.status.completed"];
             app.StartBackgroundJobForTest("shell-verify", "sleep 60");
+            app.StartBackgroundJobForTest("shell-verify-b", "sleep 120");
             app.RevealBackgroundJobPanelForTest("shell-verify");
             host.Settle();
-            var jobRow = host.Find("sleep 60", Role.ListItem);
-            var jobRowRendered = jobRow.Bounds.Width > 60f && jobRow.Bounds.Height > 10f &&
-                app.RunningBackgroundJobCountForTest() == 1 && app.HasBottomJobsTabForTest;
-            host.Click("sleep 60", Role.ListItem);
+            var jobRowRendered = host.Find("sleep 60", Role.ListItem).Bounds.Height > 10f &&
+                app.RunningBackgroundJobCountForTest() == 2 && app.HasBottomJobsTabForTest;
+            var runningBefore = host.FindAll(runningLabel, Role.Text).Count;
+            var completedBefore = host.FindAll(completedLabel, Role.Text).Count;
+            host.Click("sleep 120", Role.ListItem);
             host.Settle();
-            var jobSelected = string.Equals(app.SelectedBackgroundJobIdForTest, "shell-verify", StringComparison.Ordinal);
+            var jobSelected = string.Equals(app.SelectedBackgroundJobIdForTest, "shell-verify-b", StringComparison.Ordinal);
             app.FinishBackgroundJobForTest("shell-verify", "sleep 60");
+            app.FinishBackgroundJobForTest("shell-verify-b", "sleep 120");
             host.Settle();
-            var jobSettled = app.RunningBackgroundJobCountForTest() == 0 && app.BottomJobCountForTest == 1 &&
-                string.Equals(app.SelectedBackgroundJobIdForTest, "shell-verify", StringComparison.Ordinal);
+            var runningAfter = host.FindAll(runningLabel, Role.Text).Count;
+            var completedAfter = host.FindAll(completedLabel, Role.Text).Count;
+            // The two rows and the selected job's detail line each draw the job's status text.
+            var jobSettled = app.RunningBackgroundJobCountForTest() == 0 && app.BottomJobCountForTest == 2 &&
+                string.Equals(app.SelectedBackgroundJobIdForTest, "shell-verify-b", StringComparison.Ordinal) &&
+                runningBefore - runningAfter == 3 && completedAfter - completedBefore == 3;
             CheckState(host, "Bottom Background Jobs Panel");
             host.Click("清除已完成", Role.Button);
             host.Settle();
             var jobsCleared = app.BottomJobCountForTest == 0 && !app.HasBottomJobsTabForTest;
-            sb.AppendLine($"[BottomJobsPanel] RowRendered={jobRowRendered}, Selected={jobSelected}, Settled={jobSettled}, Cleared={jobsCleared}");
+            sb.AppendLine($"[BottomJobsPanel] RowRendered={jobRowRendered}, Selected={jobSelected}, Settled={jobSettled}, Cleared={jobsCleared} (running={runningBefore}->{runningAfter}, completed={completedBefore}->{completedAfter})");
             if (!jobRowRendered || !jobSelected || !jobSettled || !jobsCleared)
             {
-                sb.AppendLine("  - Expected the background jobs panel to render the job row, keep its selection when the job settles and drop its tab after clearing the finished rows");
+                sb.AppendLine("  - Expected the background jobs panel to render the job rows, move its selection on a click, flip the row's status text when a job settles and drop its tab after clearing the finished rows");
                 exitCode = 1;
             }
 

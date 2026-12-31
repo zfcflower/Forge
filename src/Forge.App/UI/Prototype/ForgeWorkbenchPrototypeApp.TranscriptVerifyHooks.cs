@@ -460,9 +460,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     /// <summary>Opens the bottom dock on the background jobs panel with <paramref name="jobId"/> selected.</summary>
     internal void RevealBackgroundJobPanelForTest(string jobId) => RevealBackgroundJobPanel(jobId);
 
-    /// <summary>Runs the panel's clear-finished-rows command, as its header button does.</summary>
-    internal void ClearCompletedBackgroundJobsForTest() => ClearCompletedBackgroundJobs();
-
     internal void EmitBackgroundTextDeltaForTest(string sessionId, string text)
     {
         EnqueueAgentEvent(new AgentTextDelta("root", text), null, sessionId, Interlocked.Read(ref _turnGeneration));
