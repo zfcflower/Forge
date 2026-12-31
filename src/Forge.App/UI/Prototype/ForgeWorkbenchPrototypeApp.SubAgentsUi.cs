@@ -587,18 +587,16 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                         var state = restorable?.State;
                         // Facts only: the scheduler's live run, then the child's own stored turn records - never the message
                         // tail, whose last message of a turn still running is a tool call and no ending at all.
-                        var restored = await _backend.DeriveSubAgentStateAsync(root.Id, child.Id).ConfigureAwait(false);
+                        var restore = await _backend.DeriveSubAgentStateAsync(root.Id, child.Id).ConfigureAwait(false);
+                        var restored = restore.State;
                         // A finished child still inside the scheduler's reuse window comes back on the live roster;
                         // everything else keeps only what the store alone can say (a replayed history row).
                         var reusable = state is { Reusable: true, FinishedAt: { } reuseFinishedAt }
                             && DateTimeOffset.UtcNow - reuseFinishedAt < AgentOptions.DefaultSubAgentReuseWindow;
                         var stateForRow = reusable ? state : null;
-                        // A run still in flight is keyed by the scheduler's agent id, not by the child session id: the row must
-                        // carry that id or its finish and delta events can never find it again.
-                        var storedAgentId = string.IsNullOrEmpty(state?.AgentId) ? null : state!.AgentId;
-                        var agentId = stateForRow?.AgentId
-                            ?? (restored == SubAgentRestoreState.Running ? storedAgentId : null)
-                            ?? child.Id;
+                        // A run still in flight is keyed by the scheduler's agent id - never the child session id, and never a
+                        // stored row that may be missing: the id its finish and delta events name has to come from the scheduler.
+                        var agentId = stateForRow?.AgentId ?? restore.LiveAgentId ?? child.Id;
                         if (!seenAgentIds.Add(string.Concat(parentAgentId, "\u0000", state?.AgentId ?? agentId)))
                         {
                             parents.Enqueue((child.Id, agentId));
@@ -659,39 +657,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
                     for (var i = 0; i < stored.Count; i++)
                     {
-                        var s = stored[i];
-                        var exists = false;
-                        for (var j = 0; j < _liveSubAgentList.Count; j++)
-                        {
-                            var existing = _liveSubAgentList[j];
-                            if (string.Equals(existing.ChildSessionId, s.ChildSessionId, StringComparison.Ordinal)
-                                || (string.Equals(existing.ParentSessionId, s.ParentSessionId, StringComparison.Ordinal)
-                                    && string.Equals(existing.ParentAgentId, s.ParentAgentId, StringComparison.Ordinal)
-                                    && string.Equals(existing.AgentId, s.AgentId, StringComparison.Ordinal)))
-                            {
-                                exists = true;
-                                break;
-                            }
-                        }
-
-                        if (!exists)
-                        {
-                            SeedSubAgentCacheTtl(s);
-                            RefreshSubAgentReadout(s);
-                            _liveSubAgentList.Add(s);
-                            if (s.Status is SubAgentStatus.Queued or SubAgentStatus.Running)
-                            {
-                                // A run still in flight owns this row: its deltas and its finish event arrive by agent id.
-                                _liveSubAgentsById[s.AgentId] = s;
-                            }
-
-                            if (!s.IsReadOnly)
-                            {
-                                // Docked finished roster child: old SyncSubAgentRegion docks every roster child without
-                                // activating it.
-                                OpenSubAgentTab(s, reveal: false);
-                            }
-                        }
+                        AddRestoredSubAgent(stored[i]);
                     }
 
                     RefreshLiveSidebarTree();
@@ -702,6 +668,45 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 EnqueueUiUpdate(() => _statusMessage = "加载子代理历史列表失败：" + ex.Message);
             }
         });
+    }
+
+    /// <summary>
+    /// Adds one sub-agent row rebuilt from storage, unless a row for the same child is there already. A row whose run is
+    /// still in flight is registered by its agent id, and a finish that reached the window before the row existed is applied
+    /// at once - otherwise the row would stay "running" for good and keep the session busy.
+    /// </summary>
+    internal void AddRestoredSubAgent(ForgeLiveSubAgent s)
+    {
+        for (var j = 0; j < _liveSubAgentList.Count; j++)
+        {
+            var existing = _liveSubAgentList[j];
+            if (string.Equals(existing.ChildSessionId, s.ChildSessionId, StringComparison.Ordinal)
+                || (string.Equals(existing.ParentSessionId, s.ParentSessionId, StringComparison.Ordinal)
+                    && string.Equals(existing.ParentAgentId, s.ParentAgentId, StringComparison.Ordinal)
+                    && string.Equals(existing.AgentId, s.AgentId, StringComparison.Ordinal)))
+            {
+                return;
+            }
+        }
+
+        SeedSubAgentCacheTtl(s);
+        RefreshSubAgentReadout(s);
+        _liveSubAgentList.Add(s);
+        if (s.Status is SubAgentStatus.Queued or SubAgentStatus.Running)
+        {
+            // A run still in flight owns this row: its deltas and its finish event arrive by agent id.
+            _liveSubAgentsById[s.AgentId] = s;
+            if (_orphanChildFinishes.Remove(s.AgentId, out var finished))
+            {
+                HandleLiveSubAgentFinished(finished);
+            }
+        }
+
+        if (!s.IsReadOnly)
+        {
+            // Docked finished roster child: old SyncSubAgentRegion docks every roster child without activating it.
+            OpenSubAgentTab(s, reveal: false);
+        }
     }
 
     private void EnsureSubAgentHistoryLoaded(ForgeLiveSubAgent sub)

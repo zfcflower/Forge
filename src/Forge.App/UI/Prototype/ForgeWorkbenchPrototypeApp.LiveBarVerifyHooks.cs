@@ -1,5 +1,6 @@
 using Forge.Abstractions;
 using Forge.App.Backend;
+using Forge.App.Localization;
 using Forge.App.Models;
 using Forge.App.UI.Controls;
 using Forge.App.UI.Theme;
@@ -541,6 +542,87 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             _isRunning = savedRunning;
             _runningLiveSessionId = savedRunningId;
             _liveTurnNumber = savedTurnNumber;
+        }
+
+        // Regression: a sub-agent row rebuilt from storage carries the scheduler's agent id for a run still in flight (so the
+        // finish reaching the window retires it), reads 已中断 when the process cut its child off mid-turn, and drops that mark
+        // the moment a resumed run takes the row over.
+        {
+            var savedActiveSession = _activeLiveSession;
+            var savedSubAgents = _liveSubAgentList.ToList();
+            var savedById = new Dictionary<string, ForgeLiveSubAgent>(_liveSubAgentsById, StringComparer.Ordinal);
+            var savedOrphans = new Dictionary<string, AgentSubAgentFinished>(_orphanChildFinishes, StringComparer.Ordinal);
+            _liveSubAgentList.Clear();
+            _liveSubAgentsById.Clear();
+            _orphanChildFinishes.Clear();
+            var session = new SessionInfo("verify-bar-subagent", TranscriptWorkspaceRoot, "SubAgent", DateTimeOffset.UtcNow);
+            _activeLiveSession = session;
+
+            ForgeLiveSubAgent Restored(string agentId, string childId, SubAgentStatus status) => new()
+            {
+                ParentSessionId = session.Id,
+                ParentSessionTitle = session.Title,
+                AgentId = agentId,
+                ParentAgentId = "root",
+                ChildSessionId = childId,
+                Kind = "Reviewer",
+                Task = "review",
+                LastTask = "review",
+                Model = "verify-model",
+                BottomTabId = "btab_sub_" + agentId,
+                StartedAt = DateTimeOffset.UtcNow.AddMinutes(-3),
+                Status = status,
+                StatusNote = string.Empty,
+                FromStoredRow = true,
+                HistoryLoaded = true,
+            };
+
+            var running = Restored("Reviewer-verify-running", "child-verify-running", SubAgentStatus.Running);
+            AddRestoredSubAgent(running);
+            HandleLiveAgentEvent(
+                new AgentSubAgentFinished("Reviewer-verify-running", SubAgentStatus.Completed, TokenUsage.Empty, TimeSpan.FromSeconds(2), null, DateTimeOffset.UtcNow, 0),
+                null);
+            Check(running.Status == SubAgentStatus.Completed && running.FinishedAt is not null,
+                $"Expected a restored running row to retire on the finish event [status={running.Status}; finished={running.FinishedAt}]");
+
+            // A finish that landed before its row existed is applied when the row is added, not dropped.
+            HandleLiveAgentEvent(
+                new AgentSubAgentFinished("Reviewer-verify-late", SubAgentStatus.Failed, TokenUsage.Empty, TimeSpan.FromSeconds(1), "boom", DateTimeOffset.UtcNow, 0),
+                null);
+            var late = Restored("Reviewer-verify-late", "child-verify-late", SubAgentStatus.Running);
+            AddRestoredSubAgent(late);
+            Check(late.Status == SubAgentStatus.Failed && late.Error == "boom",
+                $"Expected a finish that arrived before its row to be applied on add [status={late.Status}; error={late.Error}]");
+
+            var interrupted = Restored("Reviewer-verify-interrupted", "child-verify-interrupted", SubAgentStatus.Stopped);
+            interrupted.Interrupted = true;
+            interrupted.IsReadOnly = true;
+            interrupted.FinishedAt = DateTimeOffset.UtcNow.AddMinutes(-3);
+            AddRestoredSubAgent(interrupted);
+            Check(interrupted.StatusText == Loc.Instance["subagent.interrupted"],
+                $"Expected an interrupted restored row to read 已中断 [text={interrupted.StatusText}]");
+            HandleLiveAgentEvent(
+                new AgentSubAgentStarted("root", "Reviewer-verify-interrupted", "Reviewer", "review again", "verify-model", "child-verify-interrupted", DateTimeOffset.UtcNow),
+                null);
+            Check(!interrupted.Interrupted && interrupted.Status == SubAgentStatus.Queued &&
+                  interrupted.StatusText == Loc.Instance["subagent.queued"],
+                $"Expected a resumed row to drop the interrupted mark [interrupted={interrupted.Interrupted}; status={interrupted.Status}; text={interrupted.StatusText}]");
+
+            _liveSubAgentList.Clear();
+            _liveSubAgentList.AddRange(savedSubAgents);
+            _liveSubAgentsById.Clear();
+            foreach (var pair in savedById)
+            {
+                _liveSubAgentsById[pair.Key] = pair.Value;
+            }
+
+            _orphanChildFinishes.Clear();
+            foreach (var pair in savedOrphans)
+            {
+                _orphanChildFinishes[pair.Key] = pair.Value;
+            }
+
+            _activeLiveSession = savedActiveSession;
         }
 
         return string.Join(" | ", errors);

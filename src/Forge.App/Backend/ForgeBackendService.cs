@@ -1709,34 +1709,38 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
     public Task<IReadOnlyList<RestorableSubAgent>> LoadSubAgentStatesAsync(string rootSessionId, CancellationToken ct = default) =>
         _sessions.LoadSubAgentStatesAsync(rootSessionId, ct);
 
-    /// <summary>Whether a run of the child session <paramref name="childSessionId"/> is still in flight in this process.</summary>
-    public bool IsChildSessionLive(string rootSessionId, string childSessionId) =>
+    /// <summary>The scheduler's agent id for the child session's live run; null when no run of it is in flight in this process.</summary>
+    public string? LiveAgentIdForChildSession(string rootSessionId, string childSessionId) =>
         !string.IsNullOrEmpty(rootSessionId)
         && !string.IsNullOrEmpty(childSessionId)
         && _hostBySession.TryGetValue(rootSessionId, out var host)
-        && host.SubAgents.HasLiveRunForSession(childSessionId);
+            ? host.SubAgents.LiveAgentIdForSession(childSessionId)
+            : null;
 
     /// <summary>
-    /// What a sub-agent row rebuilt from storage may say about the child's run. The scheduler's live run comes first; without
-    /// one the child's own stored turn records decide, and only while the last of them covers the child's last message. The
-    /// message tail never decides: a turn still running ends its stored history with a tool call, which is not an ending.
+    /// What a sub-agent row rebuilt from storage may say about the child's run. The scheduler's live run comes first (with the
+    /// agent id that run's events name); without one the child's own stored turn records decide, and only while the last of
+    /// them covers the child's last message. The message tail never decides: a turn still running ends its stored history
+    /// with a tool call, which is not an ending.
     /// </summary>
-    public async Task<SubAgentRestoreState> DeriveSubAgentStateAsync(string rootSessionId, string childSessionId, CancellationToken ct = default)
+    public async Task<SubAgentRestore> DeriveSubAgentStateAsync(string rootSessionId, string childSessionId, CancellationToken ct = default)
     {
-        if (IsChildSessionLive(rootSessionId, childSessionId))
+        if (LiveAgentIdForChildSession(rootSessionId, childSessionId) is { } liveAgentId)
         {
-            return SubAgentRestoreState.Running;
+            return new SubAgentRestore(SubAgentRestoreState.Running, liveAgentId);
         }
 
         if (!await HasTurnMetricsAsync().ConfigureAwait(false))
         {
             // A database from before turn metrics records no ending at all: nothing may be claimed.
-            return SubAgentRestoreState.Unknown;
+            return new SubAgentRestore(SubAgentRestoreState.Unknown, null);
         }
 
         var lastSeq = await _sessions.LastSeqAsync(childSessionId, ct).ConfigureAwait(false);
         var metrics = await _turnMetrics.ListAsync(childSessionId, ct).ConfigureAwait(false);
-        return ForgeSubAgentRestore.Decide(live: false, metrics.Count > 0 ? metrics[^1] : null, lastSeq);
+        return new SubAgentRestore(
+            ForgeSubAgentRestore.Decide(live: false, metrics.Count > 0 ? metrics[^1] : null, lastSeq),
+            LiveAgentId: null);
     }
 
     /// <summary>Reads the stored arguments JSON of a tool call from its assistant message.</summary>

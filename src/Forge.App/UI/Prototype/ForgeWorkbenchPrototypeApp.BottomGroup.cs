@@ -2051,30 +2051,13 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 }
 
                 ui.Spacer();
-                using (var clear = ui.Row(role: Role.Button, label: Loc.Instance["session.backgroundJobs.panel.clearCompleted"])
-                    .Height(18f)
-                    .MinHeight(18f)
-                    .Pad(new Edges(2f, 2f, 2f, 2f))
-                    .Radius(ForgeMetrics.RadiusButton)
-                    .Fill(ColorF.Transparent)
-                    .HoverFill(ColorF.Transparent)
-                    .PressedFill(p.IconButtonHover)
-                    .Cursor(hasFinished ? PointerCursor.Pointer : PointerCursor.Default)
-                    .Focusable(hasFinished)
-                    .FocusRing(hasFinished)
-                    .ItemsCenter()
-                    .OnClick(commands.ClearCompleted)
-                    .Tooltip(Loc.Instance["session.backgroundJobs.panel.clearCompleted"]))
-                {
-                    if (!hasFinished)
-                    {
-                        clear.Disabled(true).Opacity(0.45f);
-                    }
-
-                    ui.Text(Loc.Instance["session.backgroundJobs.panel.clearCompleted"])
-                        .FontSize(ForgeMetrics.FontSizeSm)
-                        .TextColor(p.BrandAction);
-                }
+                ui.ForgeButton(
+                    Loc.Instance["session.backgroundJobs.panel.clearCompleted"],
+                    commands.ClearCompleted,
+                    tier: ForgeButtonTier.Flat,
+                    size: ForgeButtonSize.Compact,
+                    disabled: !hasFinished,
+                    tooltip: Loc.Instance["session.backgroundJobs.panel.clearCompleted"]);
             }
 
             using (ui.Row().Grow().MinWidth(0f).MinHeight(0f).Gap(0f))
@@ -2214,24 +2197,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
                 if (job.IsRunning)
                 {
-                    using (ui.Row(role: Role.Button, label: Loc.Instance["session.backgroundJobs.cancel"])
-                        .Height(18f)
-                        .MinHeight(18f)
-                        .Pad(new Edges(2f, 2f, 2f, 2f))
-                        .Radius(ForgeMetrics.RadiusButton)
-                        .Fill(ColorF.Transparent)
-                        .HoverFill(ColorF.Transparent)
-                        .PressedFill(p.IconButtonHover)
-                        .Cursor(PointerCursor.Pointer)
-                        .Focusable(true)
-                        .FocusRing(true)
-                        .ItemsCenter()
-                        .OnClick(cancelSelected))
-                    {
-                        ui.Text(Loc.Instance["session.backgroundJobs.cancel"])
-                            .FontSize(ForgeMetrics.FontSizeSm)
-                            .TextColor(p.BrandAction);
-                    }
+                    ui.ForgeButton(
+                        Loc.Instance["session.backgroundJobs.cancel"],
+                        cancelSelected,
+                        tier: ForgeButtonTier.Flat,
+                        size: ForgeButtonSize.Compact,
+                        tooltip: Loc.Instance["session.backgroundJobs.cancel"]);
                 }
             }
 

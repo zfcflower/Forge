@@ -328,15 +328,16 @@ public sealed partial class SubAgentScheduler : ISubAgentControl
     }
 
     /// <summary>
-    /// Whether a run of the child session <paramref name="childSessionId"/> is executing, waiting for a run slot, or still
-    /// owes its report to the caller. A window rebuilding a stored sub-agent row asks this so a run that is merely in flight
-    /// is shown as running instead of being guessed at from the child's last stored message.
+    /// The agent id of the run of the child session <paramref name="childSessionId"/> that is executing, waiting for a run
+    /// slot, or still owes its report to the caller; null when no such run exists. The agent id is what a child's events
+    /// name - not the child session id - so a window rebuilding a stored sub-agent row needs it to follow a run that is
+    /// merely in flight instead of guessing its state from the child's last stored message.
     /// </summary>
-    public bool HasLiveRunForSession(string childSessionId)
+    public string? LiveAgentIdForSession(string childSessionId)
     {
         if (string.IsNullOrEmpty(childSessionId))
         {
-            return false;
+            return null;
         }
 
         lock (gate)
@@ -350,11 +351,11 @@ public sealed partial class SubAgentScheduler : ISubAgentControl
 
                 if (instance.IsAcquired || runs.ContainsKey(agentId) || reporting.Contains(agentId))
                 {
-                    return true;
+                    return agentId;
                 }
             }
 
-            return false;
+            return null;
         }
     }
 

@@ -267,6 +267,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private const int EarlyChildDeltaLimit = 8192;
     private readonly Dictionary<string, EarlyChildDeltas> _earlyChildDeltas = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ForgeLiveSubAgent> _liveSubAgentsById = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Finishes that reached the window before any row for their child existed (a transcript rebuilt from the store while
+    /// the child was ending). Kept by agent id so the row retired the moment it is added instead of staying "running".
+    /// </summary>
+    private readonly Dictionary<string, AgentSubAgentFinished> _orphanChildFinishes = new(StringComparer.Ordinal);
     private readonly List<ForgeLiveSubAgent> _liveSubAgentList = [];
     private List<ForgeBackgroundJobItem> _liveBackgroundJobs = [];
     private readonly Dictionary<string, (ForgeLiveSubAgent? Owner, int RowIndex)> _backgroundJobRows = new(StringComparer.Ordinal);
@@ -4017,6 +4023,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         if (sub is null)
         {
+            // A run can end before the window has a row for it (a transcript rebuilt from the store while the child was
+            // finishing): remember the finish so the row is retired the moment it is added.
+            if (_orphanChildFinishes.Count >= 64)
+            {
+                _orphanChildFinishes.Clear();
+            }
+
+            _orphanChildFinishes[finished.AgentId] = finished;
             SignalAllSessionsIdle();
             return;
         }
@@ -5347,6 +5361,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         _liveTurn = null;
         _earlyChildDeltas.Clear();
         _liveSubAgentsById.Clear();
+        _orphanChildFinishes.Clear();
         _liveSubAgentList.Clear();
         _subAgentUsagePopup = null;
         for (var i = _bottomTabs.Count - 1; i >= 0; i--)

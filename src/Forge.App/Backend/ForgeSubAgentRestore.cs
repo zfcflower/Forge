@@ -29,6 +29,12 @@ public enum SubAgentRestoreState
 }
 
 /// <summary>
+/// What the window may say about a sub-agent rebuilt from storage, with the scheduler's agent id of its live run when it
+/// has one: that id is what the child's own finish and delta events name, so a restored running row must carry it.
+/// </summary>
+public readonly record struct SubAgentRestore(SubAgentRestoreState State, string? LiveAgentId);
+
+/// <summary>
 /// The one rule deciding <see cref="SubAgentRestoreState"/> from what is actually known: the scheduler's live runs and the
 /// child session's own stored turn records.
 /// </summary>

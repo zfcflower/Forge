@@ -290,9 +290,7 @@ internal static partial class Program
             var jobSettled = app.RunningBackgroundJobCountForTest() == 0 && app.BottomJobCountForTest == 1 &&
                 string.Equals(app.SelectedBackgroundJobIdForTest, "shell-verify", StringComparison.Ordinal);
             CheckState(host, "Bottom Background Jobs Panel");
-            var clearButton = host.Find("清除已完成", Role.Button);
-            sb.AppendLine($"[BottomJobsPanel] ClearButton={clearButton.Bounds.Width:F1}x{clearButton.Bounds.Height:F1}@{clearButton.Bounds.X:F1},{clearButton.Bounds.Y:F1}");
-            app.ClearCompletedBackgroundJobsForTest();
+            host.Click("清除已完成", Role.Button);
             host.Settle();
             var jobsCleared = app.BottomJobCountForTest == 0 && !app.HasBottomJobsTabForTest;
             sb.AppendLine($"[BottomJobsPanel] RowRendered={jobRowRendered}, Selected={jobSelected}, Settled={jobSettled}, Cleared={jobsCleared}");
