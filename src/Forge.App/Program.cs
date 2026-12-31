@@ -1791,6 +1791,64 @@ internal static partial class Program
                 mdApp.CloseReviewComposerForTest();
                 mdApp.OpenChangesDocumentForTest();
                 mdHost.Settle();
+
+                // The changes-document card is the plain click path (no code-editor inline control): its resolve icon
+                // resolves the comment straight from the diff, and the card then drops the open-comment icons.
+                var diffDocDeadline = DateTime.UtcNow.AddSeconds(10);
+                while (DateTime.UtcNow < diffDocDeadline
+                    && (!mdApp.IsChangesDocumentLoadedForTest || mdApp.IsChangesDocumentLoadingForTest))
+                {
+                    mdHost.Advance(0.016);
+                    mdHost.Pump();
+                    await Task.Delay(10).ConfigureAwait(false);
+                }
+
+                mdApp.SelectChangesDocumentPathForTest("note.md");
+                mdHost.Settle();
+                var diffCommentId = await mdApp
+                    .SeedReviewSentCommentForActiveContextAsync("note.md", 13, 13, "diff resolve note", clampToWorktree: true)
+                    .ConfigureAwait(false);
+                mdHost.Settle();
+                var diffResolveIcons = mdHost.FindAll(Loc.Instance["review.panel.resolve"], Role.Button);
+                var diffResolveClicked = false;
+                if (diffResolveIcons.Count > 0)
+                {
+                    var diffResolveIcon = diffResolveIcons[0];
+                    mdHost.Click(
+                        diffResolveIcon.Bounds.X + (diffResolveIcon.Bounds.Width * 0.5f),
+                        diffResolveIcon.Bounds.Y + (diffResolveIcon.Bounds.Height * 0.5f));
+                    diffResolveClicked = true;
+                }
+
+                var diffResolvedDeadline = DateTime.UtcNow.AddSeconds(10);
+                while (DateTime.UtcNow < diffResolvedDeadline && !mdApp.IsReviewCommentResolvedForTest(diffCommentId))
+                {
+                    mdHost.Advance(0.016);
+                    mdHost.Pump();
+                    await Task.Delay(10).ConfigureAwait(false);
+                }
+
+                mdHost.Settle();
+                var diffResolved = mdApp.IsReviewCommentResolvedForTest(diffCommentId);
+                var diffIconsAfter = mdHost.FindAll(Loc.Instance["review.panel.resolve"], Role.Button).Count;
+                var diffProblems = mdHost.Check();
+                sb.AppendLine($"[LiveReviewDiffCardResolve] Id={diffCommentId}, Icons={diffResolveIcons.Count}, Clicked={diffResolveClicked}, Resolved={diffResolved}, IconsAfter={diffIconsAfter}, Problems={diffProblems.Count}");
+                if (diffCommentId <= 0
+                    || diffResolveIcons.Count == 0
+                    || !diffResolveClicked
+                    || !diffResolved
+                    || diffIconsAfter != 0
+                    || diffProblems.Count > 0)
+                {
+                    sb.AppendLine("  - Expected the changes-document card's resolve icon to resolve the comment and drop the open-comment icons from the diff card");
+                    foreach (var prob in diffProblems)
+                    {
+                        sb.AppendLine("    * " + prob);
+                    }
+
+                    exitCode = 1;
+                }
+
                 mdApp.SetPlanOverlayOpenForTest(true);
                 var planDeadline = DateTime.UtcNow.AddSeconds(10);
                 while (DateTime.UtcNow < planDeadline && !mdApp.PlanOverlayReadyForTest)
