@@ -3999,23 +3999,31 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                         return;
                     }
 
-                    SessionInfo? preferredSession = null;
-                    if (!string.IsNullOrEmpty(preferred))
+                    SessionInfo? FindSessionInSnapshots(string? id)
                     {
-                        for (var p = 0; p < snapshots.Count && preferredSession is null; p++)
+                        if (string.IsNullOrEmpty(id))
+                        {
+                            return null;
+                        }
+
+                        for (var p = 0; p < snapshots.Count; p++)
                         {
                             for (var s = 0; s < snapshots[p].Sessions.Count; s++)
                             {
-                                if (string.Equals(snapshots[p].Sessions[s].Id, preferred, StringComparison.Ordinal))
+                                if (string.Equals(snapshots[p].Sessions[s].Id, id, StringComparison.Ordinal))
                                 {
-                                    preferredSession = snapshots[p].Sessions[s];
-                                    break;
+                                    return snapshots[p].Sessions[s];
                                 }
                             }
                         }
+
+                        return null;
                     }
 
                     var previousActiveId = _activeLiveSession?.Id;
+                    var preferredSession = openPreferred
+                        ? FindSessionInSnapshots(preferred)
+                        : (FindSessionInSnapshots(previousActiveId) ?? FindSessionInSnapshots(preferred));
                     _sidebarProjectStatus = string.Empty;
                     _sidebarGeneralStatus = string.Empty;
                     RebuildLiveProjectAndSessionLists(snapshots, preferredSession);

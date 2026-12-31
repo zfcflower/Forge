@@ -4460,6 +4460,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                 && existingRoot.LastPersistedSeq == await _sessions.GetLastSeqAsync(session.Id, turnCts.Token).ConfigureAwait(false))
             {
                 root = existingRoot;
+                root.ResetCounters();
             }
             else
             {
