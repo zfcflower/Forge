@@ -1278,8 +1278,15 @@ internal static partial class Program
             var revertedRows = app.TranscriptCount;
             var promptRestored = app.ComposerTextForTest.Contains("你好 FORGE", StringComparison.Ordinal);
             var undoClicked = false;
+            var normalSendBlocked = false;
+            var localCommandBlocked = false;
             if (revertStaged)
             {
+                // A pending revert commits before an ordinary prompt is sent; only local commands stay blocked.
+                app.SetComposerDraftForTest("edited prompt after revert");
+                normalSendBlocked = app.ComposerLocalCommandClaimsCurrentDraftForTest();
+                app.SetComposerDraftForTest("/shell echo revert");
+                localCommandBlocked = app.ComposerLocalCommandClaimsCurrentDraftForTest();
                 host.Click("撤销", Role.Button);
                 undoClicked = true;
                 host.Settle();
@@ -1297,9 +1304,10 @@ internal static partial class Program
             var undoProblems = host.Check();
             var draftRestored = string.Equals(app.ComposerTextForTest, previousDraft, StringComparison.Ordinal);
             var rowsRestored = app.TranscriptCount == beforeRevertRows;
-            sb.AppendLine($"[LiveRevertUndo] Started={revertStarted}, Staged={revertStaged}, RevertedRows={revertedRows}, PromptRestored={promptRestored}, UndoButtonClicked={undoClicked}, RowsRestored={rowsRestored}, DraftRestored={draftRestored}, Problems={revertProblems.Count + undoProblems.Count}");
+            sb.AppendLine($"[LiveRevertUndo] Started={revertStarted}, Staged={revertStaged}, RevertedRows={revertedRows}, PromptRestored={promptRestored}, UndoButtonClicked={undoClicked}, RowsRestored={rowsRestored}, DraftRestored={draftRestored}, SendBlocked={normalSendBlocked}, LocalCommandBlocked={localCommandBlocked}, Problems={revertProblems.Count + undoProblems.Count}");
             if (!revertStarted || !revertStaged || revertedRows >= beforeRevertRows || !promptRestored ||
                 !undoClicked || app.HasPendingRevertForTest || !rowsRestored || !draftRestored ||
+                normalSendBlocked || !localCommandBlocked ||
                 revertProblems.Count > 0 || undoProblems.Count > 0)
             {
                 sb.AppendLine("  - Expected live revert to stage, show Undo, and restore transcript + personal draft on undo");

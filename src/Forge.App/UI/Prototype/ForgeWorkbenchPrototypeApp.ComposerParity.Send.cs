@@ -144,12 +144,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return true;
         }
 
-        if (_pendingRevert is not null)
-        {
-            _statusMessage = Loc.Instance["session.message.pendingRevert"];
-            return true;
-        }
-
         var raw = _composerEditor.Value.Trim();
         if (!ForgeComposerMentionsAndTokens.TryReadCommand(raw, out var name, out var argument))
         {
@@ -161,6 +155,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         if (!isShell && !isCd)
         {
             return false;
+        }
+
+        if (_pendingRevert is not null)
+        {
+            _statusMessage = Loc.Instance["session.message.pendingRevert"];
+            return true;
         }
 
         if (_activeLiveSession is null)

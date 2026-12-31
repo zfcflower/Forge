@@ -852,6 +852,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         return false;
     }
 
+    /// <summary>Whether the send path would stop on the composer draft as a local command instead of sending it.</summary>
+    internal bool ComposerLocalCommandClaimsCurrentDraftForTest() => TryHandleComposerLocalCommand();
+
     internal void ShowTranscriptRowAtTopForTest(int rowIndex)
     {
         if (rowIndex >= 0 && rowIndex < _transcriptItems.Count)
