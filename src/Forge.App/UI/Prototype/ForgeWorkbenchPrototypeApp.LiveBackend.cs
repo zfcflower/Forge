@@ -273,14 +273,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
 
     private void ApplyTranscriptRows(List<ForgeTranscriptItem> rows, SessionInfo? session)
     {
-        ApplyTranscriptRows(rows, session, resetUsageStats: true);
+        ApplyTranscriptRows(rows, session, resetUsageStats: true, loadSubAgents: true);
     }
 
-    private void ApplyTranscriptRows(List<ForgeTranscriptItem> rows, SessionInfo? session, bool resetUsageStats)
+    private void ApplyTranscriptRows(List<ForgeTranscriptItem> rows, SessionInfo? session, bool resetUsageStats, bool loadSubAgents = true)
     {
         AdoptLiveBackgroundJobsForSession(session?.Id);
         ClearLiveSessionTranscriptState();
-        ApplyTranscriptRowsClean(rows, session, resetUsageStats);
+        ApplyTranscriptRowsClean(rows, session, resetUsageStats, loadSubAgents);
     }
 
     private bool GitSnapshotMatches(ForgeGitChangeSnapshot snapshot)
@@ -604,6 +604,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
             {
                 CaptureActiveSessionUiState(previousSessionId);
             }
+            else
+            {
+                TrimTranscriptItemsForCache(_transcriptItems);
+            }
 
             ClearLiveSessionTranscriptState();
             _transcriptItems.Clear();
@@ -638,7 +642,13 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
         // this load (and every later visit) has to come from the store instead of the truncated copy.
         if (_overflowReloadPending.Remove(session.Id))
         {
-            _sessionUiStates.Remove(session.Id);
+            if (_sessionUiStates.Remove(session.Id, out var dropped))
+            {
+                TrimTranscriptItemsForCache(dropped.Items);
+                TrimSubAgentsForCache(dropped.SubAgents);
+                ReleaseSessionSnapshotReferences(dropped);
+            }
+
             _sessionUiStateOrder.Remove(session.Id);
             _sessionEventBuffers.Remove(session.Id);
         }
@@ -704,7 +714,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
         }
 
         _liveSessionLoading = true;
-        ApplyTranscriptRows([], session);
+        ApplyTranscriptRows([], session, resetUsageStats: true, loadSubAgents: false);
         _usageSeedLoadInProgress = true;
 
         _ = Task.Run(async () =>
@@ -1080,6 +1090,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
         }
 
         ForgeWavyLine.TrimCache();
+        _backend?.TrimIdleHosts(_activeLiveSession?.Id);
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
     }
 

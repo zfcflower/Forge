@@ -20,6 +20,7 @@ internal sealed partial class ForgeBackendService
     private readonly AcpHostPool _acpHosts = new();
     private readonly Dictionary<string, AcpSessionHandle> _acpRootHandles = new(StringComparer.Ordinal);
     private readonly Dictionary<string, AcpSessionHandle> _acpSubAgentHandles = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _acpSubAgentOwners = new(StringComparer.Ordinal);
 
     private IChatProvider ResolveHostProvider(
         ModelSettings settings,
@@ -52,6 +53,7 @@ internal sealed partial class ForgeBackendService
                 : EnsureAcpSubAgentHandle(
                     model,
                     acp,
+                    rootSessionId,
                     instance.SessionId,
                     string.IsNullOrWhiteSpace(instance.WorkingDirectory) ? workspaceDir : instance.WorkingDirectory);
             return new AcpProvider(model.ProviderId, handle);
@@ -148,6 +150,7 @@ internal sealed partial class ForgeBackendService
     private AcpSessionHandle EnsureAcpSubAgentHandle(
         ForgeConfiguredModel model,
         ForgeAcpRuntimeConfig acp,
+        string rootSessionId,
         string childSessionId,
         string workingDirectory)
     {
@@ -163,6 +166,7 @@ internal sealed partial class ForgeBackendService
                 && ReferenceEquals(existing.Host, host)
                 && WorkspacePath.SamePath(existing.WorkingDirectory, workingDirectory))
             {
+                _acpSubAgentOwners[key] = rootSessionId;
                 return existing;
             }
 
@@ -178,6 +182,7 @@ internal sealed partial class ForgeBackendService
                 transcriptSummary: null);
             AttachAcpHandleEvents(selected, model.ProviderId);
             _acpSubAgentHandles[key] = selected;
+            _acpSubAgentOwners[key] = rootSessionId;
         }
 
         stale?.Shutdown();
@@ -233,7 +238,7 @@ internal sealed partial class ForgeBackendService
         lock (_acpGate)
         {
             CollectMatching(_acpRootHandles, suffix, ref stale);
-            CollectMatching(_acpSubAgentHandles, suffix, ref stale);
+            CollectMatchingSubAgents(sessionId, suffix, ref stale);
         }
 
         if (stale is null)
@@ -270,6 +275,35 @@ internal sealed partial class ForgeBackendService
         foreach (var key in remove)
         {
             handles.Remove(key);
+        }
+    }
+
+    private void CollectMatchingSubAgents(
+        string sessionId,
+        string suffix,
+        ref List<AcpSessionHandle>? collected)
+    {
+        List<string>? remove = null;
+        foreach (var pair in _acpSubAgentHandles)
+        {
+            if (pair.Key.EndsWith(suffix, StringComparison.Ordinal)
+                || (_acpSubAgentOwners.TryGetValue(pair.Key, out var owner)
+                    && string.Equals(owner, sessionId, StringComparison.Ordinal)))
+            {
+                (remove ??= []).Add(pair.Key);
+                (collected ??= []).Add(pair.Value);
+            }
+        }
+
+        if (remove is null)
+        {
+            return;
+        }
+
+        foreach (var key in remove)
+        {
+            _acpSubAgentHandles.Remove(key);
+            _acpSubAgentOwners.Remove(key);
         }
     }
 

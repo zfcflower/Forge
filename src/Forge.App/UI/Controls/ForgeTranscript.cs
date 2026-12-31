@@ -193,10 +193,19 @@ public sealed class ForgeStepItem
         {
             OutputText = null;
             DetailText = null;
+            InnerCalls = null;
             ScriptReport = null;
             ScriptReportSource = null;
             DrawnOutputLanguage = null;
             DrawnOutputLanguagePath = null;
+            if (Images is { } images)
+            {
+                for (var i = 0; i < images.Count; i++)
+                {
+                    images[i].ReleaseImage();
+                }
+            }
+
             NeedsStoreLoad = true;
         }
     }
@@ -470,7 +479,7 @@ public sealed class ForgeTranscriptItem
     public string ApprovalTitle { get => _approval?.Title ?? string.Empty; set { if (_approval is null && string.IsNullOrEmpty(value)) return; EnsureApproval().Title = value; } }
     public string ApprovalCommand { get => _approval?.Command ?? string.Empty; set { if (_approval is null && string.IsNullOrEmpty(value)) return; EnsureApproval().Command = value; } }
     public ForgeApprovalState ApprovalState { get => _approval?.State ?? ForgeApprovalState.Pending; set { if (_approval is null && value == ForgeApprovalState.Pending) return; EnsureApproval().State = value; } }
-    public ApprovalRequest? ApprovalRequest { get => _approval?.Request; init { if (value is not null) EnsureApproval().Request = value; } }
+    public ApprovalRequest? ApprovalRequest { get => _approval?.Request; set { if (_approval is null && value is null) return; EnsureApproval().Request = value; } }
     public string? ApprovalNote { get => _approval?.Note; set { if (_approval is null && value is null) return; EnsureApproval().Note = value; } }
     public string ApprovalWaitingText { get => _approval?.WaitingText ?? string.Empty; set { if (_approval is null && string.IsNullOrEmpty(value)) return; EnsureApproval().WaitingText = value; } }
     public bool ApprovalCanGrantDirectory { get => _approval?.CanGrantDirectory ?? false; init { if (value) EnsureApproval().CanGrantDirectory = true; } }
@@ -550,7 +559,8 @@ public readonly record struct ForgeTranscriptCallbacks<TMessage>(
     Func<int, TMessage>? OnSelectAllRow = null,
     Func<int, TMessage>? OnDrawerGripDrag = null,
     Func<long, TMessage>? OnFixMermaid = null,
-    Func<long, TMessage>? OnOpenMermaidViewer = null) where TMessage : struct;
+    Func<long, TMessage>? OnOpenMermaidViewer = null,
+    Action<ForgeMessageAttachment>? OnRequestAttachmentImage = null) where TMessage : struct;
 
 /// <summary>
 /// Reusable, NativeAOT-safe, variable-height virtualized transcript control built directly on CushtyUI
@@ -1013,6 +1023,11 @@ public static class ForgeTranscript
         if (attachment.IsImage)
         {
             var image = attachment.GetImage();
+            if (image is null && attachment.NeedsImageReload && !attachment.ImageReloadInFlight)
+            {
+                callbacks.OnRequestAttachmentImage?.Invoke(attachment);
+            }
+
             if (image is not null)
             {
                 var tile = ui.Column(id: index, role: Role.Button, label: attachment.Name)
@@ -1867,6 +1882,11 @@ public static class ForgeTranscript
                             for (var im = 0; im < images.Count; im++)
                             {
                                 var image = images[im].GetImage();
+                                if (image is null && images[im].NeedsImageReload && !images[im].ImageReloadInFlight)
+                                {
+                                    callbacks.OnRequestAttachmentImage?.Invoke(images[im]);
+                                }
+
                                 if (image is not null)
                                 {
                                     ui.Image(image, id: im, label: images[im].Name)
@@ -2497,44 +2517,54 @@ public static class ForgeTranscript
             MarkdownBlockContext<TMessage>.Prepare(ui, p, rowScope, onToggleDiagramSource, expandedDiagramBlocks, onFixMermaid, onOpenMermaidViewer);
         }
 
-        if (!HasTablePart(doc))
+        try
         {
-            if (onOpenLink is { } openLink)
+            if (!HasTablePart(doc))
             {
-                ui.Markdown(
-                    doc,
-                    openLink,
-                    richStyle,
-                    enableCodeBlocks ? MarkdownBlockContext<TMessage>.DrawCodeBlock : null,
-                    id: rowScope);
-            }
-            else
-            {
-                ui.Markdown(
-                    doc,
-                    style: richStyle,
-                    codeBlocks: enableCodeBlocks ? MarkdownBlockContext<TMessage>.DrawCodeBlock : null,
-                    id: rowScope);
+                if (onOpenLink is { } openLink)
+                {
+                    ui.Markdown(
+                        doc,
+                        openLink,
+                        richStyle,
+                        enableCodeBlocks ? MarkdownBlockContext<TMessage>.DrawCodeBlock : null,
+                        id: rowScope);
+                }
+                else
+                {
+                    ui.Markdown(
+                        doc,
+                        style: richStyle,
+                        codeBlocks: enableCodeBlocks ? MarkdownBlockContext<TMessage>.DrawCodeBlock : null,
+                        id: rowScope);
+                }
+
+                return;
             }
 
-            return;
+            using (var col = ui.Column(id: rowScope).FillWidth().Gap(8f))
+            {
+                if (doc.Parts.Count > 48)
+                {
+                    foreach (var partIndex in col.RowsNearView(GetPartKeys(doc)))
+                    {
+                        RenderMarkdownPartWithTables(ui, p, doc.Parts[partIndex], partIndex, onOpenLink, richStyle, rowScope, enableCodeBlocks);
+                    }
+                }
+                else
+                {
+                    for (var partIndex = 0; partIndex < doc.Parts.Count; partIndex++)
+                    {
+                        RenderMarkdownPartWithTables(ui, p, doc.Parts[partIndex], partIndex, onOpenLink, richStyle, rowScope, enableCodeBlocks);
+                    }
+                }
+            }
         }
-
-        using (var col = ui.Column(id: rowScope).FillWidth().Gap(8f))
+        finally
         {
-            if (doc.Parts.Count > 48)
+            if (enableCodeBlocks)
             {
-                foreach (var partIndex in col.RowsNearView(GetPartKeys(doc)))
-                {
-                    RenderMarkdownPartWithTables(ui, p, doc.Parts[partIndex], partIndex, onOpenLink, richStyle, rowScope, enableCodeBlocks);
-                }
-            }
-            else
-            {
-                for (var partIndex = 0; partIndex < doc.Parts.Count; partIndex++)
-                {
-                    RenderMarkdownPartWithTables(ui, p, doc.Parts[partIndex], partIndex, onOpenLink, richStyle, rowScope, enableCodeBlocks);
-                }
+                MarkdownBlockContext<TMessage>.Reset();
             }
         }
     }
@@ -2712,6 +2742,17 @@ public static class ForgeTranscript
             _expandedDiagramBlocks = expandedDiagramBlocks;
             _fixMermaid = fixMermaid;
             _openMermaidViewer = openMermaidViewer;
+        }
+
+        internal static void Reset()
+        {
+            _ui = null;
+            _palette = null;
+            _baseId = 0;
+            _toggleDiagramSource = null;
+            _expandedDiagramBlocks = null;
+            _fixMermaid = null;
+            _openMermaidViewer = null;
         }
 
         private static bool Draw(MarkdownPart part)

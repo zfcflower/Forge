@@ -567,6 +567,74 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
     }
 
     /// <summary>Compaction rows of the session with fromSeq &lt;= seq &lt; beforeSeq, oldest first.</summary>
+    public async Task<long> GetLastSeqAsync(string sessionId, CancellationToken ct)
+    {
+        StoragePaths.SafeSegment(sessionId, nameof(sessionId));
+        if (_lastSeq.TryGetValue(sessionId, out var cached))
+        {
+            return cached;
+        }
+
+        await EnsureInitializedAsync().ConfigureAwait(false);
+        await using var connection = await StorageDb.OpenAsync(_connectionString, ct).ConfigureAwait(false);
+        await using var command = StorageDb.Command(
+            connection,
+            "SELECT COALESCE(MAX(seq), 0) FROM messages WHERE session_id = $id");
+        command.Parameters.AddWithValue("$id", sessionId);
+        var last = Convert.ToInt64(await command.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
+        _lastSeq.TryAdd(sessionId, last);
+        return last;
+    }
+
+    /// <summary>Compaction rows of the session with fromSeq &lt;= seq &lt; beforeSeq, oldest first, omitting <c>native_json</c>.</summary>
+    public async Task<IReadOnlyList<CompactionRecord>> GetCompactionSummariesAsync(
+        string sessionId,
+        long fromSeq,
+        long beforeSeq,
+        CancellationToken ct)
+    {
+        StoragePaths.SafeSegment(sessionId, nameof(sessionId));
+        if (beforeSeq <= fromSeq)
+        {
+            return [];
+        }
+
+        await EnsureInitializedAsync().ConfigureAwait(false);
+        await using var connection = await StorageDb.OpenAsync(_connectionString, ct).ConfigureAwait(false);
+        await using var command = StorageDb.Command(
+            connection,
+            """
+            SELECT session_id, seq, status, reason, summary, provider, model, keep_seq, error, usage_json,
+                   metadata_json, at, NULL, input_id, error_type, input_delivery, credential_id
+            FROM session_compactions WHERE session_id = $id AND seq >= $from AND seq < $before ORDER BY seq
+            """);
+        command.Parameters.AddWithValue("$id", sessionId);
+        command.Parameters.AddWithValue("$from", fromSeq);
+        command.Parameters.AddWithValue("$before", beforeSeq);
+        var rows = new List<CompactionRecord>();
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            rows.Add(ReadCompaction(reader, _databasePath));
+        }
+
+        return rows;
+    }
+
+    /// <summary>The sequence number of the newest completed compaction row of the session, or null when none completed.</summary>
+    public async Task<long?> GetLatestCompletedCompactionSeqAsync(string sessionId, CancellationToken ct)
+    {
+        StoragePaths.SafeSegment(sessionId, nameof(sessionId));
+        await EnsureInitializedAsync().ConfigureAwait(false);
+        await using var connection = await StorageDb.OpenAsync(_connectionString, ct).ConfigureAwait(false);
+        await using var command = StorageDb.Command(
+            connection,
+            "SELECT seq FROM session_compactions WHERE session_id = $id AND status = 'completed' ORDER BY seq DESC LIMIT 1");
+        command.Parameters.AddWithValue("$id", sessionId);
+        var value = await command.ExecuteScalarAsync(ct).ConfigureAwait(false);
+        return value is null or DBNull ? null : Convert.ToInt64(value, CultureInfo.InvariantCulture);
+    }
+
     public async Task<IReadOnlyList<CompactionRecord>> GetCompactionsAsync(
         string sessionId,
         long fromSeq,

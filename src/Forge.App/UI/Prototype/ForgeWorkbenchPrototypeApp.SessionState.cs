@@ -12,7 +12,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private const int SessionUiStateLimit = 2;
     private const int MaxSessionScrollPositions = 32;
     private const int MaxBufferedSessionEvents = 512;
-    private const int MaxBufferedDeltaChars = 512 * 1024;
+    private const int MaxBufferedEventBytes = 2 * 1024 * 1024;
 
     private readonly record struct SavedScrollPosition(int TopRow, float TopWithin, bool WasAtEnd);
 
@@ -102,11 +102,13 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         public required List<string> PromptHistoryLabels { get; set; }
     }
 
+    private const int MaxBufferedDeltaChars = 512 * 1024;
     private sealed class SessionEventBuffer
     {
         public readonly List<object> Entries = [];
         public PendingBackendDelta? LastDelta;
         public int TotalDeltaChars;
+        public int TotalEventBytes;
         public bool Overflowed;
     }
 
@@ -479,6 +481,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         // the limit, so the next load has to come from the store instead of restoring that short copy.
         if (_overflowReloadPending.Remove(sessionId))
         {
+            ReleaseSessionSnapshotReferences(state);
+            EvictSessionAuxiliaryCaches(sessionId);
             ScheduleIdleTrim();
             return;
         }
@@ -496,6 +500,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 continue;
             }
 
+            TrimTranscriptItemForCache(items[i]);
+        }
+    }
+
+    private static void TrimTranscriptItemListForCache(IReadOnlyList<ForgeTranscriptItem> items)
+    {
+        for (var i = 0; i < items.Count; i++)
+        {
             TrimTranscriptItemForCache(items[i]);
         }
     }
@@ -541,17 +553,21 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     {
         for (var i = 0; i < subAgents.Count; i++)
         {
-            var sub = subAgents[i];
-            if (sub.Turn is null && !sub.IsRunning)
-            {
-                sub.LastTurn = null;
-            }
+            TrimSubAgentItemsForCache(subAgents[i]);
+        }
+    }
 
-            var items = sub.Items;
-            for (var j = 0; j < items.Count; j++)
-            {
-                TrimTranscriptItemForCache(items[j]);
-            }
+    private static void TrimSubAgentItemsForCache(ForgeLiveSubAgent sub)
+    {
+        if (sub.Turn is null && !sub.IsRunning)
+        {
+            sub.LastTurn = null;
+        }
+
+        var items = sub.Items;
+        for (var j = 0; j < items.Count; j++)
+        {
+            TrimTranscriptItemForCache(items[j]);
         }
     }
 
@@ -595,6 +611,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         _sessionUiStates[state.SessionId] = state;
         _sessionUiStateOrder.Remove(state.SessionId);
         _sessionUiStateOrder.Add(state.SessionId);
+        EvictExcessSessionUiStates();
+    }
+
+    private void EvictExcessSessionUiStates()
+    {
+        var evictedAny = false;
         while (_sessionUiStates.Count > SessionUiStateLimit)
         {
             var evictId = FindEvictableSessionUiState();
@@ -609,14 +631,41 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 SaveEvictedScrollPosition(evictId, evicted);
                 TrimTranscriptItemsForCache(evicted.Items);
                 TrimSubAgentsForCache(evicted.SubAgents);
+                ReleaseSessionSnapshotReferences(evicted);
             }
 
             _sessionEventBuffers.Remove(evictId);
-            _sidebarAgentStates.Remove(evictId);
+            EvictSessionAuxiliaryCaches(evictId);
             _backend?.MarkSessionClosedInUi(evictId);
             RemoveCachedComposerSessionState(evictId);
             ResolveQueuedInteractionsForDroppedSession(evictId);
+            evictedAny = true;
+        }
+
+        if (evictedAny)
+        {
             TrimIdleCaches();
+        }
+    }
+
+    private void EvictSessionAuxiliaryCaches(string sessionId)
+    {
+        if (string.IsNullOrEmpty(sessionId))
+        {
+            return;
+        }
+
+        if (!string.Equals(_activeLiveSession?.Id, sessionId, StringComparison.Ordinal)
+            && !(_backend?.HasLiveWork(sessionId) ?? false))
+        {
+            _liveBackgroundJobsBySession.Remove(sessionId);
+            _selectedBackgroundJobBySession.Remove(sessionId);
+            _bottomMinimizedBySession.Remove(sessionId);
+            _sidebarAgentStates.Remove(sessionId);
+        }
+        else if (!(_backend?.HasLiveSubAgents(sessionId) ?? false))
+        {
+            _sidebarAgentStates.Remove(sessionId);
         }
     }
 
@@ -641,7 +690,48 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return true;
         }
 
-        if (state.IsRunning || state.LiveTurn is { Finalized: false } || state.PendingRevert is not null)
+        if (state.PendingRevert is not null)
+        {
+            return true;
+        }
+
+        if (_composerSessionStates.TryGetValue(state.SessionId, out var composer) &&
+            composer.Queue is { Entries.Count: > 0 })
+        {
+            return true;
+        }
+
+        foreach (var queued in _queuedQuestions.Values)
+        {
+            if (string.Equals(queued.SessionId, state.SessionId, StringComparison.Ordinal) &&
+                queued.Prompt.State == ForgeQuestionState.Pending)
+            {
+                return true;
+            }
+        }
+
+        foreach (var approval in _queuedApprovals.Values)
+        {
+            if (string.Equals(approval.SessionId, state.SessionId, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        if (_backend is not null)
+        {
+            // A parked session's UI fields (IsRunning, LiveTurn, QuestionBindings, ApprovalRecords, SubAgents) stay frozen
+            // until the user returns to it. Ask the live backend/turn table instead so a finished background session is
+            // evicted promptly instead of staying pinned in memory for good.
+            if (_backgroundTurnsRunning.ContainsKey(state.SessionId) || _backend.HasLiveWork(state.SessionId))
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        if (state.IsRunning || state.LiveTurn is { Finalized: false })
         {
             return true;
         }
@@ -662,33 +752,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             }
         }
 
-        foreach (var queued in _queuedQuestions.Values)
-        {
-            if (string.Equals(queued.SessionId, state.SessionId, StringComparison.Ordinal) &&
-                queued.Prompt.State == ForgeQuestionState.Pending)
-            {
-                return true;
-            }
-        }
-
-        foreach (var approval in _queuedApprovals.Values)
-        {
-            if (string.Equals(approval.SessionId, state.SessionId, StringComparison.Ordinal))
-            {
-                return true;
-            }
-        }
-
-        if (_composerSessionStates.TryGetValue(state.SessionId, out var composer) &&
-            composer.Queue is { Entries.Count: > 0 })
-        {
-            return true;
-        }
-
-        // A child that still runs pins the state, read from the backend rather than from state.SubAgents: a parked
-        // session's rows never change while it is parked (its events are buffered, not applied), so the frozen rows would
-        // pin the whole transcript in memory for good once one child was running at park time.
-        return _backend?.HasLiveSubAgents(state.SessionId) ?? false;
+        return false;
     }
 
     private void ResolveQueuedInteractionsForDroppedSession(string sessionId)
@@ -825,11 +889,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         if (entry is PendingBackendDelta delta)
         {
             var addedChars = delta.Text.Length;
-            if (buffer.TotalDeltaChars + addedChars > MaxBufferedDeltaChars ||
+            if (buffer.Overflowed ||
+                buffer.TotalDeltaChars + addedChars > MaxBufferedDeltaChars ||
                 buffer.Entries.Count >= MaxBufferedSessionEvents)
             {
-                buffer.Overflowed = true;
-                buffer.LastDelta = null;
+                MarkSessionBufferOverflowed(buffer);
                 return;
             }
 
@@ -854,34 +918,107 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         buffer.LastDelta = null;
-        if (buffer.Entries.Count >= MaxBufferedSessionEvents)
+        var entryBytes = EstimateBufferedEntryBytes(entry);
+        var isCritical = IsCriticalSessionEvent(entry);
+        if ((buffer.Overflowed || buffer.Entries.Count >= MaxBufferedSessionEvents || buffer.TotalEventBytes + entryBytes > MaxBufferedEventBytes) &&
+            !isCritical)
         {
-            var isCritical = IsCriticalSessionEvent(entry);
-            if (!isCritical)
-            {
-                buffer.Overflowed = true;
-                return;
-            }
+            MarkSessionBufferOverflowed(buffer);
+            return;
+        }
 
-            // Make room for a critical event by dropping the oldest non-critical entry.
-            for (var i = 0; i < buffer.Entries.Count; i++)
+        if (buffer.Entries.Count >= MaxBufferedSessionEvents || buffer.TotalEventBytes + entryBytes > MaxBufferedEventBytes)
+        {
+            MarkSessionBufferOverflowed(buffer);
+            while (buffer.Entries.Count >= MaxBufferedSessionEvents)
             {
-                var existing = buffer.Entries[i];
-                if (!IsCriticalSessionEvent(existing))
+                var dropped = false;
+                for (var i = 0; i < buffer.Entries.Count; i++)
                 {
-                    if (existing is PendingBackendDelta droppedDelta)
+                    if (!IsCriticalSessionEvent(buffer.Entries[i]))
                     {
-                        buffer.TotalDeltaChars = Math.Max(0, buffer.TotalDeltaChars - droppedDelta.Text.Length);
+                        RemoveBufferedEntryAt(buffer, i);
+                        dropped = true;
+                        break;
                     }
+                }
 
-                    buffer.Entries.RemoveAt(i);
-                    buffer.Overflowed = true;
+                if (!dropped)
+                {
                     break;
                 }
             }
         }
 
         buffer.Entries.Add(entry);
+        buffer.TotalEventBytes += entryBytes;
+    }
+
+    private static void MarkSessionBufferOverflowed(SessionEventBuffer buffer)
+    {
+        buffer.Overflowed = true;
+        buffer.LastDelta = null;
+        // Once overflowed, the transcript must be reloaded from SQLite anyway; drop buffered non-critical payloads
+        // immediately so a parked session cannot retain megabytes of deltas and tool results while out of view.
+        for (var i = buffer.Entries.Count - 1; i >= 0; i--)
+        {
+            if (!IsCriticalSessionEvent(buffer.Entries[i]))
+            {
+                RemoveBufferedEntryAt(buffer, i);
+            }
+        }
+    }
+
+    private static void RemoveBufferedEntryAt(SessionEventBuffer buffer, int index)
+    {
+        var existing = buffer.Entries[index];
+        if (existing is PendingBackendDelta droppedDelta)
+        {
+            buffer.TotalDeltaChars = Math.Max(0, buffer.TotalDeltaChars - droppedDelta.Text.Length);
+        }
+        else
+        {
+            buffer.TotalEventBytes = Math.Max(0, buffer.TotalEventBytes - EstimateBufferedEntryBytes(existing));
+        }
+
+        buffer.Entries.RemoveAt(index);
+    }
+
+    private static int EstimateBufferedEntryBytes(object entry)
+    {
+        if (entry is not StampedAgentEvent stamped)
+        {
+            return 0;
+        }
+
+        return stamped.Event switch
+        {
+            AgentToolStarted started => (started.Call.ArgumentsJson?.Length ?? 0) * 2,
+            AgentToolFinished finished => ResultPayloadBytes(finished.Result),
+            AgentToolResultAmended amended => ResultPayloadBytes(amended.Result),
+            AgentCompactionEnded ended => ((ended.Text?.Length ?? 0) + (ended.NativeJson?.Length ?? 0)) * 2,
+            AgentNotice notice => (notice.Text?.Length ?? 0) * 2,
+            AgentTextDelta text => text.Text.Length * 2,
+            AgentThinkingDelta thinking => thinking.Text.Length * 2,
+            _ => 64,
+        };
+    }
+
+    private static int ResultPayloadBytes(ToolResult result)
+    {
+        var bytes = (result.Content?.Length ?? 0) * 2;
+        var blocks = result.Blocks;
+        for (var i = 0; i < blocks.Count; i++)
+        {
+            bytes += blocks[i] switch
+            {
+                ImageBlock img => img.Data.Length * 2,
+                FileBlock file => file.Data.Length * 2,
+                _ => 0,
+            };
+        }
+
+        return bytes;
     }
 
     private static bool IsCriticalSessionEvent(object entry) =>
@@ -949,6 +1086,39 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return;
         }
 
+        if (buffer.Overflowed && _activeLiveSession is { } overflowActive)
+        {
+            // Only apply critical turn-start/terminal events when overflowed; skip replaying truncated deltas and tool
+            // payloads because the full reload from SQLite immediately discards them.
+            for (var i = 0; i < buffer.Entries.Count; i++)
+            {
+                var entry = buffer.Entries[i];
+                if (entry is BufferedTurnTerminal terminal)
+                {
+                    ApplyBufferedTurnTerminal(sessionId, terminal);
+                }
+                else if (entry is StampedAgentEvent { Event: AgentTurnCompleted or AgentApprovalDenied or AgentQuotaExhausted })
+                {
+                    ProcessBackendSessionEntry(entry, replay: true);
+                }
+            }
+
+            buffer.Entries.Clear();
+            buffer.TotalDeltaChars = 0;
+            buffer.TotalEventBytes = 0;
+            buffer.Overflowed = false;
+            var reloadSession = overflowActive;
+            _overflowReloadPending.Add(reloadSession.Id);
+            EnqueueUiUpdate(() =>
+            {
+                if (string.Equals(_activeLiveSession?.Id, reloadSession.Id, StringComparison.Ordinal))
+                {
+                    LoadLiveSessionCore(reloadSession);
+                }
+            });
+            return;
+        }
+
         for (var i = 0; i < buffer.Entries.Count; i++)
         {
             var entry = buffer.Entries[i];
@@ -969,24 +1139,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         buffer.Entries.Clear();
         buffer.TotalDeltaChars = 0;
-        if (buffer.Overflowed && _activeLiveSession is { } active)
-        {
-            buffer.Overflowed = false;
-            var reloadSession = active;
-            // The cached transcript of that session is short for good. Recording it here (and dropping it on the next
-            // capture or load) keeps the hole from coming back if the reader moves on before the queued reload runs.
-            _overflowReloadPending.Add(reloadSession.Id);
-            EnqueueUiUpdate(() =>
-            {
-                // A running turn reloads too: the events past the limit are gone for good, and leaving the transcript
-                // short until the turn ends is what made later duration blocks disappear. The live turn the reload drops
-                // is re-attached from the backend's active turn, so the rest of the turn lands as ordinary appended rows.
-                if (string.Equals(_activeLiveSession?.Id, reloadSession.Id, StringComparison.Ordinal))
-                {
-                    LoadLiveSessionCore(reloadSession);
-                }
-            });
-        }
+        buffer.TotalEventBytes = 0;
     }
 
     private void ApplyBufferedTurnTerminal(string sessionId, BufferedTurnTerminal terminal)
@@ -1038,12 +1191,22 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private void DisposeSessionStateCaches()
     {
+        foreach (var state in _sessionUiStates.Values)
+        {
+            TrimTranscriptItemsForCache(state.Items);
+            TrimSubAgentsForCache(state.SubAgents);
+            ReleaseSessionSnapshotReferences(state);
+        }
+
         _sessionUiStates.Clear();
         _sessionUiStateOrder.Clear();
         _evictedScrollPositions.Clear();
         _evictedScrollOrder.Clear();
         _sessionEventBuffers.Clear();
         _sidebarAgentStates.Clear();
+        _liveBackgroundJobsBySession.Clear();
+        _selectedBackgroundJobBySession.Clear();
+        _bottomMinimizedBySession.Clear();
         _queuedApprovals.Clear();
         foreach (var state in _composerSessionStates.Values)
         {

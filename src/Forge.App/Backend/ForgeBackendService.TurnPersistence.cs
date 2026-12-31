@@ -192,6 +192,7 @@ internal sealed partial class ForgeBackendService
                 state.CompletedThisRun = false;
                 state.ReportedThisRun = TokenUsage.Empty;
                 state.Tracker = null;
+                TrimFinishedSubAgentMetricStatesLocked();
                 return;
             }
 
@@ -229,6 +230,7 @@ internal sealed partial class ForgeBackendService
                 // the run spent rather than losing the child's only metrics row.
                 state.CumulativeUsage = AddUsage(state.CumulativeUsage, finished.Usage);
                 state.ReportedThisRun = TokenUsage.Empty;
+                TrimFinishedSubAgentMetricStatesLocked();
                 EnqueueSubAgentTurnMetric(() => RecordTurnMetricAsync(
                     sessionId,
                     0,
@@ -256,6 +258,7 @@ internal sealed partial class ForgeBackendService
             var unreported = SubtractUsage(finished.Usage, state.ReportedThisRun);
             state.CumulativeUsage = AddUsage(state.CumulativeUsage, unreported);
             state.ReportedThisRun = TokenUsage.Empty;
+            TrimFinishedSubAgentMetricStatesLocked();
             EnqueueSubAgentTurnMetric(() => RecordTurnMetricAsync(
                 sessionId,
                 0,
@@ -275,6 +278,65 @@ internal sealed partial class ForgeBackendService
                 stepsJson,
                 spillCount,
                 spillBytes));
+        }
+    }
+
+    private void TrimFinishedSubAgentMetricStatesLocked()
+    {
+        if (_subAgentMetricStates.Count <= 64)
+        {
+            return;
+        }
+
+        List<string>? remove = null;
+        var toRemove = _subAgentMetricStates.Count - 64;
+        foreach (var pair in _subAgentMetricStates)
+        {
+            if (pair.Value.Tracker is null)
+            {
+                (remove ??= []).Add(pair.Key);
+                if (remove.Count >= toRemove)
+                {
+                    break;
+                }
+            }
+        }
+
+        if (remove is not null)
+        {
+            for (var i = 0; i < remove.Count; i++)
+            {
+                _subAgentMetricStates.Remove(remove[i]);
+            }
+        }
+    }
+
+    private void PruneSubAgentMetricStates(string sessionId)
+    {
+        if (string.IsNullOrEmpty(sessionId))
+        {
+            return;
+        }
+
+        lock (_subAgentMetricStateLock)
+        {
+            List<string>? remove = null;
+            foreach (var pair in _subAgentMetricStates)
+            {
+                if (string.Equals(pair.Value.ChildSessionId, sessionId, StringComparison.Ordinal)
+                    || pair.Value.Tracker is null)
+                {
+                    (remove ??= []).Add(pair.Key);
+                }
+            }
+
+            if (remove is not null)
+            {
+                for (var i = 0; i < remove.Count; i++)
+                {
+                    _subAgentMetricStates.Remove(remove[i]);
+                }
+            }
         }
     }
 

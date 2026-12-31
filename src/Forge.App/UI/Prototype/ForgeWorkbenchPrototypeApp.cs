@@ -318,7 +318,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
             OnSelectAllRow: SelectAllTranscriptRowCommand,
             OnDrawerGripDrag: DrawerGripDragCommand,
             OnFixMermaid: FixMermaidBlockCommand,
-            OnOpenMermaidViewer: OpenMermaidViewerBlockCommand);
+            OnOpenMermaidViewer: OpenMermaidViewerBlockCommand,
+            OnRequestAttachmentImage: RequestReloadAttachmentImage);
 
         _composerCallbacks = new ForgeComposerCallbacks<Command>(
             OnFocusChange: ComposerFocusChangedCommand,
@@ -919,6 +920,13 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
             ActivateSessionForActiveMainTab();
         }
 
+        if (tab.CodeState is { } closingCode)
+        {
+            DisposeCodeLspForState(closingCode);
+            closingCode.ImagePreview?.Dispose();
+            closingCode.ImagePreview = null;
+        }
+
         if (tab.Kind == WorkbenchTabKind.Conversation &&
             !string.IsNullOrEmpty(tab.SessionId) &&
             FindSessionTabIndex(tab.SessionId) < 0)
@@ -1085,7 +1093,19 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
             var keep = _tabs[keepIndex];
             for (var i = 0; i < _tabs.Count; i++)
             {
-                if (i == keepIndex || _tabs[i].Kind != WorkbenchTabKind.Conversation ||
+                if (i == keepIndex)
+                {
+                    continue;
+                }
+
+                if (_tabs[i].CodeState is { } closingCode)
+                {
+                    DisposeCodeLspForState(closingCode);
+                    closingCode.ImagePreview?.Dispose();
+                    closingCode.ImagePreview = null;
+                }
+
+                if (_tabs[i].Kind != WorkbenchTabKind.Conversation ||
                     string.IsNullOrEmpty(_tabs[i].SessionId))
                 {
                     continue;
@@ -1655,11 +1675,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
     {
         _composerRedirectPrompt = null;
         var cancelledAuxiliary = CancelComposerAuxiliaryActivities();
-        if (_activeLiveSession is { } session)
-        {
-            _backend?.StopBackgroundChildren(session.Id, Loc.Instance["settings.mcp.row.stopped"]);
-        }
-
+        // Stopping this session ends its turn only: background sub-agents (a running review, say) belong to the session and
+        // keep going until their own stop button is used.
         if (_isRunning)
         {
             CancelLiveTurnUi();
@@ -2699,8 +2716,16 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
             if (minimized)
             {
                 SyncHomeVisibility(false);
-                InvalidateFloatingBottomTabWindows();
-                InvalidateFloatingPanelWindows();
+                if (_floatingBottomTabApps.Count > 0)
+                {
+                    InvalidateFloatingBottomTabWindows();
+                }
+
+                if (_floatingItemApps.Count > 0)
+                {
+                    InvalidateFloatingPanelWindows();
+                }
+
                 return;
             }
 
@@ -2788,8 +2813,15 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
             }
         }
 
-        InvalidateFloatingBottomTabWindows();
-        InvalidateFloatingPanelWindows();
+        if (_floatingBottomTabApps.Count > 0)
+        {
+            InvalidateFloatingBottomTabWindows();
+        }
+
+        if (_floatingItemApps.Count > 0)
+        {
+            InvalidateFloatingPanelWindows();
+        }
     }
 
     private static void RenderCodeTabPreview(Ui<Command> ui, ForgePalette p, string fileName, string codePreview)

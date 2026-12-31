@@ -9249,6 +9249,9 @@
   <data name="session.message.revertSubagentUnsupported" feature="session" xml:space="preserve">
     <value>子代理会话不支持回退</value>
   </data>
+  <data name="session.message.revertSubagentRunning" feature="session" xml:space="preserve">
+    <value>先停掉正在运行的子代理再回退到此消息</value>
+  </data>
   <data name="session.message.revertedStatus" feature="session" xml:space="preserve">
     <value>已回退到该消息；发送新消息将提交回退，输入 /undo 可恢复</value>
   </data>

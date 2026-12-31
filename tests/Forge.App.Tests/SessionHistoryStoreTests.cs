@@ -101,6 +101,23 @@ public sealed class SessionHistoryStoreTests : IDisposable
         Assert.NotNull(await store.GetStagedAsync(source.Id, ct));
     }
 
+    [Fact]
+    public async Task Releasing_a_committed_path_drops_every_sessions_claim_on_it_and_leaves_other_ones_alone()
+    {
+        Directory.CreateDirectory(directory);
+        await using var checkpoints = new SqliteTurnCheckpointStore(directory);
+        var ct = TestContext.Current.CancellationToken;
+        var worktree = Path.Combine(directory, "repo");
+        await checkpoints.RecordWrittenPathsAsync("session-a", worktree, ["src/shared.cs", "src/kept.cs"], ct);
+        await checkpoints.RecordWrittenPathsAsync("session-b", worktree, ["src/shared.cs"], ct);
+
+        await checkpoints.ReleaseWrittenPathsAsync(worktree, ["src/shared.cs"], ct);
+
+        Assert.Equal(
+            [new SessionWrittenPath("session-a", "src/kept.cs")],
+            await checkpoints.ListWrittenPathsAsync(worktree, ct));
+    }
+
     private static async Task<(SessionInfo Source, SessionInfo Target, long Boundary)> SeedAsync(
         SqliteSessionStore store,
         SqliteTurnMetricsStore metrics,

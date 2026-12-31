@@ -106,7 +106,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             OnSelectAllRow: SubAgentSelectAllRowCommand,
             OnDrawerGripDrag: SubAgentDrawerGripDragCommand,
             OnFixMermaid: SubAgentFixMermaidBlockCommand,
-            OnOpenMermaidViewer: SubAgentOpenMermaidViewerBlockCommand);
+            OnOpenMermaidViewer: SubAgentOpenMermaidViewerBlockCommand,
+            OnRequestAttachmentImage: RequestReloadAttachmentImage);
         _subAgentTranscriptCallbacks = callbacks;
         return callbacks;
     }
@@ -1609,6 +1610,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         if (wasSingleSame)
         {
             item.IsStepsExpanded = false;
+            item.ReleaseClosedDrawerDetails();
         }
         else
         {
@@ -1647,6 +1649,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         item.ActiveClusterFirst = -1;
         item.ActiveClusterCount = 0;
         item.DrilledFromCluster = false;
+        item.ReleaseClosedDrawerDetails();
     }
 
     private Command SubAgentPackOpenClusterCommand(int row, int first, int count)
@@ -1672,6 +1675,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             item.IsStepsExpanded = false;
             item.ActiveClusterFirst = -1;
             item.ActiveClusterCount = 0;
+            item.ReleaseClosedDrawerDetails();
         }
         else
         {

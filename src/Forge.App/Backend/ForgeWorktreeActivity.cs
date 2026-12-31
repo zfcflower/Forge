@@ -112,6 +112,20 @@ internal static class WorktreeActivity
         }
     }
 
+    /// <summary>Whether this session's stored history has already been checked for a persisted dynamic-context notice.</summary>
+    public static bool IsSeeded(string sessionId)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            return false;
+        }
+
+        lock (Gate)
+        {
+            return Seeded.Contains(sessionId);
+        }
+    }
+
     /// <summary>
     /// Marks the reminder state of a resumed session from its stored history: a session whose history already carries the
     /// dynamic-context update stays reminded across restarts instead of receiving a second notice.

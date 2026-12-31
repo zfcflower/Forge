@@ -309,11 +309,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         var targetSession = FindLiveSessionInfoById(sessionId) ?? state.Session;
         _activeLiveSession = targetSession ?? _floatingSwapResidentSession;
         _activeLiveSessionReadOnly = targetSession is null || targetSession.Status != SessionStatus.Active;
-        ResetComposerGlobalsToEmpty();
+        ResetComposerVolatileFlagsForSwap();
         var targetComposer = TakeComposerSessionStateForSwap(sessionId) ?? new CachedComposerState();
         InstallComposerState(targetComposer, sessionId);
         ApplySessionSnapshot(state);
-        AdoptLiveBackgroundJobsForSession(sessionId);
+        AdoptLiveBackgroundJobsForSession(sessionId, notifyUi: false);
         RefreshAutomationBannerState();
         RefreshTelemetryText();
         return true;
@@ -342,7 +342,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         _activeLiveSessionReadOnly = _floatingSwapResidentReadOnly;
         ApplySessionSnapshot(savedResident);
         var residentId = _floatingSwapResidentSessionId;
-        AdoptLiveBackgroundJobsForSession(residentId);
+        AdoptLiveBackgroundJobsForSession(residentId, notifyUi: false);
         InstallComposerState(_floatingSwapSavedResidentComposer ?? new CachedComposerState(), residentId);
         _composerControl.Document = _composerEditor;
         _centerPaneHeight = _floatingSwapSavedCenterPaneHeight;
@@ -357,6 +357,37 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         _floatingSwapExitDeferred = false;
         RefreshAutomationBannerState();
         RefreshTelemetryText();
+    }
+
+    private void RemoveFloatingItemCaches(ForgeFloatingItem item)
+    {
+        _floatingCommandContexts.Remove(item);
+        _floatingComposerControls.Remove(item);
+        _floatingComposerControlSessions.Remove(item);
+    }
+
+    private void ClearFloatingItemCaches()
+    {
+        _floatingCommandContexts.Clear();
+        _floatingComposerControls.Clear();
+        _floatingComposerControlSessions.Clear();
+    }
+
+    private void ResetComposerVolatileFlagsForSwap()
+    {
+        _composerQueuedChipModels.Clear();
+        _composerQueuedAttachmentModels.Clear();
+        _composerHasQueuedNonInterjection = false;
+        _composerSlotHintIndex = -1;
+        _composerSlotHintCount = -1;
+        _composerSlotHintText = string.Empty;
+        _composerPickedMentionsHintCount = -1;
+        _composerPickedMentionsHint = string.Empty;
+        _acceptsComposerImages = true;
+        _blockedAttachmentKinds = ModelInputs.None;
+        _blockedAttachmentHint = null;
+        _isResourceInspectorOpen = false;
+        _resourceSnapshot = null;
     }
 
     private void TryExitDeferredFloatingSwap()
@@ -501,7 +532,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             OnSelectAllRow: source.OnSelectAllRow is { } selectAll ? W1(selectAll) : null,
             OnDrawerGripDrag: source.OnDrawerGripDrag is { } drawerDrag ? W1(drawerDrag) : null,
             OnFixMermaid: source.OnFixMermaid is { } fixMermaid ? WL(fixMermaid) : null,
-            OnOpenMermaidViewer: source.OnOpenMermaidViewer is { } openMermaid ? WL(openMermaid) : null);
+            OnOpenMermaidViewer: source.OnOpenMermaidViewer is { } openMermaid ? WL(openMermaid) : null,
+            OnRequestAttachmentImage: source.OnRequestAttachmentImage);
     }
 
     private ForgeComposerCallbacks<Command> WrapComposerCallbacks(

@@ -327,7 +327,7 @@ internal static class ForgeTranscriptMapper
                 TextState = result.IsError ? ForgeStepTextState.Failed : ForgeStepTextState.Completed,
                 IsCompleted = true,
                 HasError = result.IsError,
-                OutputText = result.Text,
+                OutputText = result.Seq > 0 ? null : result.Text,
                 ResultSeq = result.Seq,
                 FooterText = result.Footer,
                 Images = result.Images,
@@ -1328,7 +1328,7 @@ internal static class ForgeTranscriptMapper
                         break;
                     }
 
-                    var attachments = BuildAttachments(msg.Content);
+                    var attachments = BuildAttachments(msg.Content, "att_", stored.Seq);
                     var mentions = ExtractMentionBlocks(msg.Content);
                     var textBody = msg.Kind == MessageKind.Skill
                         ? msg.Description is { Length: > 0 } desc
@@ -1663,12 +1663,14 @@ internal static class ForgeTranscriptMapper
         return sb.ToString();
     }
 
-    internal static IReadOnlyList<ForgeMessageAttachment> BuildAttachments(IReadOnlyList<ContentBlock> blocks, string idPrefix = "att_")
+    internal static IReadOnlyList<ForgeMessageAttachment> BuildAttachments(IReadOnlyList<ContentBlock> blocks, string idPrefix = "att_", long messageSeq = 0)
     {
         List<ForgeMessageAttachment>? list = null;
         var index = 0;
-        foreach (var block in blocks)
+        var lazyFromStore = messageSeq > 0;
+        for (var blockIndex = 0; blockIndex < blocks.Count; blockIndex++)
         {
+            var block = blocks[blockIndex];
             ForgeMessageAttachment? item = null;
             switch (block)
             {
@@ -1680,8 +1682,10 @@ internal static class ForgeTranscriptMapper
                         Name = img.Name ?? Loc.Instance["session.attachments.kind.image"],
                         MediaType = img.MediaType,
                         MetaText = img.Name ?? img.MediaType,
-                        Base64Data = img.Data,
-                        SourceBlock = block,
+                        Base64Data = lazyFromStore ? null : img.Data,
+                        SourceBlock = lazyFromStore ? null : block,
+                        MessageSeq = messageSeq,
+                        BlockIndex = blockIndex,
                     };
                     break;
 
@@ -1693,8 +1697,10 @@ internal static class ForgeTranscriptMapper
                         Name = file.Name ?? Loc.Instance["files.name"],
                         MediaType = file.MediaType,
                         MetaText = FormatByteSize(EstimateBase64Bytes(file.Data)),
-                        Base64Data = file.Data,
-                        SourceBlock = block,
+                        Base64Data = lazyFromStore ? null : file.Data,
+                        SourceBlock = lazyFromStore ? null : block,
+                        MessageSeq = messageSeq,
+                        BlockIndex = blockIndex,
                     };
                     break;
 
@@ -1706,7 +1712,9 @@ internal static class ForgeTranscriptMapper
                         Name = name,
                         MediaType = "text/plain",
                         MetaText = FormatByteSize(bytes),
-                        SourceBlock = block,
+                        SourceBlock = lazyFromStore ? null : block,
+                        MessageSeq = messageSeq,
+                        BlockIndex = blockIndex,
                     };
                     break;
             }
@@ -1798,8 +1806,11 @@ internal static class ForgeTranscriptMapper
                     Name = img.Name ?? Loc.Instance["session.attachments.kind.image"],
                     MediaType = img.MediaType,
                     MetaText = img.Name ?? img.MediaType,
-                    Base64Data = img.Data,
-                    SourceBlock = img,
+                    Base64Data = seq > 0 ? null : img.Data,
+                    SourceBlock = seq > 0 ? null : img,
+                    MessageSeq = seq,
+                    BlockIndex = i,
+                    ToolCallId = tr.CallId,
                 });
             }
             else if (blocks[i] is TextBlock tb)

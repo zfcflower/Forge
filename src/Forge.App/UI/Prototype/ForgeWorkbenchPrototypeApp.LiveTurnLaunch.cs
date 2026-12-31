@@ -204,6 +204,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                         }
                     }
 
+                    EvictExcessSessionUiStates();
+
                     if (_activeLiveSession is { } activeForRefresh)
                     {
                         ReloadLiveSidebarAsync(activeForRefresh.Id, openPreferred: false, null);

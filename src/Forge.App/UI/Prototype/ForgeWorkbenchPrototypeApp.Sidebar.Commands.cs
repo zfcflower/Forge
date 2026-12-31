@@ -4028,6 +4028,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                         !string.Equals(_activeLiveSession?.Id, previousActiveId, StringComparison.Ordinal))
                     {
                         TrimTranscriptItemsForCache(_transcriptItems);
+                        TrimSubAgentsForCache(_liveSubAgentList);
                         ClearLiveSessionTranscriptState();
                         _transcriptItems.Clear();
                         _transcriptRows.Reset(0);

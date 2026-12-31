@@ -625,6 +625,57 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             _activeLiveSession = savedActiveSession;
         }
 
+        // Regression: a rewind refuses while a sub-agent is still running instead of stopping it on its own - only the
+        // sub-agent's own stop button may stop it.
+        {
+            var savedActiveSession = _activeLiveSession;
+            var savedStatus = _statusMessage;
+            var savedSubAgents = _liveSubAgentList.ToList();
+            _liveSubAgentList.Clear();
+            var session = new SessionInfo("verify-stop-session", TranscriptWorkspaceRoot, "Stop", DateTimeOffset.UtcNow);
+            _activeLiveSession = session;
+            _liveSubAgentList.Add(new ForgeLiveSubAgent
+            {
+                ParentSessionId = session.Id,
+                ParentSessionTitle = session.Title,
+                AgentId = "Reviewer-verify-stop",
+                ParentAgentId = "root",
+                ChildSessionId = "child-verify-stop",
+                Kind = "Reviewer",
+                Task = "review",
+                LastTask = "review",
+                Model = "verify-model",
+                BottomTabId = "btab_sub_Reviewer-verify-stop",
+                StartedAt = DateTimeOffset.UtcNow,
+                Status = SubAgentStatus.Running,
+                StatusNote = string.Empty,
+                FromStoredRow = true,
+                HistoryLoaded = true,
+            });
+            _transcriptItems.Clear();
+            _transcriptRows.Reset(0);
+            _transcriptItems.Add(new ForgeTranscriptItem
+            {
+                Id = "msg_verify_stop_user",
+                Kind = ForgeTranscriptRowKind.UserMessage,
+                Seq = 5,
+                Round = 1,
+                Text = "rewind target",
+            });
+            _transcriptRows.Reset(1);
+            BeginRevertToUserRow(0);
+            Check(_statusMessage == Loc.Instance["session.message.revertSubagentRunning"] && !_revertOperationRunning &&
+                  string.Equals(_activeLiveSession?.Id, session.Id, StringComparison.Ordinal),
+                $"Expected a rewind to refuse while a sub-agent runs [status={_statusMessage}; revert={_revertOperationRunning}]");
+
+            _transcriptItems.Clear();
+            _transcriptRows.Reset(0);
+            _liveSubAgentList.Clear();
+            _liveSubAgentList.AddRange(savedSubAgents);
+            _statusMessage = savedStatus;
+            _activeLiveSession = savedActiveSession;
+        }
+
         return string.Join(" | ", errors);
     }
 }

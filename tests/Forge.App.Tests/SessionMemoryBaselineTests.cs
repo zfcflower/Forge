@@ -56,8 +56,8 @@ public sealed class SessionMemoryBaselineTests(ITestOutputHelper output)
                 var hostBySession = (System.Collections.IDictionary)hostBySessionField.GetValue(backend)!;
 
                 var model = new ForgeConfiguredModel(
-                    "p1", "Provider", "m1", "Model", "openai", "https://example.invalid", "key",
-                    ApiKeyEnv: null, ThinkingEffort.Medium, MaxOutputTokens: 4096, IsConfigured: true);
+                    "p1", "Provider", "openai", "https://example.invalid", "m1", "Model", "key",
+                    ApiKeyEnv: null, ThinkingEffort.Medium, ContextWindowTokens: 128000, IsConfigured: true);
 
                 var memBeforeHosts = ForceGcAndGetTotalMemory();
                 var weakHosts = CreateAndCloseHosts(backend, buildHostMethod, hostByKey, hostBySession, model, workspaceDir, 5);
@@ -118,10 +118,12 @@ public sealed class SessionMemoryBaselineTests(ITestOutputHelper output)
 
             // 3. UI prototype live turn + args + image leak check
             using var app = new ForgeWorkbenchPrototypeApp(sessionStorePath, reloadWs);
+            using var host = new CushtyUI.Hosting.HeadlessHost(app, new CushtyUI.Hosting.HeadlessOptions { Render = false });
             var imgCountBefore = GetImageSourceRegistryCount();
-            var (turnWeak, argsRetained, imgCountAfterReloads, allocLive) = RunLiveTurnAndReloadProbe(app, largeArgs, largeOutput, pngBytes);
+            var (turnWeak, metaRow, argsRetained, imgCountAfterReloads, allocLive) = RunLiveTurnAndReloadProbe(app, largeArgs, largeOutput, pngBytes);
             ForceGcAndGetTotalMemory();
             output.WriteLine($"[3.LiveTranscript] LiveTurnAliveAfterFinalize={turnWeak.IsAlive}, ArgsCharsRetainedAfterPersist={argsRetained}, ImgRegistryDelta={imgCountAfterReloads - imgCountBefore}, AllocBytes={allocLive:N0}");
+            GC.KeepAlive(metaRow);
         }
         finally
         {
@@ -157,7 +159,7 @@ public sealed class SessionMemoryBaselineTests(ITestOutputHelper output)
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static (WeakReference TurnWeak, int ArgsCharsRetained, int ImgRegistryAfter, long AllocBytes) RunLiveTurnAndReloadProbe(
+    private static (WeakReference TurnWeak, object MetaRow, int ArgsCharsRetained, int ImgRegistryAfter, long AllocBytes) RunLiveTurnAndReloadProbe(
         ForgeWorkbenchPrototypeApp app,
         string largeArgs,
         string largeOutput,
@@ -165,8 +167,8 @@ public sealed class SessionMemoryBaselineTests(ITestOutputHelper output)
     {
         var type = typeof(ForgeWorkbenchPrototypeApp);
         var model = new ForgeConfiguredModel(
-            "p1", "Provider", "m1", "Model", "openai", "https://example.invalid", "key",
-            ApiKeyEnv: null, ThinkingEffort.Medium, MaxOutputTokens: 4096, IsConfigured: true);
+            "p1", "Provider", "openai", "https://example.invalid", "m1", "Model", "key",
+            ApiKeyEnv: null, ThinkingEffort.Medium, ContextWindowTokens: 128000, IsConfigured: true);
 
         var activeField = type.GetField("_activeLiveSession", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var liveTurnField = type.GetField("_liveTurn", BindingFlags.Instance | BindingFlags.NonPublic)!;
@@ -182,9 +184,10 @@ public sealed class SessionMemoryBaselineTests(ITestOutputHelper output)
         activeField.SetValue(app, session);
 
         var allocBefore = GC.GetTotalAllocatedBytes(precise: true);
-        startLiveTurn.Invoke(app, [session.Id, model, "hello", null]);
+        startLiveTurn.Invoke(app, [session.Id, model, "hello", null, null, null, null]);
         var turn = liveTurnField.GetValue(app)!;
         var turnWeak = new WeakReference(turn);
+        var metaRow = turn.GetType().GetProperty("MetaRow")!.GetValue(turn)!;
 
         var call = new ToolCall("tc1", "write", largeArgs);
         handleEvent.Invoke(app, [new AgentAssistantPersisted("root", 2, 0), session.Id]);
@@ -198,13 +201,23 @@ public sealed class SessionMemoryBaselineTests(ITestOutputHelper output)
         var argsRetained = stepItem?.ArgumentsText?.Length ?? 0;
 
         finalizeTurn.Invoke(app, [turn, ForgeTurnStatus.Completed, "done", null, null]);
+        turn = null!;
+        GC.KeepAlive(metaRow);
 
         // Image leak via TakeComposerAttachments(false) + ApplyTranscriptRowsClean
         var attList = (System.Collections.IList)attachmentsField.GetValue(app)!;
-        var attType = attList.GetType().GetGenericArguments()[0];
         var thumb = ImageSource.FromEncoded(pngBytes);
-        var att = Activator.CreateInstance(attType, ["a1", true, "x.png", "image/png", 10L, null, new ImageBlock("image/png", Convert.ToBase64String(pngBytes)), thumb, null])!;
-        attList.Add(att);
+        attList.Add(new ForgeComposerAttachment(
+            "a1",
+            "x.png",
+            "Image",
+            ForgeIcons.Image,
+            IsImage: true,
+            Thumbnail: thumb,
+            Caption: "10 B",
+            Tooltip: "x.png",
+            Block: new ImageBlock("image/png", Convert.ToBase64String(pngBytes)),
+            MediaType: "image/png"));
         takeAtts.Invoke(app, [false]);
 
         var rows = new List<ForgeTranscriptItem>();
@@ -227,12 +240,12 @@ public sealed class SessionMemoryBaselineTests(ITestOutputHelper output)
                 Text = "hi",
                 Attachments = [imgAtt],
             });
-            applyClean.Invoke(app, [rows, null, false]);
+            applyClean.Invoke(app, [rows, null, false, true]);
         }
 
         // One final clear
-        applyClean.Invoke(app, [new List<ForgeTranscriptItem>(), null, false]);
+        applyClean.Invoke(app, [new List<ForgeTranscriptItem>(), null, false, true]);
         var allocAfter = GC.GetTotalAllocatedBytes(precise: true);
-        return (turnWeak, argsRetained, GetImageSourceRegistryCount(), allocAfter - allocBefore);
+        return (turnWeak, metaRow, argsRetained, GetImageSourceRegistryCount(), allocAfter - allocBefore);
     }
 }

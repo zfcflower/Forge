@@ -1058,7 +1058,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         _selectedBackgroundJobId = jobs[picked].JobId;
     }
 
-    private void AdoptLiveBackgroundJobsForSession(string? sessionId)
+    private void AdoptLiveBackgroundJobsForSession(string? sessionId, bool notifyUi = true)
     {
         if (string.IsNullOrEmpty(sessionId) || string.Equals(_liveJobsOwnerSessionId, sessionId, StringComparison.Ordinal))
         {
@@ -1081,7 +1081,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         _liveJobsOwnerSessionId = sessionId;
         _selectedBackgroundJobId = _selectedBackgroundJobBySession.TryGetValue(sessionId, out var selected) ? selected : null;
         _selectedBackgroundJobIndex = -1;
-        SettleBackgroundJobs(_liveBackgroundJobs);
+        SettleBackgroundJobs(_liveBackgroundJobs, notifyUi);
         EnsureSelectedBackgroundJob(_liveBackgroundJobs);
         SyncBottomJobsTab();
     }
@@ -1208,18 +1208,18 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     }
 
     /// <summary>Re-orders a changed job list, caps its finished rows and re-syncs the panel when it is the list on screen.</summary>
-    private void SettleBackgroundJobs(List<ForgeBackgroundJobItem> jobs)
+    private void SettleBackgroundJobs(List<ForgeBackgroundJobItem> jobs, bool notifyUi = true)
     {
         OrderLiveBackgroundJobs(jobs);
         TrimRetainedLiveBackgroundJobs(jobs);
-        JobsChanged(jobs);
+        JobsChanged(jobs, notifyUi);
     }
 
     /// <summary>
     /// Repaints the panel when the job list that changed is the one on screen: the jobs tab appears with the first job and
     /// goes with the last, and the rows' status text and live output are what the panel is showing.
     /// </summary>
-    private void JobsChanged(List<ForgeBackgroundJobItem> jobs)
+    private void JobsChanged(List<ForgeBackgroundJobItem> jobs, bool notifyUi = true)
     {
         if (!ReferenceEquals(jobs, _liveBackgroundJobs))
         {
@@ -1227,7 +1227,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         SyncBottomJobsTab();
-        Invalidate();
+        if (notifyUi)
+        {
+            Invalidate();
+        }
     }
 
     /// <summary>Records a started background job in the job list of its own session; returns the row that shows it.</summary>

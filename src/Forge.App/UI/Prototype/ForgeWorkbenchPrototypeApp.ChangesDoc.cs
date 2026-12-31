@@ -73,6 +73,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         public HashSet<int> ExpandedMarkdownFolds { get; } = [];
         public bool ImageLoading { get; set; }
         public bool ImageLoaded { get; set; }
+        public int ImageLoadVersion { get; set; }
         public ImageSource? ImageBefore { get; set; }
         public ImageSource? ImageAfter { get; set; }
         public Dictionary<string, ImageSource>? MarkdownImages { get; set; }
@@ -90,6 +91,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         private string? _directoryPath;
         public void ReleaseMediaAndPlan()
         {
+            ImageLoadVersion++;
+            ImageLoading = false;
             ImageBefore?.Dispose();
             ImageBefore = null;
             ImageAfter?.Dispose();
@@ -2249,6 +2252,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         file.ImageLoading = true;
+        var imageVersion = ++file.ImageLoadVersion;
         var workspace = state.WorkspacePath;
         var fromRef = _scopeFromRef;
         var toRef = _scopeToRef;
@@ -2287,8 +2291,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     return;
                 }
 
-                if (fileIndex >= 0 && fileIndex < state.Files.Count && ReferenceEquals(state.Files[fileIndex], file))
+                if (fileIndex >= 0 && fileIndex < state.Files.Count && ReferenceEquals(state.Files[fileIndex], file)
+                    && file.ImageLoadVersion == imageVersion)
                 {
+                    file.ImageBefore?.Dispose();
+                    file.ImageAfter?.Dispose();
                     file.ImageBefore = before;
                     file.ImageAfter = after;
                     file.ImageBeforeCaption = beforeCaption;

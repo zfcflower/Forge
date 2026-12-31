@@ -1010,6 +1010,9 @@ public sealed class AgentHost : IDisposable
         scheduler.RootAgentId = root.Id;
     }
 
+    public bool IsRootReusable(AgentInstance candidate) =>
+        ReferenceEquals(Volatile.Read(ref rootInstance), candidate) && candidate.CompactionsSettled;
+
     public AgentInstance CreateRoot(string sessionId, string workingDirectory, string kind, string id = "root")
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(kind);

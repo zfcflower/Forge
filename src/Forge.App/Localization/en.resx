@@ -9280,6 +9280,9 @@ Workspace: {1}</value>
   <data name="session.message.revertSubagentUnsupported" feature="session" xml:space="preserve">
     <value>Subagent sessions cannot be reverted</value>
   </data>
+  <data name="session.message.revertSubagentRunning" feature="session" xml:space="preserve">
+    <value>Stop the running sub-agents before reverting to this message</value>
+  </data>
   <data name="session.message.revertedStatus" feature="session" xml:space="preserve">
     <value>Reverted to this message; sending a new message commits the revert, type /undo to restore</value>
   </data>

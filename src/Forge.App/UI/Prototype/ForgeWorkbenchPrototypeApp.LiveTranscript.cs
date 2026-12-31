@@ -622,7 +622,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
     }
 
-    private void ApplyTranscriptRowsClean(List<ForgeTranscriptItem> rows, SessionInfo? session, bool resetUsageStats)
+    private void ApplyTranscriptRowsClean(List<ForgeTranscriptItem> rows, SessionInfo? session, bool resetUsageStats, bool loadSubAgents = true)
     {
         _approvalRecords.Clear();
         PreservePendingQuestionBindings();
@@ -631,6 +631,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         _backgroundJobRows.Clear();
         _liveTurnNumber = 0;
         _lastLiveUserMessageAt = null;
+        TrimTranscriptItemsForCache(_transcriptItems);
         ForgeMarkdownCache.Clear();
         ClearTranscriptImageCache();
         _transcriptItems.Clear();
@@ -678,7 +679,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         RefreshTelemetryText();
-        if (session is not null)
+        if (loadSubAgents && session is not null)
         {
             BeginLoadStoredSubAgents(session);
             TryOpenPendingSidebarSubAgent(session);
@@ -1295,7 +1296,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         turn.ThinkingBuffer.Append(text);
         var nowTick = Environment.TickCount64;
-        if (nowTick - turn.LastThinkingTick < 80)
+        var thinkingIntervalMs = turn.ThinkingBuffer.Length <= 16_384 ? 80L : 200L;
+        if (nowTick - turn.LastThinkingTick < thinkingIntervalMs)
         {
             return;
         }
@@ -1640,7 +1642,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         var nowTick = Environment.TickCount64;
-        if (nowTick - turn.LastMarkdownTick < 33 && turn.OpenResponse.MarkdownDoc is not null)
+        var markdownIntervalMs = turn.TextBuffer.Length <= 16_384 ? 33L : turn.TextBuffer.Length <= 65_536 ? 80L : 150L;
+        if (nowTick - turn.LastMarkdownTick < markdownIntervalMs && turn.OpenResponse.MarkdownDoc is not null)
         {
             return;
         }
@@ -2063,8 +2066,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 : ForgeStepTextState.Running,
             IsCompleted = false,
             IsAwaitingApproval = started.AwaitingApproval,
-            ArgumentsText = started.Call.ArgumentsJson,
+            ArgumentsText = started.MessageSeq > 0 && question is null ? null : started.Call.ArgumentsJson,
             ArgumentsSeq = started.MessageSeq,
+            NeedsStoreLoad = started.MessageSeq > 0 && question is null,
             TargetPath = ForgeTranscriptMapper.ExtractPathArgument(started.Call.ArgumentsJson),
             Question = question,
         };
@@ -2460,14 +2464,37 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         state.Item.ResultSeq = persisted.Seq;
         if (state.Item.Question is null)
         {
-            state.Item.OutputText = null;
-            state.Item.DetailText = null;
-            state.Item.ScriptReport = null;
-            state.Item.ScriptReportSource = null;
-            state.Item.NeedsStoreLoad = true;
+            if (IsStepCurrentlyOpenInDrawer(turn, state.Item))
+            {
+                state.Item.NeedsStoreLoad = false;
+            }
+            else
+            {
+                state.Item.ReleaseReloadableDetail();
+            }
         }
 
         state.Item.ProgressTail = null;
+    }
+
+    private static bool IsStepCurrentlyOpenInDrawer(ForgeLiveTurnState turn, ForgeStepItem step)
+    {
+        for (var i = 0; i < turn.StageRows.Count; i++)
+        {
+            var row = turn.StageRows[i];
+            if (!row.IsStepsExpanded || row.Steps is not { Count: > 0 } steps)
+            {
+                continue;
+            }
+
+            var active = Math.Clamp(row.ActiveSegmentIndex, 0, steps.Count - 1);
+            if (ReferenceEquals(steps[active], step) || step.IsExpanded)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void HandleLiveInterjected(ForgeLiveTurnState turn, AgentInterjected interjected)
@@ -2612,13 +2639,19 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             if (turn.ActiveCompactionRowIndex < owner.Items.Count)
             {
                 var row = owner.Items[turn.ActiveCompactionRowIndex];
-                row.CompactionStreamingText = turn.CompactionBuffer.ToString();
+                if (row.IsCompactionExpanded)
+                {
+                    row.CompactionStreamingText = turn.CompactionBuffer.ToString();
+                }
             }
         }
         else if (turn.ActiveCompactionRowIndex < _transcriptItems.Count)
         {
             var row = _transcriptItems[turn.ActiveCompactionRowIndex];
-            row.CompactionStreamingText = turn.CompactionBuffer.ToString();
+            if (row.IsCompactionExpanded)
+            {
+                row.CompactionStreamingText = turn.CompactionBuffer.ToString();
+            }
         }
     }
 
@@ -2977,6 +3010,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 if (row.Kind == ForgeTranscriptRowKind.ApprovalCard && row.ApprovalState == ForgeApprovalState.Pending)
                 {
                     row.ApprovalState = ForgeApprovalState.Rejected;
+                    row.ApprovalRequest = null;
                 }
             }
 
@@ -2989,6 +3023,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 if (row.Kind == ForgeTranscriptRowKind.ApprovalCard && row.ApprovalState == ForgeApprovalState.Pending)
                 {
                     row.ApprovalState = ForgeApprovalState.Rejected;
+                    row.ApprovalRequest = null;
                 }
             }
 
@@ -3079,7 +3114,33 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             turn.StageCount,
             turn.ToolCount,
             elapsedSec);
+        turn.MetaRow.SetRefresh(
+            ForgeTranscriptRefreshKind.TurnMeta,
+            new ForgeTurnMetaRefresh(
+                turn.IsSubAgent,
+                turn.TurnNumber,
+                turn.Gap,
+                turn.TimeText,
+                turn.StepCount,
+                turn.StageCount,
+                turn.ToolCount,
+                elapsedSec));
         turn.MetaRow.HasRailBelow = true;
+
+        ShrinkTurnBuffer(turn.TextBuffer);
+        ShrinkTurnBuffer(turn.ThinkingBuffer);
+        ShrinkTurnBuffer(turn.CompactionBuffer);
+        ShrinkTurnBuffer(turn.PendingTextPrefix);
+        for (var i = 0; i < turn.StageRows.Count; i++)
+        {
+            turn.StageRows[i].ReleaseClosedDrawerDetails();
+        }
+
+        turn.StageRows.Clear();
+        turn.StageSteps.Clear();
+        turn.AllSteps.Clear();
+        turn.ToolStepsById.Clear();
+        turn.UnboundThinking.Clear();
 
         var finalFootnote = footnote ?? (status == ForgeTurnStatus.Stopped ? SessionStrings.TurnStatusStopped : null);
         if (finalFootnote is not null)
@@ -3193,6 +3254,16 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             ForgeTurnStatus.Limit => Loc.Instance.Format("turn.limitTokensStatus", tokens.ToString("N0", CultureInfo.InvariantCulture)),
             _ => Loc.Instance.Format("turn.completedTokensStatus", tokens.ToString("N0", CultureInfo.InvariantCulture)),
         };
+        ScheduleIdleTrim();
+    }
+
+    private static void ShrinkTurnBuffer(StringBuilder buffer)
+    {
+        buffer.Clear();
+        if (buffer.Capacity > 4096)
+        {
+            buffer.Capacity = 0;
+        }
     }
 
     private static void LogRootTurnToolUsage(ForgeLiveTurnState turn) =>
@@ -3856,6 +3927,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 }
 
                 _liveSubAgentList.RemoveAt(i);
+                TrimSubAgentItemsForCache(candidate);
                 if (_liveSubAgentsById.TryGetValue(candidate.AgentId, out var mappedOld)
                     && ReferenceEquals(mappedOld, candidate))
                 {
@@ -4112,6 +4184,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 SubAgentStatus.Stopped => Loc.Instance["subagent.stopped"],
                 _ => finished.Error ?? Loc.Instance["subagent.failed"],
             }, finished.Error);
+        }
+
+        if (!HasPendingQuestionBindingForSubAgent(sub))
+        {
+            sub.LastTurn = null;
         }
 
         var tone = finished.Status is SubAgentStatus.Running or SubAgentStatus.Queued
@@ -4954,6 +5031,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             if (row.ApprovalState == ForgeApprovalState.Pending)
             {
                 row.ApprovalState = allow ? ForgeApprovalState.Approved : ForgeApprovalState.Rejected;
+                row.ApprovalRequest = null;
                 _statusMessage = allow ? Loc.Instance["session.approvalCommandAllowed"] : Loc.Instance["session.approvalCommandDenied"];
             }
 
@@ -4968,7 +5046,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         row.ApprovalState = allow ? ForgeApprovalState.Approved : ForgeApprovalState.Rejected;
         _approvalRecords.Remove(approvalId);
         _backend?.ResolveApproval(approvalId, allow, grantDirectory);
-        if (allow && row.ApprovalRequest is { } req)
+        var req = row.ApprovalRequest;
+        row.ApprovalRequest = null;
+        if (allow && req is not null)
         {
             MarkAwaitingApprovalStepRunning(req, owner);
         }
@@ -5049,7 +5129,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         _lastStandaloneCompactionTick = nowTick;
-        row.CompactionStreamingText = _standaloneCompactionBuffer.ToString();
+        if (row.IsCompactionExpanded)
+        {
+            row.CompactionStreamingText = _standaloneCompactionBuffer.ToString();
+        }
     }
 
     private void HandleStandaloneCompactionEvent(AgentEvent ev)
@@ -5360,6 +5443,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     {
         _liveTurn = null;
         _earlyChildDeltas.Clear();
+        TrimSubAgentsForCache(_liveSubAgentList);
         _liveSubAgentsById.Clear();
         _orphanChildFinishes.Clear();
         _liveSubAgentList.Clear();
@@ -5428,6 +5512,46 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 IReadOnlyList<ContentBlock> blocks = [];
                 if (item.Attachments is { Count: > 0 } attachments)
                 {
+                    var needsReload = false;
+                    for (var a = 0; a < attachments.Count; a++)
+                    {
+                        if (attachments[a].SourceBlock is null && attachments[a].MessageSeq > 0)
+                        {
+                            needsReload = true;
+                            break;
+                        }
+                    }
+
+                    if (needsReload && _backend is { } retryBackend && _activeLiveSession is { } retrySession)
+                    {
+                        var snapshotAttachments = attachments;
+                        var text = item.Text;
+                        var mentions = item.MentionBlocks ?? [];
+                        var sessionId = retrySession.Id;
+                        _ = Task.Run(async () =>
+                        {
+                            var resolved = await LoadAttachmentBlocksAsync(retryBackend, sessionId, snapshotAttachments).ConfigureAwait(false);
+                            EnqueueUiUpdate(() =>
+                            {
+                                if (_isRunning || _activeLiveSessionReadOnly || !string.Equals(_activeLiveSession?.Id, sessionId, StringComparison.Ordinal))
+                                {
+                                    return;
+                                }
+
+                                StartComposerPrompt(new ComposerPromptState(
+                                    text,
+                                    resolved,
+                                    mentions,
+                                    ForgeOrchestrationChoice.Auto,
+                                    null,
+                                    null,
+                                    null,
+                                    null));
+                            });
+                        });
+                        return;
+                    }
+
                     var list = new List<ContentBlock>(attachments.Count);
                     for (var a = 0; a < attachments.Count; a++)
                     {
@@ -5549,6 +5673,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         _composerRestoringDraft = true;
         try
         {
+            DisposeAttachmentThumbnails(_attachments);
             _attachments.Clear();
             _attachmentError = null;
             RefreshComposerAttachmentGate();
@@ -5560,34 +5685,138 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
             if (item.Attachments is { Count: > 0 } attachments)
             {
-                var blocks = new List<ContentBlock>(attachments.Count);
-                var imageViews = new List<ForgeComposerAttachment>(attachments.Count);
+                var needsReload = false;
                 for (var i = 0; i < attachments.Count; i++)
                 {
-                    var attachment = attachments[i];
-                    if (attachment.SourceBlock is not { } block)
+                    if (attachments[i].SourceBlock is null && attachments[i].MessageSeq > 0)
                     {
-                        continue;
-                    }
-
-                    blocks.Add(block);
-                    if (attachment.IsImage)
-                    {
-                        imageViews.Add(new ForgeComposerAttachment(
-                            attachment.Id,
-                            attachment.Name,
-                            Loc.Instance["session.attachments.kind.image"],
-                            ForgeIcons.Image,
-                            IsImage: true,
-                            Thumbnail: attachment.GetImage(),
-                            Caption: attachment.MetaText,
-                            Tooltip: attachment.Name,
-                            Block: block,
-                            MediaType: attachment.MediaType));
+                        needsReload = true;
+                        break;
                     }
                 }
 
-                RestoreComposerAttachments(blocks, imageViews);
+                if (needsReload && _backend is { } restoreBackend && _activeLiveSession is { } restoreSession)
+                {
+                    var sessionId = restoreSession.Id;
+                    var snapshotAttachments = attachments;
+                    var expectedText = item.Text;
+                    _ = Task.Run(async () =>
+                    {
+                        var blocks = new List<ContentBlock>(snapshotAttachments.Count);
+                        var imageViews = new List<ForgeComposerAttachment>(snapshotAttachments.Count);
+                        Dictionary<long, ChatMessage>? cache = null;
+                        for (var i = 0; i < snapshotAttachments.Count; i++)
+                        {
+                            var attachment = snapshotAttachments[i];
+                            var block = attachment.SourceBlock;
+                            if (block is null && attachment.MessageSeq > 0)
+                            {
+                                cache ??= new Dictionary<long, ChatMessage>();
+                                if (!cache.TryGetValue(attachment.MessageSeq, out var message))
+                                {
+                                    var stored = await restoreBackend.ReadMessageAsync(sessionId, attachment.MessageSeq).ConfigureAwait(false);
+                                    if (stored is not null)
+                                    {
+                                        message = stored.Message;
+                                        cache[attachment.MessageSeq] = message;
+                                    }
+                                }
+
+                                block = FindAttachmentBlock(message, attachment.BlockIndex, attachment.ToolCallId);
+                            }
+
+                            if (block is null)
+                            {
+                                continue;
+                            }
+
+                            blocks.Add(block);
+                            if (attachment.IsImage && block is ImageBlock imageBlock)
+                            {
+                                CushtyUI.Imaging.ImageSource? thumb = null;
+                                try
+                                {
+                                    if (!string.IsNullOrEmpty(attachment.LocalPath) && File.Exists(attachment.LocalPath))
+                                    {
+                                        thumb = CushtyUI.Imaging.ImageSource.Load(attachment.LocalPath);
+                                    }
+                                    else if (!string.IsNullOrEmpty(imageBlock.Data))
+                                    {
+                                        thumb = CushtyUI.Imaging.ImageSource.FromEncoded(Convert.FromBase64String(imageBlock.Data));
+                                    }
+                                }
+                                catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException or ArgumentException)
+                                {
+                                    thumb = null;
+                                }
+
+                                imageViews.Add(new ForgeComposerAttachment(
+                                    attachment.Id,
+                                    attachment.Name,
+                                    Loc.Instance["session.attachments.kind.image"],
+                                    ForgeIcons.Image,
+                                    IsImage: true,
+                                    Thumbnail: thumb,
+                                    Caption: attachment.MetaText,
+                                    Tooltip: attachment.Name,
+                                    Block: block,
+                                    MediaType: attachment.MediaType));
+                            }
+                        }
+
+                        EnqueueUiUpdate(() =>
+                        {
+                            if (!string.Equals(_activeLiveSession?.Id, sessionId, StringComparison.Ordinal)
+                                || !string.Equals(_composerEditor.Value, expectedText, StringComparison.Ordinal))
+                            {
+                                DisposeAttachmentThumbnails(imageViews);
+                                return;
+                            }
+
+                            var wasRestoring = _composerRestoringDraft;
+                            _composerRestoringDraft = true;
+                            try
+                            {
+                                RestoreComposerAttachments(blocks, imageViews);
+                            }
+                            finally
+                            {
+                                _composerRestoringDraft = wasRestoring;
+                            }
+                        });
+                    });
+                }
+                else
+                {
+                    var blocks = new List<ContentBlock>(attachments.Count);
+                    var imageViews = new List<ForgeComposerAttachment>(attachments.Count);
+                    for (var i = 0; i < attachments.Count; i++)
+                    {
+                        var attachment = attachments[i];
+                        if (attachment.SourceBlock is not { } block)
+                        {
+                            continue;
+                        }
+
+                        blocks.Add(block);
+                        if (attachment.IsImage)
+                        {
+                            imageViews.Add(new ForgeComposerAttachment(
+                                attachment.Id,
+                                attachment.Name,
+                                Loc.Instance["session.attachments.kind.image"],
+                                ForgeIcons.Image,
+                                IsImage: true,
+                                Thumbnail: attachment.CreateThumbnailCopy(),
+                                Caption: attachment.MetaText,
+                                Tooltip: attachment.Name,
+                                Block: block,
+                                MediaType: attachment.MediaType));
+                        }
+                    }
+
+                    RestoreComposerAttachments(blocks, imageViews);
+                }
             }
 
             if (item.MentionBlocks is { Count: > 0 } mentions && !string.IsNullOrEmpty(item.Text))
@@ -5738,6 +5967,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         if (!string.IsNullOrEmpty(session.ParentSessionId))
         {
             _statusMessage = Loc.Instance["session.message.revertSubagentUnsupported"];
+            return;
+        }
+
+        // A rewind restores files and the transcript under the session's whole work: a sub-agent still running (a review
+        // reading the worktree, say) has to be stopped by its own stop button first - this flow never stops one on its own.
+        if (_backend.HasLiveSubAgents(session.Id) || HasRunningSubAgents(_liveSubAgentList, session.Id))
+        {
+            _statusMessage = Loc.Instance["session.message.revertSubagentRunning"];
             return;
         }
 
@@ -5928,7 +6165,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         backend.CancelActiveTurn(sessionId);
-        backend.StopBackgroundChildren(sessionId, Loc.Instance["settings.mcp.row.stopped"]);
         var jobs = backend.LoadBackgroundJobSnapshots(sessionId);
         for (var i = 0; i < jobs.Count; i++)
         {
@@ -6157,6 +6393,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         _composerRestoringDraft = true;
         try
         {
+            DisposeAttachmentThumbnails(_attachments);
             _attachments.Clear();
             _attachmentError = null;
             RefreshComposerAttachmentGate();
@@ -7038,10 +7275,196 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
     }
 
+    private bool HasPendingQuestionBindingForSubAgent(ForgeLiveSubAgent sub)
+    {
+        for (var i = 0; i < _questionBindings.Count; i++)
+        {
+            var binding = _questionBindings[i];
+            if (ReferenceEquals(binding.Owner, sub) && binding.Prompt.State == ForgeQuestionState.Pending)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static void DisposeAttachmentThumbnails(IReadOnlyList<ForgeComposerAttachment> attachments)
+    {
+        for (var i = 0; i < attachments.Count; i++)
+        {
+            attachments[i].Thumbnail?.Dispose();
+        }
+    }
+
+    private void RequestReloadAttachmentImage(ForgeMessageAttachment attachment)
+    {
+        if (!attachment.NeedsImageReload || attachment.ImageReloadInFlight)
+        {
+            return;
+        }
+
+        var backend = _backend;
+        var sessionId = _activeLiveSession?.Id;
+        if (backend is null || string.IsNullOrEmpty(sessionId))
+        {
+            return;
+        }
+
+        attachment.ImageReloadInFlight = true;
+        var seq = attachment.MessageSeq;
+        var blockIndex = attachment.BlockIndex;
+        var callId = attachment.ToolCallId;
+        var loadGen = Interlocked.Read(ref _sessionLoadGeneration);
+        _ = Task.Run(async () =>
+        {
+            CushtyUI.Imaging.ImageSource? decoded = null;
+            try
+            {
+                var stored = await backend.ReadMessageAsync(sessionId, seq).ConfigureAwait(false);
+                var imageBlock = FindImageBlock(stored?.Message, blockIndex, callId);
+                if (imageBlock is not null && !string.IsNullOrEmpty(imageBlock.Data))
+                {
+                    decoded = CushtyUI.Imaging.ImageSource.FromEncoded(Convert.FromBase64String(imageBlock.Data));
+                }
+            }
+            catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                ForgeLog.Warn("transcript.attachment", $"无法重新加载图片附件 '{attachment.Name}': {ex.Message}", ex);
+                decoded?.Dispose();
+                decoded = null;
+            }
+
+            EnqueueUiUpdate(() =>
+            {
+                attachment.ImageReloadInFlight = false;
+                if (loadGen != Interlocked.Read(ref _sessionLoadGeneration)
+                    || !string.Equals(_activeLiveSession?.Id, sessionId, StringComparison.Ordinal))
+                {
+                    decoded?.Dispose();
+                    return;
+                }
+
+                attachment.SetLoadedImage(decoded);
+                Invalidate();
+            });
+        });
+    }
+
+    private static ContentBlock? FindAttachmentBlock(ChatMessage? message, int blockIndex, string? toolCallId)
+    {
+        if (message is null || blockIndex < 0)
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrEmpty(toolCallId))
+        {
+            for (var i = 0; i < message.Content.Count; i++)
+            {
+                if (message.Content[i] is ToolResultBlock tr && string.Equals(tr.CallId, toolCallId, StringComparison.Ordinal))
+                {
+                    return blockIndex < tr.Blocks.Count ? tr.Blocks[blockIndex] : null;
+                }
+            }
+
+            return null;
+        }
+
+        return blockIndex < message.Content.Count ? message.Content[blockIndex] : null;
+    }
+
+    private static async Task<List<ContentBlock>> LoadAttachmentBlocksAsync(
+        ForgeBackendService backend,
+        string sessionId,
+        IReadOnlyList<ForgeMessageAttachment> attachments)
+    {
+        var blocks = new List<ContentBlock>(attachments.Count);
+        Dictionary<long, ChatMessage>? cache = null;
+        for (var i = 0; i < attachments.Count; i++)
+        {
+            var attachment = attachments[i];
+            var block = attachment.SourceBlock;
+            if (block is null && attachment.MessageSeq > 0)
+            {
+                cache ??= new Dictionary<long, ChatMessage>();
+                if (!cache.TryGetValue(attachment.MessageSeq, out var message))
+                {
+                    var stored = await backend.ReadMessageAsync(sessionId, attachment.MessageSeq).ConfigureAwait(false);
+                    if (stored is not null)
+                    {
+                        message = stored.Message;
+                        cache[attachment.MessageSeq] = message;
+                    }
+                }
+
+                block = FindAttachmentBlock(message, attachment.BlockIndex, attachment.ToolCallId);
+            }
+
+            if (block is not null)
+            {
+                blocks.Add(block);
+            }
+        }
+
+        return blocks;
+    }
+
+    private static ImageBlock? FindImageBlock(ChatMessage? message, int blockIndex, string? toolCallId) =>
+        FindAttachmentBlock(message, blockIndex, toolCallId) as ImageBlock;
+
     private void OpenMessageAttachment(ForgeMessageAttachment attachment)
     {
         if (attachment.IsImage)
         {
+            if (string.IsNullOrEmpty(attachment.LocalPath) && string.IsNullOrEmpty(attachment.Base64Data) && attachment.MessageSeq > 0)
+            {
+                var backend = _backend;
+                var sessionId = _activeLiveSession?.Id;
+                if (backend is null || string.IsNullOrEmpty(sessionId))
+                {
+                    _statusMessage = Loc.Instance.Format("session.attachment.imageOpenFailed", attachment.Name);
+                    return;
+                }
+
+                _ = Task.Run(async () =>
+                {
+                    CushtyUI.Imaging.ImageSource? loaded = null;
+                    string? error = null;
+                    try
+                    {
+                        var stored = await backend.ReadMessageAsync(sessionId, attachment.MessageSeq).ConfigureAwait(false);
+                        var imageBlock = FindImageBlock(stored?.Message, attachment.BlockIndex, attachment.ToolCallId);
+                        if (imageBlock is not null && !string.IsNullOrEmpty(imageBlock.Data))
+                        {
+                            loaded = CushtyUI.Imaging.ImageSource.FromEncoded(Convert.FromBase64String(imageBlock.Data));
+                        }
+                    }
+                    catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+                    {
+                        error = ex.Message;
+                        loaded?.Dispose();
+                        loaded = null;
+                    }
+
+                    EnqueueUiUpdate(() =>
+                    {
+                        if (loaded is not null)
+                        {
+                            _composerImagePreview?.Dispose();
+                            _composerImagePreview = loaded;
+                            _composerImagePreviewCaption = attachment.Name;
+                            _isComposerImagePreviewOpen = true;
+                        }
+                        else
+                        {
+                            _statusMessage = Loc.Instance.Format("session.attachment.imageOpenFailed", error ?? attachment.Name);
+                        }
+                    });
+                });
+                return;
+            }
+
             try
             {
                 CushtyUI.Imaging.ImageSource? source = null;
@@ -7077,19 +7500,34 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         var workspace = _activeLiveSession?.WorkspacePath ?? _backend?.Paths.WorkspaceDirectory ?? string.Empty;
         var block = attachment.SourceBlock;
         var localPath = attachment.LocalPath;
-        _ = Task.Run(() =>
+        var backendForFile = _backend;
+        var sessionIdForFile = _activeLiveSession?.Id;
+        var seqForFile = attachment.MessageSeq;
+        var blockIndexForFile = attachment.BlockIndex;
+        var callIdForFile = attachment.ToolCallId;
+        _ = Task.Run(async () =>
         {
             string? path = null;
             string? error = null;
+            var resolvedBlock = block;
             try
             {
                 if (!string.IsNullOrEmpty(localPath) && File.Exists(localPath))
                 {
                     path = localPath;
                 }
-                else if (block is not null)
+                else
                 {
-                    path = ForgeAttachmentFiles.TryMaterialize(block, workspace);
+                    if (resolvedBlock is null && seqForFile > 0 && backendForFile is not null && !string.IsNullOrEmpty(sessionIdForFile))
+                    {
+                        var stored = await backendForFile.ReadMessageAsync(sessionIdForFile, seqForFile).ConfigureAwait(false);
+                        resolvedBlock = FindAttachmentBlock(stored?.Message, blockIndexForFile, callIdForFile);
+                    }
+
+                    if (resolvedBlock is not null)
+                    {
+                        path = ForgeAttachmentFiles.TryMaterialize(resolvedBlock, workspace);
+                    }
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
@@ -7106,7 +7544,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     return;
                 }
 
-                if (block is TextBlock || ForgeAttachmentRules.KindFromExtension(path) == ForgeAttachmentKind.Text)
+                if (resolvedBlock is TextBlock || ForgeAttachmentRules.KindFromExtension(path) == ForgeAttachmentKind.Text)
                 {
                     OpenCodeFileTab(path, attachment.Name);
                     return;

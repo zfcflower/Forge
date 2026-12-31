@@ -220,16 +220,19 @@ internal sealed class ForgeStepCommitter : IStepCommitter
             }
 
             IReadOnlyList<GitStatusEntry> changes;
+            IReadOnlyList<string> landed;
             if (scope.Kind == SessionCommitScopeKind.Own)
             {
                 changes = await git.GetStatusAsync(directory, scope.Paths ?? [], ct).ConfigureAwait(false);
                 var commitPaths = GitCli.CommitPathsOf(changes);
                 paths.AddRange(commitPaths.Paths);
                 alsoCommitted.AddRange(commitPaths.AlsoCommitted);
+                landed = [.. paths, .. alsoCommitted];
             }
             else
             {
                 changes = await git.GetStatusAsync(directory, includeUntracked: true, ct).ConfigureAwait(false);
+                landed = [.. changes.Select(static change => change.Path)];
             }
 
             if (changes.Count == 0)
@@ -276,13 +279,13 @@ internal sealed class ForgeStepCommitter : IStepCommitter
 
                 // The commit exists from here on: record it even though the caller's turn is cancelled.
                 await PersistAsync(item.Id, head, null, CancellationToken.None).ConfigureAwait(false);
-                await ReleaseCommittedClaimsAsync(directory, paths, alsoCommitted).ConfigureAwait(false);
+                await ReleaseCommittedClaimsAsync(directory, landed).ConfigureAwait(false);
                 return new StepCommitResult(StepCommitOutcome.Committed, head, CommittedMessage(item, head, null));
             }
 
             // The commit exists from here on: record it even if the caller's turn is cancelled a moment later.
             await PersistAsync(item.Id, commit.Id, null, CancellationToken.None).ConfigureAwait(false);
-            await ReleaseCommittedClaimsAsync(directory, paths, alsoCommitted).ConfigureAwait(false);
+            await ReleaseCommittedClaimsAsync(directory, landed).ConfigureAwait(false);
             return new StepCommitResult(StepCommitOutcome.Committed, commit.Id, CommittedMessage(item, commit.Id, FirstLine(commit.Subject)));
         }
         catch (GitException exception)
@@ -311,17 +314,16 @@ internal sealed class ForgeStepCommitter : IStepCommitter
     /// Drops the write journal's claims over the paths this commit landed: a committed path must not veto a later step
     /// commit of a session that edits it again. A journal that cannot be written costs attribution, never the commit.
     /// </summary>
-    private async Task ReleaseCommittedClaimsAsync(string directory, List<string> paths, List<string> alsoCommitted)
+    private async Task ReleaseCommittedClaimsAsync(string directory, IReadOnlyList<string> landed)
     {
-        if (paths.Count == 0 && alsoCommitted.Count == 0)
+        if (landed.Count == 0)
         {
             return;
         }
 
         try
         {
-            await checkpoints.ReleaseWrittenPathsAsync(directory, [.. paths, .. alsoCommitted], CancellationToken.None)
-                .ConfigureAwait(false);
+            await checkpoints.ReleaseWrittenPathsAsync(directory, landed, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {

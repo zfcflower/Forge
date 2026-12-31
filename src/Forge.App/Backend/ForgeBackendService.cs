@@ -164,6 +164,9 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
     private readonly Lock _modelCatalogLock = new();
     private readonly Dictionary<ModelCatalogKey, ModelMetadata> _resolvedModelMetadata = [];
     private DateTime _modelCatalogWriteTimeUtc = DateTime.MinValue;
+    private ModelCatalogSnapshot? _modelCatalogSnapshot;
+    private ModelCatalogView? _modelCatalogView;
+    private bool _modelCatalogLoaded;
     private readonly GitCli _git;
     private readonly ForgeSessionCommitScopeSource _commitScopes;
     private readonly ForgeStepCommitter _stepCommitter;
@@ -501,7 +504,21 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         }
         finally
         {
-            _pendingDeliveries.AddOrUpdate(sessionId, 0, static (_, count) => count - 1);
+            while (_pendingDeliveries.TryGetValue(sessionId, out var count))
+            {
+                if (count <= 1)
+                {
+                    if (_pendingDeliveries.TryRemove(new KeyValuePair<string, int>(sessionId, count)))
+                    {
+                        break;
+                    }
+                }
+                else if (_pendingDeliveries.TryUpdate(sessionId, count - 1, count))
+                {
+                    break;
+                }
+            }
+
             SessionLiveWorkSettled?.Invoke(sessionId);
             RetryPendingHostRelease(sessionId);
         }
@@ -661,7 +678,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                 continue;
             }
 
-            _hostRestoreTasks.TryRemove(host, out _);
+            ReleaseHostSurface(sessionId, host);
             host.Dispose();
             _hostModels.TryRemove(key, out _);
             if (_hostBySession.TryGetValue(sessionId, out var current) && ReferenceEquals(current, host))
@@ -670,9 +687,71 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                 _rootBySession.TryRemove(sessionId, out _);
             }
         }
-
-        _hostRestoreTasks.Clear();
     }
+
+    public void TrimIdleHosts(string? activeSessionId)
+    {
+        foreach (var pair in _hostBySession)
+        {
+            var sessionId = pair.Key;
+            var host = pair.Value;
+            if (!IsSessionOpenInUi(sessionId) && !HasLiveWork(sessionId))
+            {
+                DisposeSessionHosts(sessionId);
+            }
+            else
+            {
+                var keep = string.Equals(sessionId, activeSessionId, StringComparison.Ordinal) ? 1 : 0;
+                host.TrimIdleSubAgents(keepPerSession: keep);
+            }
+        }
+    }
+
+    private AgentHost GetOrCreateSessionHost(
+        string sessionId,
+        string hostKey,
+        ForgeConfiguredModel model,
+        string workspaceDir,
+        bool gitEnabled)
+    {
+        _hostModels[hostKey] = model;
+        var host = _hostByKey.GetOrAdd(hostKey, _ => BuildAgentHost(hostKey, model, workspaceDir, sessionId, gitEnabled));
+        var prefix = sessionId + "|";
+        foreach (var key in _hostByKey.Keys)
+        {
+            if (string.Equals(key, hostKey, StringComparison.Ordinal) || !key.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (_hostByKey.TryGetValue(key, out var other)
+                && !ReferenceEquals(other, host)
+                && !other.HasLiveSubAgents
+                && _hostByKey.TryRemove(key, out var removed))
+            {
+                ReleaseHostSurface(sessionId, removed);
+                removed.Dispose();
+                _hostModels.TryRemove(key, out _);
+            }
+        }
+
+        if (_hostBySession.TryGetValue(sessionId, out var previous)
+            && !ReferenceEquals(previous, host)
+            && !previous.HasLiveSubAgents)
+        {
+            ReleaseHostSurface(sessionId, previous);
+            previous.Dispose();
+        }
+
+        return host;
+    }
+
+    private static bool SameRootDefinition(AgentDefinition a, AgentDefinition b) =>
+        string.Equals(a.Name, b.Name, StringComparison.Ordinal)
+        && string.Equals(a.Description, b.Description, StringComparison.Ordinal)
+        && string.Equals(a.Prompt, b.Prompt, StringComparison.Ordinal)
+        && Equals(a.Model, b.Model)
+        && Equals(a.Permissions, b.Permissions);
 
     /// <summary>The session a host cache key belongs to (the key is <c>session|provider|model|workspace</c>).</summary>
     private static string SessionOfHostKey(string hostKey)
@@ -702,25 +781,15 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             model.ProviderId ?? string.Empty,
             model.ProviderLabel ?? string.Empty,
             model.ModelId);
-        var catalogPath = Path.Combine(_paths.UserDataDirectory, "model-catalog.json");
-        var writeTime = File.Exists(catalogPath) ? File.GetLastWriteTimeUtc(catalogPath) : DateTime.MinValue;
-
+        var (writeTime, snapshot, view) = GetCachedModelCatalog();
         lock (_modelCatalogLock)
         {
-            if (writeTime != _modelCatalogWriteTimeUtc)
-            {
-                _resolvedModelMetadata.Clear();
-                _modelCatalogWriteTimeUtc = writeTime;
-            }
-
-            if (_resolvedModelMetadata.TryGetValue(key, out var cached))
+            if (writeTime == _modelCatalogWriteTimeUtc && _resolvedModelMetadata.TryGetValue(key, out var cached))
             {
                 return cached;
             }
         }
 
-        var snapshot = writeTime != DateTime.MinValue ? LoadModelCatalog(_paths.UserDataDirectory) : null;
-        var view = snapshot is not null ? ModelCatalogView.Create(snapshot) : null;
         var resolved = ModelMetadataResolver.Resolve(
             model.ModelId,
             view is not null ? view.Lookup(null, model.ProviderId, model.ProviderLabel, model.ModelId) : ModelMetadata.Unknown,
@@ -777,13 +846,13 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             return known;
         }
 
-        var snapshot = LoadModelCatalog(_paths.UserDataDirectory);
-        if (snapshot is null)
+        var (_, _, view) = GetCachedModelCatalog();
+        if (view is null)
         {
             return known;
         }
 
-        var catalogSteps = ModelCatalogView.Create(snapshot).ReasoningStepsFor(null, providerId, providerLabel, modelId);
+        var catalogSteps = view.ReasoningStepsFor(null, providerId, providerLabel, modelId);
         return catalogSteps is { Count: > 0 } ? catalogSteps : known;
     }
 
@@ -1009,6 +1078,35 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             lastContextTokens,
             callsByName,
             maxMetricLastSeq);
+    }
+
+    private (DateTime WriteTimeUtc, ModelCatalogSnapshot? Snapshot, ModelCatalogView? View) GetCachedModelCatalog()
+    {
+        var path = Path.Combine(_paths.UserDataDirectory, "model-catalog.json");
+        var writeTime = File.Exists(path) ? File.GetLastWriteTimeUtc(path) : DateTime.MinValue;
+        lock (_modelCatalogLock)
+        {
+            if (_modelCatalogLoaded && writeTime == _modelCatalogWriteTimeUtc)
+            {
+                return (_modelCatalogWriteTimeUtc, _modelCatalogSnapshot, _modelCatalogView);
+            }
+        }
+
+        var snapshot = writeTime != DateTime.MinValue ? LoadModelCatalog(_paths.UserDataDirectory) : null;
+        var view = snapshot is not null ? ModelCatalogView.Create(snapshot) : null;
+        lock (_modelCatalogLock)
+        {
+            if (writeTime != _modelCatalogWriteTimeUtc)
+            {
+                _resolvedModelMetadata.Clear();
+            }
+
+            _modelCatalogWriteTimeUtc = writeTime;
+            _modelCatalogSnapshot = snapshot;
+            _modelCatalogView = view;
+            _modelCatalogLoaded = true;
+            return (writeTime, snapshot, view);
+        }
     }
 
     private static ModelCatalogSnapshot? LoadModelCatalog(string userDataDirectory)
@@ -1535,14 +1633,13 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             return ([], null);
         }
 
-        var list = await _sessions.GetCompactionsAsync(sessionId, fromSeq, toSeq, ct).ConfigureAwait(false);
+        var list = await _sessions.GetCompactionSummariesAsync(sessionId, fromSeq, toSeq, ct).ConfigureAwait(false);
         long? latestSeq = null;
         for (var i = 0; i < list.Count; i++)
         {
             if (list[i].Status == CompactionStatus.Completed)
             {
-                var latest = await _sessions.GetLatestCompletedCompactionAsync(sessionId, ct).ConfigureAwait(false);
-                latestSeq = latest?.Seq;
+                latestSeq = await _sessions.GetLatestCompletedCompactionSeqAsync(sessionId, ct).ConfigureAwait(false);
                 break;
             }
         }
@@ -1550,8 +1647,27 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         return (list, latestSeq);
     }
 
-    public Task<long> AppendMessageAsync(string sessionId, ChatMessage message, string? modelKey = null, CancellationToken ct = default) =>
-        _sessions.AppendAsync(sessionId, message, usage: null, ct, modelKey);
+    public async Task<StoredMessage?> ReadMessageAsync(string sessionId, long seq, CancellationToken ct = default)
+    {
+        if (string.IsNullOrEmpty(sessionId) || seq <= 0)
+        {
+            return null;
+        }
+
+        await foreach (var message in _sessions.ReadAsync(sessionId, seq, seq, ct).ConfigureAwait(false))
+        {
+            return message;
+        }
+
+        return null;
+    }
+
+    public async Task<long> AppendMessageAsync(string sessionId, ChatMessage message, string? modelKey = null, CancellationToken ct = default)
+    {
+        var seq = await _sessions.AppendAsync(sessionId, message, usage: null, ct, modelKey).ConfigureAwait(false);
+        _rootBySession.TryRemove(sessionId, out _);
+        return seq;
+    }
 
     /// <summary>
     /// Reads one backward page of a session (messages, metrics, compactions, and the newest completed boundary) with
@@ -1602,14 +1718,13 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
 
         var compactions = page.Messages.Count == 0
             ? (IReadOnlyList<CompactionRecord>)[]
-            : await _sessions.GetCompactionsAsync(sessionId, page.Messages[0].Seq, beforeSeq, ct).ConfigureAwait(false);
+            : await _sessions.GetCompactionSummariesAsync(sessionId, page.Messages[0].Seq, beforeSeq, ct).ConfigureAwait(false);
         long? latestCompleted = null;
         for (var i = 0; i < compactions.Count; i++)
         {
             if (compactions[i].Status == CompactionStatus.Completed)
             {
-                var latest = await _sessions.GetLatestCompletedCompactionAsync(sessionId, ct).ConfigureAwait(false);
-                latestCompleted = latest?.Seq;
+                latestCompleted = await _sessions.GetLatestCompletedCompactionSeqAsync(sessionId, ct).ConfigureAwait(false);
                 break;
             }
         }
@@ -2037,8 +2152,16 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         return await _sessionReverts.UndoAsync(current.Id, ct).ConfigureAwait(false);
     }
 
-    public Task<bool> DeleteSessionTailAsync(string sessionId, long fromSeq, int fromTurn, CancellationToken ct = default) =>
-        _sessions.DeleteTurnAsync(sessionId, fromSeq, fromTurn, ct);
+    public async Task<bool> DeleteSessionTailAsync(string sessionId, long fromSeq, int fromTurn, CancellationToken ct = default)
+    {
+        var deleted = await _sessions.DeleteTurnAsync(sessionId, fromSeq, fromTurn, ct).ConfigureAwait(false);
+        if (deleted)
+        {
+            _rootBySession.TryRemove(sessionId, out _);
+        }
+
+        return deleted;
+    }
 
     public Task<IReadOnlyList<TodoItem>> LoadTodosAsync(string sessionId, CancellationToken ct = default) =>
         _todos.ListAsync(sessionId, ct);
@@ -4243,20 +4366,24 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             checkpointTurn = await TryBeginTurnCheckpointAsync(session.Id, workspaceDir).ConfigureAwait(false);
             var hostKey = session.Id + "|" + model.ProviderId + "|" + model.ModelId + "|" + workspaceDir;
             var gitEnabled = !await IsGeneralWorkspaceAsync(workspaceDir, turnCts.Token).ConfigureAwait(false);
-            _hostModels[hostKey] = model;
             await WaitForPluginCatalogAsync(turnCts.Token).ConfigureAwait(false);
             AgentHost host;
             try
             {
-                host = _hostByKey.GetOrAdd(hostKey, _ => BuildAgentHost(hostKey, model, workspaceDir, session.Id, gitEnabled));
+                host = GetOrCreateSessionHost(session.Id, hostKey, model, workspaceDir, gitEnabled);
             }
             catch
             {
-                replacedHost?.Dispose();
+                if (replacedHost is not null)
+                {
+                    ReleaseHostSurface(session.Id, replacedHost);
+                    replacedHost.Dispose();
+                }
+
                 throw;
             }
 
-            CompletePromptReload(replacedHost, host);
+            CompletePromptReload(session.Id, replacedHost, host);
             _hostBySession[session.Id] = host;
             var surface = SurfaceOf(host);
             var worktreeKey = OccupancyKey.Compute(session.WorktreePath, session.WorkspacePath);
@@ -4274,13 +4401,30 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                 Thinking: effort,
                 ProviderId: model.ProviderId);
             var definition = ResolveTurnRootDefinition(session, workspaceDir, modelSettings, model, rootDefinition, surface?.Skills);
-            var root = await host.ResumeRootAsync(
-                session.Id,
-                workspaceDir,
-                turnCts.Token,
-                definition).ConfigureAwait(false);
-            _rootBySession[session.Id] = root;
-            WorktreeActivity.SeedFromHistory(session.Id, root.History);
+            AgentInstance root;
+            if (_rootBySession.TryGetValue(session.Id, out var existingRoot)
+                && host.IsRootReusable(existingRoot)
+                && string.Equals(existingRoot.WorkingDirectory, Path.GetFullPath(workspaceDir), StringComparison.Ordinal)
+                && SameRootDefinition(existingRoot.Definition, definition)
+                && existingRoot.LastPersistedSeq == await _sessions.GetLastSeqAsync(session.Id, turnCts.Token).ConfigureAwait(false))
+            {
+                root = existingRoot;
+            }
+            else
+            {
+                root = await host.ResumeRootAsync(
+                    session.Id,
+                    workspaceDir,
+                    turnCts.Token,
+                    definition).ConfigureAwait(false);
+                _rootBySession[session.Id] = root;
+            }
+
+            if (!WorktreeActivity.IsSeeded(session.Id))
+            {
+                WorktreeActivity.SeedFromHistory(session.Id, root.History);
+            }
+
             root.ReceiptTurn = receiptTurn;
 
             var turnStartedAt = DateTimeOffset.UtcNow;
@@ -4469,6 +4613,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         ArgumentException.ThrowIfNullOrWhiteSpace(task);
         ArgumentNullException.ThrowIfNull(onEvent);
         EnterResourceBusy(_scoutSpawnsBySession, session.Id);
+        AgentHost? scoutHost = null;
         try
         {
             model = await ResolveTurnModelAsync(model, externalCt).ConfigureAwait(false);
@@ -4478,19 +4623,24 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             var replacedHost = ApplyPendingPromptReload(session.Id);
             var hostKey = session.Id + "|" + model.ProviderId + "|" + model.ModelId + "|" + workspaceDir;
             var gitEnabled = !await IsGeneralWorkspaceAsync(workspaceDir, externalCt).ConfigureAwait(false);
-            _hostModels[hostKey] = model;
             AgentHost host;
             try
             {
-                host = _hostByKey.GetOrAdd(hostKey, _ => BuildAgentHost(hostKey, model, workspaceDir, session.Id, gitEnabled));
+                host = GetOrCreateSessionHost(session.Id, hostKey, model, workspaceDir, gitEnabled);
             }
             catch
             {
-                replacedHost?.Dispose();
+                if (replacedHost is not null)
+                {
+                    ReleaseHostSurface(session.Id, replacedHost);
+                    replacedHost.Dispose();
+                }
+
                 throw;
             }
 
-            CompletePromptReload(replacedHost, host);
+            scoutHost = host;
+            CompletePromptReload(session.Id, replacedHost, host);
             _hostBySession[session.Id] = host;
             var surface = SurfaceOf(host);
             if (surface is not null)
@@ -4511,7 +4661,10 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                 var definition = ResolveTurnRootDefinition(session, workspaceDir, modelSettings, model, null, surface?.Skills);
                 root = await host.ResumeRootAsync(session.Id, workspaceDir, externalCt, definition).ConfigureAwait(false);
                 _rootBySession[session.Id] = root;
-                WorktreeActivity.SeedFromHistory(session.Id, root.History);
+                if (!WorktreeActivity.IsSeeded(session.Id))
+                {
+                    WorktreeActivity.SeedFromHistory(session.Id, root.History);
+                }
             }
 
             return await host.SpawnChildAsync(
@@ -4540,6 +4693,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         }
         finally
         {
+            scoutHost?.TrimIdleSubAgents(keepPerSession: scoutHost.Options.SubAgentIdleLimit);
             ExitResourceBusy(_scoutSpawnsBySession, session.Id);
         }
     }
@@ -4612,7 +4766,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             ScratchDirectory = WorkspaceLayout.SessionScratchPath(workDir, session.Id),
         };
         var result = await shell.RunUserCommandAsync(command, context, ct).ConfigureAwait(false);
-        await _sessions.AppendAsync(session.Id, ChatMessage.Shell(command, result.Content), null, ct).ConfigureAwait(false);
+        await AppendSessionMessageAsync(session.Id, ChatMessage.Shell(command, result.Content), ct).ConfigureAwait(false);
         return (result.Content, result.IsError);
     }
 
@@ -4681,24 +4835,24 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             var workspaceDir = ResolveSessionWorkingDirectory(session);
             var replacedHost = ApplyPendingPromptReload(session.Id);
             var hostKey = session.Id + "|" + model.ProviderId + "|" + model.ModelId + "|" + workspaceDir;
-            _hostModels[hostKey] = model;
-            if (!_hostByKey.TryGetValue(hostKey, out var host))
+            AgentHost host;
+            try
             {
-                try
+                var gitEnabled = !await IsGeneralWorkspaceAsync(workspaceDir, ct).ConfigureAwait(false);
+                host = GetOrCreateSessionHost(session.Id, hostKey, model, workspaceDir, gitEnabled);
+            }
+            catch
+            {
+                if (replacedHost is not null)
                 {
-                    var gitEnabled = !await IsGeneralWorkspaceAsync(workspaceDir, ct).ConfigureAwait(false);
-                    host = BuildAgentHost(hostKey, model, workspaceDir, session.Id, gitEnabled);
-                }
-                catch
-                {
-                    replacedHost?.Dispose();
-                    throw;
+                    ReleaseHostSurface(session.Id, replacedHost);
+                    replacedHost.Dispose();
                 }
 
-                _hostByKey[hostKey] = host;
+                throw;
             }
 
-            CompletePromptReload(replacedHost, host);
+            CompletePromptReload(session.Id, replacedHost, host);
             _hostBySession[session.Id] = host;
             var surface = SurfaceOf(host);
             if (surface is not null)
@@ -4714,7 +4868,10 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                 var definition = ResolveTurnRootDefinition(session, workspaceDir, modelSettings, model, rootDefinition, surface?.Skills);
                 root = await host.ResumeRootAsync(session.Id, workspaceDir, ct, definition).ConfigureAwait(false);
                 _rootBySession[session.Id] = root;
-                WorktreeActivity.SeedFromHistory(session.Id, root.History);
+                if (!WorktreeActivity.IsSeeded(session.Id))
+                {
+                    WorktreeActivity.SeedFromHistory(session.Id, root.History);
+                }
             }
 
             return await host.CompactAsync(root, new ActionEventSink(onEvent), ct).ConfigureAwait(false);
@@ -5194,17 +5351,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
 
         CancelActiveTurn();
         _runtime.DisposeAutomationRuntime();
-        foreach (var host in _hostByKey.Values)
-        {
-            // A child that outlived its turn is still running: close it before the stores it writes to go away.
-            host.CloseBackgroundChildren("the app is closing");
-            host.Dispose();
-        }
-
-        _hostByKey.Clear();
-        _hostModels.Clear();
-        _hostBySession.Clear();
-        _rootBySession.Clear();
+        DisposeAllRegisteredHosts();
         DisposePromptWatchers();
         _backgroundJobTracker.Dispose();
         _titleLifetime.Cancel();
@@ -5244,6 +5391,36 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         _titleLifetime.Dispose();
         _runtime.McpChanged -= OnRuntimeMcpChanged;
         _runtime.Dispose();
+    }
+
+    private void DisposeAllRegisteredHosts()
+    {
+        var seen = new HashSet<AgentHost>(ReferenceEqualityComparer.Instance);
+        foreach (var pair in _hostByKey)
+        {
+            var sessionId = SessionOfHostKey(pair.Key);
+            if (seen.Add(pair.Value))
+            {
+                ReleaseHostSurface(sessionId, pair.Value);
+                pair.Value.CloseBackgroundChildren("the app is closing");
+                pair.Value.Dispose();
+            }
+        }
+
+        foreach (var pair in _hostBySession)
+        {
+            if (seen.Add(pair.Value))
+            {
+                ReleaseHostSurface(pair.Key, pair.Value);
+                pair.Value.CloseBackgroundChildren("the app is closing");
+                pair.Value.Dispose();
+            }
+        }
+
+        _hostByKey.Clear();
+        _hostModels.Clear();
+        _hostBySession.Clear();
+        _rootBySession.Clear();
     }
 
     private async ValueTask DisposeHostServicesAsync()
@@ -5288,11 +5465,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
 
         CancelActiveTurn();
         _runtime.DisposeAutomationRuntime();
-        foreach (var host in _hostByKey.Values)
-        {
-            host.CloseBackgroundChildren("the app is closing");
-            host.Dispose();
-        }
+        DisposeAllRegisteredHosts();
 
         try
         {

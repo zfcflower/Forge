@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Forge.App.Backend;
 using Forge.App.Models;
+using Forge.App.UI.Controls;
 using Forge.App.Localization;
 using Forge.Core.Storage;
 using Forge.Logging;
@@ -87,6 +88,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
                 _floatingMainTabIds.Remove(tab.Id);
                 _floatingMainTabLines.Remove(tab.Id);
+                RemoveFloatingItemCaches(new ForgeFloatingItem(ForgeFloatingItemKind.MainTab, -1, tab.Id));
                 removed = true;
                 continue;
             }

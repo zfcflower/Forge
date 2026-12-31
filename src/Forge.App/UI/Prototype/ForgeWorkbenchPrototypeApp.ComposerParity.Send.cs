@@ -450,6 +450,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         var taken = new ContentBlock[images.Count + files.Count];
         images.CopyTo(taken, 0);
         files.CopyTo(taken, images.Count);
+        if (!keepThumbnails)
+        {
+            for (var i = 0; i < _attachments.Count; i++)
+            {
+                _attachments[i].Thumbnail?.Dispose();
+            }
+        }
+
         _attachments.Clear();
         _attachmentError = null;
         RefreshComposerAttachmentGate();
@@ -1568,6 +1576,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             if (_sessionUiStates.TryGetValue(pending.SessionId, out var cached) &&
                 ReferenceEquals(cached.PendingRevert, pending))
             {
+                TrimTranscriptItemListForCache(pending.Removed);
                 cached.PendingRevert = null;
             }
 
@@ -1575,6 +1584,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return false;
         }
 
+        TrimTranscriptItemListForCache(pending.Removed);
         _pendingRevert = null;
         SignalSessionIdle(pending.SessionId);
         return true;

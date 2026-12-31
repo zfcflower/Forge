@@ -257,7 +257,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             _previewPaneActive = true;
         }
 
-        FocusCodeEditorIfReady(_previewTabs[index]);
+        var selectedTab = _previewTabs[index];
+        if (selectedTab.Rich is { Kind: RichPreviewKind.Image, Image: null, Loading: false, Error: null })
+        {
+            var ws = _activeLiveSession?.WorkspacePath ?? _backend?.Paths.WorkspaceDirectory ?? string.Empty;
+            StartLoadRichPreviewImage(selectedTab, ws, ++selectedTab.LoadVersion);
+        }
+
+        FocusCodeEditorIfReady(selectedTab);
     }
 
     private void FocusCodeEditorIfReady(PreviewTabState tab)
@@ -700,7 +707,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
             EnqueueUiUpdate(() =>
             {
-                if (tab.LoadVersion != version)
+                if (tab.LoadVersion != version || !_previewTabs.Contains(tab) || !ReferenceEquals(tab.Rich, state))
                 {
                     preview?.Dispose();
                     return;
@@ -708,6 +715,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
                 state.Loading = false;
                 state.Error = error;
+                state.Image?.Dispose();
                 state.Image = preview;
                 state.Caption = FormatPreviewCaption(fullPath, relativePath);
             });
@@ -1162,11 +1170,20 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     changes.ReleaseCachedMediaAndPlans();
                 }
             }
+            else if (tab.Rich is { Image: not null } rich)
+            {
+                tab.LoadVersion++;
+                rich.Image.Dispose();
+                rich.Image = null;
+                rich.Loading = false;
+                rich.Error = null;
+            }
         }
     }
 
     private void DisposePreviewContent(PreviewTabState tab)
     {
+        tab.LoadVersion++;
         if (tab.Rich is { } rich)
         {
             if (ReferenceEquals(_focusedReviewComposer, rich.RegionComposer))

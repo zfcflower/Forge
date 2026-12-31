@@ -1,5 +1,6 @@
 using Forge.Abstractions;
 using Forge.Core.Storage;
+using Forge.Logging;
 using Forge.Workspace;
 
 namespace Forge.App.Backend;
@@ -17,8 +18,9 @@ namespace Forge.App.Backend;
 /// session's too; the sessions' write journals (the paths each session's own tool calls recorded in the same worktree, see
 /// <c>ITurnCheckpointStore.ListWrittenPathsAsync</c>) take those out - a path is kept only when this session's own subtree
 /// recorded it and no other session did. A path two sessions' journals both claim is in neither scope: no step commit and
-/// no <c>git_commit</c> carries it, it stays in the worktree for the user to commit. Committing a path releases the claims
-/// over it (<c>ITurnCheckpointStore.ReleaseWrittenPathsAsync</c>), so only claims over uncommitted work veto. A path nobody
+/// no <c>git_commit</c> carries it, it stays in the worktree for the user to commit. A claim lives only while its path is
+/// uncommitted: committing it - by a step, by <c>git_commit</c> or by the user by hand - releases every claim over it
+/// (<c>ITurnCheckpointStore.ReleaseWrittenPathsAsync</c>). A path nobody
 /// recorded keeps the window attribution.</para>
 /// </summary>
 internal sealed class ForgeSessionCommitScopeSource(
@@ -370,6 +372,29 @@ internal sealed class ForgeSessionCommitScopeSource(
             return [];
         }
 
+        // A claim lives only while its path is uncommitted: once the path is clean in the worktree - landed by a step, by
+        // git_commit or by the user by hand - every session's claim over it goes, so a stale claim can never veto a later
+        // edit of the same path.
+        var dirty = await DirtyPathsAsync(worktree, ct).ConfigureAwait(false);
+        var stale = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var write in writes)
+        {
+            if (!dirty.Contains(write.Path))
+            {
+                stale.Add(write.Path);
+            }
+        }
+
+        if (stale.Count > 0)
+        {
+            await ReleaseClaimsAsync(worktree, stale, ct).ConfigureAwait(false);
+            writes = [.. writes.Where(write => dirty.Contains(write.Path))];
+            if (writes.Count == 0)
+            {
+                return [];
+            }
+        }
+
         var owned = new HashSet<string>(tracked, StringComparer.Ordinal);
         var mine = new HashSet<string>(StringComparer.Ordinal);
         var foreign = new HashSet<string>(StringComparer.Ordinal);
@@ -394,6 +419,32 @@ internal sealed class ForgeSessionCommitScopeSource(
         }
 
         return kept;
+    }
+
+    /// <summary>The worktree's uncommitted paths, untracked included, in the shape the write journal records them.</summary>
+    private async Task<HashSet<string>> DirtyPathsAsync(string worktree, CancellationToken ct)
+    {
+        var changes = await git.GetStatusAsync(worktree, includeUntracked: true, ct).ConfigureAwait(false);
+        var dirty = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var change in changes)
+        {
+            dirty.Add(change.Path);
+        }
+
+        return dirty;
+    }
+
+    /// <summary>Drops claims over committed paths; a journal that cannot be written costs attribution, never the answer.</summary>
+    private async Task ReleaseClaimsAsync(string worktree, IReadOnlyCollection<string> paths, CancellationToken ct)
+    {
+        try
+        {
+            await checkpoints.ReleaseWrittenPathsAsync(worktree, [.. paths], ct).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ForgeLog.Warn("commit", $"the write journal kept its claims over committed paths of {worktree}: {exception.Message}");
+        }
     }
 
     /// <summary>Whether any stored row of the tracked session is completed (has an after-tree).</summary>

@@ -1350,7 +1350,16 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         List<string>? empty = null;
         foreach (var pair in _sidebarAgentStates)
         {
-            if (!HasLiveSidebarAgent(pair.Value) || (_backend?.HasLiveSubAgents(pair.Key) ?? false))
+            var isCachedOrActive = string.Equals(_activeLiveSession?.Id, pair.Key, StringComparison.Ordinal)
+                || _sessionUiStates.ContainsKey(pair.Key);
+            var hasLiveInBackend = _backend?.HasLiveSubAgents(pair.Key) ?? false;
+            if (!isCachedOrActive && !hasLiveInBackend)
+            {
+                (empty ??= []).Add(pair.Key);
+                continue;
+            }
+
+            if (!HasLiveSidebarAgent(pair.Value) || hasLiveInBackend)
             {
                 continue;
             }

@@ -164,7 +164,7 @@ internal sealed partial class ForgeBackendService
         ResolveSummaryModel);
 
     private ForgeModelRuntime CreateModelRuntime() =>
-        new(_paths.SettingsPath, _paths.UserDataDirectory, LoadModelCatalog(_paths.UserDataDirectory));
+        new(_paths.SettingsPath, _paths.UserDataDirectory, GetCachedModelCatalog().Snapshot);
 
     private ForgeConfiguredModel? ResolveSummaryModel(ForgeConfiguredModel sessionModel)
     {
@@ -980,6 +980,18 @@ internal sealed partial class ForgeBackendService
         }
 
         RefreshExternalSurface(host, surface, preferences);
+    }
+
+    private void ReleaseHostSurface(string sessionId, AgentHost host)
+    {
+        if (_hostSurfaces.TryGetValue(host, out var surface))
+        {
+            _toolRouter.Unregister(sessionId, surface);
+            surface.Host = null;
+            _hostSurfaces.Remove(host);
+        }
+
+        _hostRestoreTasks.TryRemove(host, out _);
     }
 
     private ForgeHostSurface? SurfaceOf(AgentHost host) =>

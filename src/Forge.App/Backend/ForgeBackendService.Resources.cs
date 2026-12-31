@@ -634,7 +634,7 @@ internal sealed partial class ForgeBackendService
             : null;
     }
 
-    private void CompletePromptReload(AgentHost? previous, AgentHost current)
+    private void CompletePromptReload(string sessionId, AgentHost? previous, AgentHost current)
     {
         if (previous is null)
         {
@@ -644,6 +644,7 @@ internal sealed partial class ForgeBackendService
         if (!ReferenceEquals(previous, current))
         {
             current.SubAgents.TakeOverFrom(previous.SubAgents);
+            ReleaseHostSurface(sessionId, previous);
             previous.Dispose();
         }
 
@@ -652,7 +653,12 @@ internal sealed partial class ForgeBackendService
 
     private void RemoveSessionHosts(string sessionId)
     {
-        DetachSessionHosts(sessionId)?.Dispose();
+        if (DetachSessionHosts(sessionId) is { } primary)
+        {
+            ReleaseHostSurface(sessionId, primary);
+            primary.Dispose();
+        }
+
         _pendingPromptReload.TryRemove(sessionId, out _);
     }
 
@@ -665,9 +671,9 @@ internal sealed partial class ForgeBackendService
         {
             if (key.StartsWith(prefix, StringComparison.Ordinal) && _hostByKey.TryRemove(key, out var host))
             {
-                _hostRestoreTasks.TryRemove(host, out _);
                 if (!ReferenceEquals(host, primary))
                 {
+                    ReleaseHostSurface(sessionId, host);
                     host.Dispose();
                 }
             }

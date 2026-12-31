@@ -353,7 +353,7 @@ internal sealed partial class ForgeBackendService
         {
             if (key.StartsWith(prefix, StringComparison.Ordinal) && _hostByKey.TryRemove(key, out var host))
             {
-                _hostRestoreTasks.TryRemove(host, out _);
+                ReleaseHostSurface(sessionId, host);
                 host.CloseBackgroundChildren("the session is closing");
                 host.Dispose();
             }
@@ -363,7 +363,7 @@ internal sealed partial class ForgeBackendService
         // here: this is the last reference to it, so the release takes it too.
         if (_hostBySession.TryRemove(sessionId, out var live))
         {
-            _hostRestoreTasks.TryRemove(live, out _);
+            ReleaseHostSurface(sessionId, live);
             live.CloseBackgroundChildren("the session is closing");
             live.Dispose();
         }
@@ -377,7 +377,10 @@ internal sealed partial class ForgeBackendService
         }
 
         ReleaseAcpHandlesForSession(sessionId);
+        PruneSubAgentMetricStates(sessionId);
         _rootBySession.TryRemove(sessionId, out _);
+        _sessionEventCallbacks.TryRemove(sessionId, out _);
+        _pendingDeliveries.TryRemove(new KeyValuePair<string, int>(sessionId, 0));
         StopPromptWatcher(sessionId);
     }
 

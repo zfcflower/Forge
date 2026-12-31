@@ -251,8 +251,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IForgeSettingsWindowHos
         DisposeFloatingBottomTabWindow();
         DisposeCodeLsp();
         DisposeParityWidgets();
-        DisposeWorkspaceWatcher();
         DisposeArtifactWatchers();
+        DisposeWorkspaceWatcher();
         if (_backend is not null)
         {
             _backend.TodoChanged -= OnBackendTodoChanged;

@@ -313,6 +313,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             app.Dispose();
         }
 
+        RemoveFloatingItemCaches(item);
         tab.IsFloating = false;
     }
 
@@ -388,6 +389,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             _commandPreviewTabOverride = null;
         }
 
+        RemoveFloatingItemCaches(item);
         _statusMessage = "面板已停靠回主窗口";
         Invalidate();
     }
@@ -413,6 +415,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         _floatingItemWindows.Clear();
         _floatingItemApps.Clear();
+        ClearFloatingItemCaches();
         Array.Clear(_floatedRightTopPages);
         Array.Clear(_floatedRightBottomPages);
         _previewFloatingWithFiles = false;

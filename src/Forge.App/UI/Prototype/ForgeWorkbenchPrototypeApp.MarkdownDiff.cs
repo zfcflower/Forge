@@ -987,7 +987,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 return loaded;
             }
 
-            return ImageSource.Load(candidate);
+            return LoadTranscriptMarkdownImage(candidate);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or FormatException)
         {

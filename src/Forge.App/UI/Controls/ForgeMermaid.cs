@@ -576,12 +576,13 @@ public static class ForgeMermaid
         }
 
         var parsed = ParseStrict(trimmed);
-        if (parsed.IsValid)
+        if (!parsed.IsValid)
         {
-            parsed = parsed with { Source = trimmed.ToString() };
+            return parsed;
         }
 
-        var key = parsed.IsValid ? parsed.Source : trimmed.ToString();
+        parsed = parsed with { Source = trimmed.ToString() };
+        var key = parsed.Source;
         lock (LayoutCacheLock)
         {
             if (LayoutCache.TryGetValue(key, out var existingNode))
