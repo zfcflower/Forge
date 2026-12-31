@@ -4945,11 +4945,8 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
 
     private sealed class ActiveTurnForTest(ForgeBackendService owner, string sessionId, CancellationTokenSource turnCts) : IDisposable
     {
-        public void Dispose()
-        {
-            owner.EndSessionTurn(sessionId, turnCts);
-            turnCts.Dispose();
-        }
+        // EndSessionTurn owns the source: it disposes it.
+        public void Dispose() => owner.EndSessionTurn(sessionId, turnCts);
     }
 
     public bool TryStartTerminalTab(
