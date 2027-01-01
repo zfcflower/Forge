@@ -55,6 +55,20 @@ public sealed class SessionLiveStateTests
             Assert.Equal(1, round.StageCount);
             Assert.Equal(1, round.ToolCount);
 
+            // The steps the round already recorded ride on the live picture, so a window attaching to it can draw the stage
+            // card and its timing bar: the finished reasoning stretch closed, the tool call still open.
+            var recordedSteps = round.Steps;
+            Assert.Equal(2, recordedSteps.Count);
+            Assert.Equal(TurnStepKind.Thinking, recordedSteps[0].Kind);
+            Assert.Equal(1, recordedSteps[0].Stage);
+            Assert.True(recordedSteps[0].StartedAt >= startedAt);
+            Assert.NotNull(recordedSteps[0].EndedAt);
+            Assert.Equal(TurnStepKind.Tool, recordedSteps[1].Kind);
+            Assert.Equal("shell", recordedSteps[1].Name);
+            Assert.Equal("call_round", recordedSteps[1].CallId);
+            Assert.Equal(1, recordedSteps[1].Stage);
+            Assert.Null(recordedSteps[1].EndedAt);
+
             backend.NoteLiveTurnEventForTest(sessionId, new AgentThinkingDelta("root", "先想一想"));
             backend.NoteLiveTurnEventForTest(sessionId, new AgentTextDelta("root", "你好"));
             backend.NoteLiveTurnEventForTest(sessionId, new AgentTextDelta("root", "，世界"));
