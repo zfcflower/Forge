@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Forge.Abstractions;
 
 namespace Forge.IO.Tools;
@@ -17,7 +18,7 @@ public sealed class GrepTool : ToolBase
     private const int MaxContextLines = ToolOptions.MaxGrepContextLines;
 
     private const string Schema =
-        """{"type":"object","properties":{"pattern":{"type":"string","description":"Literal text or .NET regex."},"path":{"type":"string","description":"Dir or file (default: workspace root)."},"glob":{"type":"string","description":"Path glob (`*`, `**`, `?`, `[...]`, `{a,b}`; no `/` matches name at any depth)."},"regex":{"type":"boolean","description":"Use .NET regex (default false)."},"caseSensitive":{"type":"boolean","description":"Default true."},"context":{"type":"integer","description":"Context lines (default 0)."},"limit":{"type":"integer","description":"Max matches (default 100, max 10000).","minimum":1},"filesOnly":{"type":"boolean","description":"Return `path: N matching line(s)` only (default false)."},"totalBytes":{"type":"integer","description":"UTF-8 byte budget (default/max: session inline; trims densest file first; 2000 lines max)."},"includeIgnored":{"type":"boolean","description":"Include `.gitignore`/build dirs (default false; `.git`/symlinks stay skipped)."}},"required":["pattern"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"pattern":{"type":"string","description":".NET regex (default) or literal text (with `regex: false`)."},"path":{"type":"string","description":"Dir or file (default: workspace root)."},"glob":{"type":"string","description":"Path glob (`*`, `**`, `?`, `[...]`, `{a,b}`; no `/` matches name at any depth)."},"regex":{"type":"boolean","description":"Treat `pattern` as a .NET regex (default true; `false` searches the literal text)."},"caseSensitive":{"type":"boolean","description":"Default true."},"context":{"type":"integer","description":"Context lines (default 0)."},"limit":{"type":"integer","description":"Max matches (default 100, max 10000).","minimum":1},"filesOnly":{"type":"boolean","description":"Return `path: N matching line(s)` only (default false)."},"totalBytes":{"type":"integer","description":"UTF-8 byte budget (default/max: session inline; trims densest file first; 2000 lines max)."},"includeIgnored":{"type":"boolean","description":"Include `.gitignore`/build dirs (default false; `.git`/symlinks stay skipped)."}},"required":["pattern"],"additionalProperties":false}""";
 
     private readonly Func<ToolOptions> options;
     private readonly IProcessRunner? runner;
@@ -35,7 +36,9 @@ public sealed class GrepTool : ToolBase
     public GrepTool(Func<ToolOptions> options, IProcessRunner? runner = null)
         : base(
             "grep",
-            "Search files for literal text (default) or .NET regex (`regex: true`); returns sorted `path:line:text` (context: `path-line-text`). "
+            "Search files for a .NET regex (default) or literal text (`regex: false`); returns sorted `path:line:text` (context: `path-line-text`). "
+            + "`A|B`, `^x`, `\\s` and `.*` work without a flag; escape metacharacters or pass `regex: false` for a literal path like `Foo.Bar(baz)`. "
+            + "An invalid regex is refused and names `regex: false`. "
             + "Excludes `.gitignore`/build dirs below `path` (not `path` itself; `.git`/symlinks always skipped) and binary/oversized files. "
             + "Zero hits is not an error (reports scanned count). Use `filesOnly`/`totalBytes` to shape large output (with omitted counts; max 2000 lines).",
             Schema,
@@ -56,8 +59,13 @@ public sealed class GrepTool : ToolBase
         var requested = ToolJson.OptionalPath(arguments, "path");
         var glob = NormalizeGlob(ToolJson.OptionalString(arguments, "glob"));
         var includeIgnored = ToolJson.OptionalBool(arguments, "includeIgnored", false);
-        var regex = ToolJson.OptionalBool(arguments, "regex", false);
+        var regex = ToolJson.OptionalBool(arguments, "regex", true);
         var caseSensitive = ToolJson.OptionalBool(arguments, "caseSensitive", true);
+        if (regex && InvalidRegexPattern(pattern, caseSensitive) is { } invalidRegex)
+        {
+            return new ToolResult(invalidRegex, IsError: true);
+        }
+
         var (contextLines, contextNote) = ContextLines(arguments);
         // The three budgets below are clamped and reported; only a value under its floor is a malformed call. See ToolNumber
         // for why the answer cannot simply say "raise it" when it is already at the ceiling.
@@ -161,6 +169,26 @@ public sealed class GrepTool : ToolBase
     }
 
     /// <summary>
+    /// The refusal for a pattern that is not a valid .NET regex: it names what the parser rejected and, in the same line,
+    /// how to search the text literally, so a pattern meant as literal text (a path with parentheses, an unclosed bracket)
+    /// lands on <c>regex: false</c> in one retry instead of a guess. The options mirror the managed engine's compile.
+    /// </summary>
+    private static string? InvalidRegexPattern(string pattern, bool caseSensitive)
+    {
+        try
+        {
+            _ = new Regex(
+                pattern,
+                caseSensitive ? RegexOptions.CultureInvariant : RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+            return null;
+        }
+        catch (RegexParseException exception)
+        {
+            return $"grep: invalid regex '{pattern}': {exception.Message} — escape the metacharacters or pass regex: false for a literal search";
+        }
+    }
+
+    /// <summary>
     /// Context lines to carry around each match, and the line that says a larger request was clipped. Clipping rather than
     /// refusing is the point: this is a presentation parameter — it changes how much surrounding text arrives, never what
     /// matched — so the call still produces something, and saying the value was clipped keeps the answer honest. Refusing it
@@ -203,13 +231,6 @@ public sealed class GrepTool : ToolBase
             lines.Add(result.FilesScanned == 0
                 ? "scanned 0 files: the path is empty or excluded by .gitignore — verify with ls"
                 : $"scanned {result.FilesScanned} file(s)");
-            if (!request.Regex && LooksLikeRegex(request.Pattern))
-            {
-                // Written as the call to make, not as a description of what happened: the reader's next act is to send this
-                // exact call, and an explanation of the failure made it re-derive one (six lost turns in one session).
-                lines.Add("no literal match: call again with `regex: true` for the same pattern");
-            }
-
             if (request.CaseSensitive && HasUpper(request.Pattern))
             {
                 lines.Add("`caseSensitive` is true (pass `caseSensitive: false` to ignore case)");
@@ -600,42 +621,6 @@ public sealed class GrepTool : ToolBase
         foreach (var character in pattern)
         {
             if (char.IsUpper(character))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /// <summary>
-    /// Whether the pattern carries regular-expression syntax a literal search could never honour: alternation, an escape
-    /// that only a regular expression reads (an escaped letter rather than a whole path), an inline option group, or one of
-    /// the unambiguous two-character forms. Deliberately conservative — a lone `.`, `*`, `+` or `[` stays literal, because
-    /// those are ordinary characters in a file name.
-    /// </summary>
-    private static bool LooksLikeRegex(ReadOnlySpan<char> pattern)
-    {
-        if (pattern.IsEmpty)
-        {
-            return false;
-        }
-
-        if (pattern.IndexOf('|') >= 0 || pattern[0] == '^' || pattern[^1] == '$')
-        {
-            return true;
-        }
-
-        if (pattern.Contains("(?".AsSpan(), StringComparison.Ordinal)
-            || pattern.Contains(".*".AsSpan(), StringComparison.Ordinal)
-            || pattern.Contains("[^".AsSpan(), StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        for (var index = 0; index < pattern.Length - 1; index++)
-        {
-            if (pattern[index] == '\\' && pattern[index + 1] is 's' or 'S' or 'd' or 'D' or 'w' or 'W' or 'b' or 'B' or '\\')
             {
                 return true;
             }

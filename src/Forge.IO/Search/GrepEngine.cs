@@ -149,25 +149,39 @@ public static class GrepEngine
             this.concurrency = concurrency;
             this.external = external;
 
-            regex = request.Regex
-                ? new Regex(
+            // A regex pattern that carries no regex syntax matches exactly its own text, so its search runs the literal
+            // path (the UTF-8 byte scan) instead of compiling a Regex and inspecting every line: `grep` defaults to regex,
+            // and the ordinary word query has to stay on the fast path it had while the default was literal.
+            var literal = !request.Regex
+                || request.CaseSensitive && !HasRegexSyntax(request.Pattern);
+            regex = literal
+                ? null
+                : new Regex(
                     request.Pattern,
                     request.CaseSensitive ? RegexOptions.CultureInvariant : RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
-                    MatchTimeout)
-                : null;
+                    MatchTimeout);
             comparison = request.CaseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
             glob = string.IsNullOrEmpty(request.Glob) ? null : GlobSet.Compile(request.Glob, dotNames: true);
             singleFile = File.Exists(request.StartPath);
 
             // A case-sensitive literal with no line break is searched directly on UTF-8 bytes (when ContextLines == 0), or
             // used as a fast byte-level prefilter before UTF-8 decoding when ContextLines > 0.
-            if (!request.Regex && request.CaseSensitive
+            if (literal && request.CaseSensitive
                 && request.Pattern.AsSpan().IndexOfAny((char)10, (char)13) < 0)
             {
                 literalBytes = Encoding.UTF8.GetBytes(request.Pattern);
                 useByteScan = request.ContextLines == 0;
             }
         }
+
+        /// <summary>
+        /// Whether the pattern carries any regular-expression syntax. A pattern without one is a literal string to a
+        /// regex engine, so the caller's <c>Regex</c> flag gains nothing from compiling it.
+        /// </summary>
+        private static bool HasRegexSyntax(ReadOnlySpan<char> pattern) =>
+            pattern.IndexOfAny(RegexSyntax) >= 0;
+
+        private static readonly SearchValues<char> RegexSyntax = SearchValues.Create("\\.^$|?*+()[]{}");
 
         public async Task<GrepResult> RunAsync(CancellationToken ct)
         {

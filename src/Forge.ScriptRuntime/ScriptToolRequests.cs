@@ -670,7 +670,7 @@ public readonly record struct GrepRequest : IScriptToolRequest
         string pattern,
         string? path = null,
         string? glob = null,
-        bool regex = false,
+        bool regex = true,
         bool? caseSensitive = null,
         int? context = null,
         int? limit = null,
@@ -730,9 +730,10 @@ public readonly record struct GrepRequest : IScriptToolRequest
             writer.WriteString("glob"u8, Glob);
         }
 
-        if (Regex)
+        if (!Regex)
         {
-            writer.WriteBoolean("regex"u8, true);
+            // Omitted means the tool's default (a .NET regex); a literal search says so explicitly.
+            writer.WriteBoolean("regex"u8, false);
         }
 
         if (CaseSensitive.HasValue)

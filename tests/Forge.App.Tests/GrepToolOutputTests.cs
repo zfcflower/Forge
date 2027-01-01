@@ -7,8 +7,8 @@ namespace Forge.App.Tests;
 
 /// <summary>
 /// What a <c>grep</c> with no hit tells the caller: the scan count that separates "nothing matched" from "nothing was
-/// searched", and the literal-versus-regex note that separates "absent" from "this pattern could never match". The hit path
-/// stays exactly what it was, which the last case pins.
+/// searched", and the case-sensitivity note that separates "absent" from "a case the default search could not match".
+/// The hit path stays exactly what it was, which the last case pins.
 /// </summary>
 public sealed class GrepToolOutputTests : IDisposable
 {
@@ -92,31 +92,44 @@ public sealed class GrepToolOutputTests : IDisposable
     }
 
     [Fact]
-    public async Task Regex_syntax_searched_literally_is_called_out_and_the_same_pattern_with_regex_finds_the_line()
+    public async Task Regex_syntax_matches_by_default_and_regex_false_searches_the_literal_text()
     {
-        Make("a.txt", "alpha");
+        Make("a.txt", "alpha\n");
 
-        var literal = await RunAsync(("pattern", "alpha|beta"));
-        Assert.Equal(
-            [
-                "no matches",
-                "scanned 1 file(s)",
-                "no literal match: call again with `regex: true` for the same pattern",
-            ],
-            Lines(literal));
+        var byDefault = await RunAsync(("pattern", "alpha|beta"));
+        Assert.Equal(["a.txt:1:alpha"], Lines(byDefault));
 
-        var regex = await RunAsync(("pattern", "alpha|beta"), ("regex", true));
-        Assert.Equal(["a.txt:1:alpha"], Lines(regex));
+        var literal = await RunAsync(("pattern", "alpha|beta"), ("regex", false));
+        Assert.Equal(["no matches", "scanned 1 file(s)"], Lines(literal));
     }
 
     [Fact]
-    public async Task A_literal_carrying_dots_and_parentheses_is_not_reported_as_a_regex()
+    public async Task A_pattern_with_dots_and_parentheses_is_a_regex_by_default_and_literal_with_regex_false()
     {
-        Make("a.txt", "Foo.Bar(baz)\n");
+        Make("a.txt", "Foo.Bar(baz)\nFooxBarbaz\n");
 
-        var result = await RunAsync(("pattern", "Foo.Bar(baz)"));
+        var byDefault = await RunAsync(("pattern", "Foo.Bar(baz)"));
+        Assert.Equal(["a.txt:2:FooxBarbaz"], Lines(byDefault));
 
-        Assert.Equal(["a.txt:1:Foo.Bar(baz)"], Lines(result));
+        var literal = await RunAsync(("pattern", "Foo.Bar(baz)"), ("regex", false));
+        Assert.Equal(["a.txt:1:Foo.Bar(baz)"], Lines(literal));
+    }
+
+    [Fact]
+    public async Task An_invalid_regex_is_refused_and_names_the_literal_option()
+    {
+        Make("a.txt", "alpha(\n");
+
+        var refused = await RunAsync(("pattern", "alpha("));
+        Assert.True(refused.IsError);
+        Assert.StartsWith("grep: invalid regex 'alpha(':", refused.Content, StringComparison.Ordinal);
+        Assert.Contains("regex: false", refused.Content, StringComparison.Ordinal);
+
+        var escaped = await RunAsync(("pattern", "alpha\\("));
+        Assert.Equal(["a.txt:1:alpha("], Lines(escaped));
+
+        var literal = await RunAsync(("pattern", "alpha("), ("regex", false));
+        Assert.Equal(["a.txt:1:alpha("], Lines(literal));
     }
 
     [Fact]
@@ -322,6 +335,18 @@ public sealed class GrepToolOutputTests : IDisposable
         Assert.True(properties.TryGetProperty("totalBytes", out var totalBytes));
         Assert.Equal("integer", totalBytes.GetProperty("type").GetString());
         Assert.False(properties.TryGetProperty("totalChars", out _));
+    }
+
+    [Fact]
+    public void The_schema_states_that_pattern_is_a_regex_unless_regex_is_false()
+    {
+        using var schema = JsonDocument.Parse(new GrepTool().Definition.InputSchemaJson);
+
+        var properties = schema.RootElement.GetProperty("properties");
+        var pattern = properties.GetProperty("pattern").GetProperty("description").GetString();
+        var regex = properties.GetProperty("regex").GetProperty("description").GetString();
+        Assert.Contains("regex: false", pattern, StringComparison.Ordinal);
+        Assert.Contains("default true", regex, StringComparison.Ordinal);
     }
 
     [Fact]

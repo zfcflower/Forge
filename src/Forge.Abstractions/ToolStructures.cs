@@ -27,7 +27,7 @@ public static class ToolStructures
         ("git_log", "GitLogRequest(string? revision = null, IReadOnlyList<string>? paths = null, bool patch = false, int? limit = null)"),
         ("git_status", "GitStatusRequest()"),
         ("git_sync", "GitSyncRequest(string operation, string? onto = null, string? remote = null, bool? setUpstream = null, bool forceWithLease = false, string? tag = null)"),
-        ("grep", "GrepRequest(string pattern, string? path = null, string? glob = null, bool regex = false, bool? caseSensitive = null, int? context = null, int? limit = null, bool filesOnly = false, int? totalBytes = null, bool includeIgnored = false)"),
+        ("grep", "GrepRequest(string pattern, string? path = null, string? glob = null, bool regex = true, bool? caseSensitive = null, int? context = null, int? limit = null, bool filesOnly = false, int? totalBytes = null, bool includeIgnored = false)"),
         ("ls", "LsRequest(string? path = null, int? totalBytes = null, bool includeIgnored = false)"),
         ("mcp_resource", "McpResourceRequest(string action, string? server = null, string? uri = null)"),
         ("message_session", "MessageSessionRequest(string target, string message)"),

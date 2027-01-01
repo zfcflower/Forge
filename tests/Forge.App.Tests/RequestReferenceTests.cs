@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Text;
+using System.Text.Json;
 using Forge.Abstractions;
 using Forge.App.Backend;
 using Forge.Scripting.Tools;
@@ -98,6 +100,35 @@ public sealed class RequestReferenceTests
         Assert.True(initialized.Regex);
         Assert.Equal(2, initialized.Context);
         Assert.Equal(built, initialized);
+    }
+
+    /// <summary>
+    /// A script's <c>grep</c> defaults to a regex like the tool does, and a literal search says so in the JSON instead of
+    /// relying on a tool-side default that would quietly turn it back into a regex.
+    /// </summary>
+    [Fact]
+    public void A_script_grep_request_defaults_to_regex_and_spells_out_a_literal_search()
+    {
+        var byDefault = new GrepRequest("alpha|beta");
+        Assert.True(byDefault.Regex);
+        Assert.DoesNotContain("\"regex\"", Arguments(byDefault), StringComparison.Ordinal);
+
+        var literal = new GrepRequest("alpha|beta", regex: false);
+        Assert.False(literal.Regex);
+        Assert.Contains("\"regex\":false", Arguments(literal), StringComparison.Ordinal);
+    }
+
+    private static string Arguments(IScriptToolRequest request)
+    {
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            request.WriteArguments(writer);
+            writer.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(buffer.ToArray());
     }
 
     /// <summary>
