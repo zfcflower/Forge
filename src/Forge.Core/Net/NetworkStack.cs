@@ -119,7 +119,11 @@ public sealed class NetworkStack : INetworkStack, IDisposable
             EnableMultipleHttp2Connections = true,
             KeepAlivePingDelay = Http2KeepAlivePingDelay,
             KeepAlivePingTimeout = Http2KeepAlivePingTimeout,
-            KeepAlivePingPolicy = HttpKeepAlivePingPolicy.WithActiveRequests,
+            // Pings continue while the connection sits idle in the pool, so a peer or middlebox that dropped it silently
+            // is found out here rather than by the next request (which otherwise fails with ResponseEnded and spends a
+            // retry on a connection that was already dead). Idle connections are still scavenged by the pool's idle
+            // timeout: a ping does not refresh it.
+            KeepAlivePingPolicy = HttpKeepAlivePingPolicy.Always,
             UseCookies = false,
             UseProxy = true,
             Proxy = proxy,

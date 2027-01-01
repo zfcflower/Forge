@@ -36,8 +36,8 @@ public sealed class ProviderFailureLogTests
             Assert.Equal(Truncated, failure.Message);
         }
 
-        // Three attempts, one line: the two retries were already announced as RetryWait events.
-        Assert.Equal(3, inner.Calls);
+        // Five attempts, one line: the four retries were already announced as RetryWait events.
+        Assert.Equal(5, inner.Calls);
         Assert.Equal([Truncated], captured.Lines);
     }
 
