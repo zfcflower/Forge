@@ -135,7 +135,9 @@ public static class SessionReplies
     /// <summary>
     /// Builds the background result one background sub-agent leaves in its parent session when it ends. It has the same
     /// <c>&lt;background-result&gt;</c> shape as a background shell or script result, with the child's session id, state and
-    /// kind in its attributes and its report as the body; a synthetic user-role message, never a system reminder.
+    /// kind in its attributes and its report as the body; a synthetic user-role message, never a system reminder. The
+    /// internal id the child answers to (<c>Worker-1</c>) rides along as the <c>agent</c> attribute when given: the name the
+    /// transcript shows the card by, while <c>description</c> keeps the kind a reader matches the child's role on.
     /// </summary>
     /// <exception cref="ArgumentException">The report exceeds the caps and <paramref name="reportPath"/> is null.</exception>
     public static string BuildChildReport(
@@ -145,12 +147,15 @@ public static class SessionReplies
         string? reason,
         string report,
         string? reportPath = null,
-        bool running = false)
+        bool running = false,
+        string? agentId = null)
     {
         report = HarnessMarkers.Defuse(report);
         var text = new StringBuilder(160 + Math.Min(report.Length, ReportCharLimit));
         text.Append("<background-result kind=\"subagent\" sessionID=\"").Append(EscapeAttribute(childSessionId))
-            .Append("\" state=\"").Append(StateName(status, running))
+            .Append('"')
+            .Append(string.IsNullOrWhiteSpace(agentId) ? string.Empty : string.Concat(" agent=\"", EscapeAttribute(agentId), "\""))
+            .Append(" state=\"").Append(StateName(status, running))
             .Append("\" description=\"").Append(EscapeAttribute(kind)).Append("\">");
         if (!string.IsNullOrWhiteSpace(reason) && status != SessionReplyStatus.Completed)
         {

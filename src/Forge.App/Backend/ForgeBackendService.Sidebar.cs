@@ -232,7 +232,7 @@ internal sealed partial class ForgeBackendService
             }
         }
 
-        await RemoveDuplicateSubAgentSessionsAsync(allSessions, ct).ConfigureAwait(false);
+        await StampSubAgentSessionsAsync(allSessions, ct).ConfigureAwait(false);
 
         var perProject = new List<SessionInfo>[projects.Count];
         for (var i = 0; i < perProject.Length; i++)
@@ -414,7 +414,12 @@ internal sealed partial class ForgeBackendService
         return snapshots;
     }
 
-    private async Task RemoveDuplicateSubAgentSessionsAsync(List<SessionInfo> sessions, CancellationToken ct)
+    /// <summary>
+    /// Reads each root's sub-agent states once and does both jobs with them: stamps every child session with the internal id
+    /// Core issued for it (the name every surface shows, <c>"Worker-1"</c>), and drops duplicates - two session rows of one
+    /// root carrying the same agent id are one child, and the newer row wins.
+    /// </summary>
+    private async Task StampSubAgentSessionsAsync(List<SessionInfo> sessions, CancellationToken ct)
     {
         Dictionary<string, SessionInfo>? byId = null;
         Dictionary<string, List<SessionInfo>>? childrenByRoot = null;
@@ -456,13 +461,9 @@ internal sealed partial class ForgeBackendService
         }
 
         HashSet<string>? duplicateIds = null;
+        Dictionary<string, string>? agentIdByChild = null;
         foreach (var pair in childrenByRoot)
         {
-            if (pair.Value.Count < 2)
-            {
-                continue;
-            }
-
             var states = await _sessions.LoadSubAgentStatesAsync(pair.Key, ct).ConfigureAwait(false);
             if (states.Count == 0)
             {
@@ -489,6 +490,7 @@ internal sealed partial class ForgeBackendService
                     continue;
                 }
 
+                (agentIdByChild ??= new Dictionary<string, string>(StringComparer.Ordinal))[child.Id] = agentId;
                 var key = string.Concat(childParentId, "\u0000", agentId);
                 if (!keptByAgent.TryGetValue(key, out var kept))
                 {
@@ -504,6 +506,17 @@ internal sealed partial class ForgeBackendService
                 else
                 {
                     (duplicateIds ??= new HashSet<string>(StringComparer.Ordinal)).Add(child.Id);
+                }
+            }
+        }
+
+        if (agentIdByChild is not null)
+        {
+            for (var i = 0; i < sessions.Count; i++)
+            {
+                if (agentIdByChild.TryGetValue(sessions[i].Id, out var agentId))
+                {
+                    sessions[i] = sessions[i] with { AgentId = agentId };
                 }
             }
         }

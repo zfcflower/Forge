@@ -852,7 +852,8 @@ public sealed class SessionMessenger : IDisposable
                 report.Status,
                 report.Reason,
                 line,
-                running: report.Running);
+                running: report.Running,
+                agentId: report.AgentId);
         }
         catch (ArgumentException)
         {
@@ -866,7 +867,8 @@ public sealed class SessionMessenger : IDisposable
                 report.Reason,
                 reportPath is { Length: > 0 } ? line : SessionReplies.Cut(line),
                 reportPath,
-                running: report.Running);
+                running: report.Running,
+                agentId: report.AgentId);
         }
     }
 

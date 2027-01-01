@@ -164,6 +164,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     internal int SidebarProjectRowCountForTest => _sidebarProjectRows.Count;
     internal int SidebarGeneralRowCountForTest => _sidebarGeneralRows.Count;
     internal bool IsSidebarNodeExpandedForTest(string key) => FindSidebarNode(key) is { } node && IsSidebarNodeExpanded(node);
+    internal string? SidebarNodeTitleForTest(string key) => FindSidebarNode(key)?.Title;
 
     internal void SeedSidebarProjectSessionTreeForTest()
     {
@@ -182,6 +183,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             WorktreePath = project.RootPath,
             ParentSessionId = root.Id,
             AgentKind = "verify-child",
+            AgentId = "Worker-3",
             Status = SessionStatus.Active,
             LastActiveAt = at,
         };

@@ -611,6 +611,15 @@ internal static partial class Program
             }
             CheckState(host, "Sidebar Session Disclosure Toggle");
 
+            // A stored sub-agent session's row is named by the internal id Core issued for it, not by its task text.
+            var sidebarSubAgentTitle = app.SidebarNodeTitleForTest("agent:verify-child");
+            sb.AppendLine($"[SidebarSubAgentName] Title={sidebarSubAgentTitle}");
+            if (!string.Equals(sidebarSubAgentTitle, "Worker-3", StringComparison.Ordinal))
+            {
+                sb.AppendLine("  - Expected a stored sub-agent session's row to be named by the internal id Core issued (Worker-3)");
+                exitCode = 1;
+            }
+
             // Clicking the branch name (worktree row) opens that project's home page and keeps the open tabs.
             var tabsBeforeBranchHome = app.MainTabCountForTest;
             var branchRow = app.BoundsOf("sidebar_row:worktree:verify-project|verify-project-root");

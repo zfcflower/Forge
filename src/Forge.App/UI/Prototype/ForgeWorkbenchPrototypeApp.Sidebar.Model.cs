@@ -1537,7 +1537,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         var children = new List<SidebarNode>();
         foreach (var child in byParent[parentSessionId])
         {
-            var title = string.IsNullOrWhiteSpace(child.AgentKind) ? Loc.Instance["subagent.title"] : child.AgentKind;
+            // The row is named by the internal id Core issued for the child ("Worker-1"); a child no state row names still
+            // falls back to its kind.
+            var agentId = string.IsNullOrWhiteSpace(child.AgentId) ? child.Id : child.AgentId;
+            var title = string.IsNullOrWhiteSpace(child.AgentId)
+                ? (string.IsNullOrWhiteSpace(child.AgentKind) ? Loc.Instance["subagent.title"] : child.AgentKind)
+                : child.AgentId;
             var liveStatus = _backend?.LiveSubAgentStatus(rootSessionId, child.Id);
             var recorded = liveStatus is { } status
                 ? SidebarAgentStateOf(status)
@@ -1552,7 +1557,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 ParentSessionId = rootSessionId,
                 ChildSessionId = child.Id,
                 SessionId = child.Id,
-                AgentId = child.Id,
+                AgentId = agentId,
                 AgentParentId = parentAgentId,
                 AgentSessionId = rootSessionId,
                 WorkspacePath = child.WorkspacePath,
@@ -1565,7 +1570,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 LiveProject = project,
                 IsRepository = project.Kind == ProjectKind.Repository,
             };
-            var nested = BuildStoredAgentNodes(project, child.Id, rootSessionId, child.Id, byParent);
+            var nested = BuildStoredAgentNodes(project, child.Id, rootSessionId, agentId, byParent);
             node.Children.AddRange(nested);
             children.Add(node);
         }

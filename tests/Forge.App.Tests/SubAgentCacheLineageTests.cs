@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Forge.Abstractions;
+using Forge.App.Backend;
 using Forge.Core.Agents;
 using Forge.Core.Prompts;
 using Forge.Core.Storage;
@@ -64,9 +65,12 @@ public sealed class SubAgentCacheLineageTests : IDisposable
         var childId = Assert.IsType<string>(childRequest.SessionId);
         Assert.True(!string.IsNullOrEmpty(childId) && childId != rootRow.Id);
         Assert.Contains(
-            $"<background-result kind=\"subagent\" sessionID=\"{childId}\" state=\"completed\" description=\"Worker\">",
+            $"<background-result kind=\"subagent\" sessionID=\"{childId}\" agent=\"Worker-1\" state=\"completed\" description=\"Worker\">",
             text,
             StringComparison.Ordinal);
+        var notice = ForgeSyntheticNotice.TryCreate(message);
+        Assert.NotNull(notice);
+        Assert.Contains("Worker-1", notice.Heading, StringComparison.Ordinal);
         Assert.Contains("child report ready", text, StringComparison.Ordinal);
         Assert.EndsWith("</background-result>", text, StringComparison.Ordinal);
 

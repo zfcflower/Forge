@@ -629,9 +629,10 @@ public sealed class SubAgentReuseTests
             reports[0].Kind,
             reports[0].Status,
             reports[0].Reason,
-            reports[0].Report).Split('\n')[0];
+            reports[0].Report,
+            agentId: reports[0].AgentId).Split('\n')[0];
         Assert.StartsWith("<background-result kind=\"subagent\" sessionID=\"", workerHeader, StringComparison.Ordinal);
-        Assert.EndsWith("\" state=\"completed\" description=\"Worker\">", workerHeader, StringComparison.Ordinal);
+        Assert.EndsWith("\" agent=\"Worker-1\" state=\"completed\" description=\"Worker\">", workerHeader, StringComparison.Ordinal);
         Assert.DoesNotContain("claude-opus-4-6", workerHeader, StringComparison.Ordinal);
 
         var reviewerHeader = SessionReplies.BuildChildReport(
@@ -639,18 +640,20 @@ public sealed class SubAgentReuseTests
             reports[1].Kind,
             reports[1].Status,
             reports[1].Reason,
-            reports[1].Report).Split('\n')[0];
+            reports[1].Report,
+            agentId: reports[1].AgentId).Split('\n')[0];
         Assert.StartsWith("<background-result kind=\"subagent\" sessionID=\"", reviewerHeader, StringComparison.Ordinal);
-        Assert.EndsWith("\" state=\"completed\" description=\"Reviewer\">", reviewerHeader, StringComparison.Ordinal);
+        Assert.EndsWith("\" agent=\"Reviewer-1\" state=\"completed\" description=\"Reviewer\">", reviewerHeader, StringComparison.Ordinal);
 
         var freshHeader = SessionReplies.BuildChildReport(
             reports[2].ChildSessionId,
             reports[2].Kind,
             reports[2].Status,
             reports[2].Reason,
-            reports[2].Report).Split('\n')[0];
+            reports[2].Report,
+            agentId: reports[2].AgentId).Split('\n')[0];
         Assert.StartsWith("<background-result kind=\"subagent\" ", freshHeader, StringComparison.Ordinal);
-        Assert.EndsWith("\" description=\"Worker\">", freshHeader, StringComparison.Ordinal);
+        Assert.EndsWith("\" agent=\"Worker-2\" state=\"completed\" description=\"Worker\">", freshHeader, StringComparison.Ordinal);
     }
 
     [Fact]

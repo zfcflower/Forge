@@ -158,7 +158,11 @@ internal static class ForgeSyntheticNotice
         {
             SyntheticSources.Shell => Loc.Instance["session.synthetic.actor.shell"],
             SyntheticSources.CodeMode => Loc.Instance["session.synthetic.actor.script"],
-            SyntheticSources.Subagent => description is { Length: > 0 } ? description : Loc.Instance["session.synthetic.actor.subagent"],
+            // A sub-agent report names the child by the internal id its receipt carries (Worker-1); a report without one
+            // still names it by the kind the message description holds.
+            SyntheticSources.Subagent => attributes.GetValueOrDefault("agent") is { Length: > 0 } agentId
+                ? agentId
+                : description is { Length: > 0 } ? description : Loc.Instance["session.synthetic.actor.subagent"],
             _ => description is { Length: > 0 } ? description : Loc.Instance["session.synthetic.actor.notice"],
         };
         var heading = Loc.Instance.Format("session.synthetic.heading", mark, actor, status);

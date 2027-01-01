@@ -97,6 +97,13 @@ public sealed record SessionInfo(string Id, string WorkspacePath, string Title, 
 {
     public SessionStatus Status { get; init; } = SessionStatus.Active;
 
+    /// <summary>
+    /// The internal id of a spawned sub-agent child - its kind plus that kind's number (<c>"Worker-1"</c>) - which is what
+    /// every surface calls it. Read from the sub-agent state store, never a column of the session row; null for a main
+    /// session and for a child no state row names.
+    /// </summary>
+    public string? AgentId { get; init; }
+
     public DateTimeOffset LastActiveAt { get; init; }
 
     /// <summary>When the session was soft-deleted; null unless <see cref="Status"/> is <see cref="SessionStatus.Deleted"/>.</summary>
