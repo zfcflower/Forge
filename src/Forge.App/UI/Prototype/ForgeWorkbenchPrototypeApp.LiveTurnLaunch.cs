@@ -66,17 +66,23 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         _backgroundTurnsRunning.TryAdd(session.Id, 0);
         _turnsInFlight.TryAdd(session.Id, 0);
         var ended = new DeliveredTurnResult(SessionReplyStatus.Completed, null);
+        var pendingMessage = message;
+        message = null!;
         _ = Task.Run(async () =>
         {
             // The turn itself observes externalCt through RunAgentTurnAsync; the background task always runs to its
             // finally block so the UI is told the session went idle even when the automation was cancelled.
             try
             {
+                var initial = pendingMessage;
+                pendingMessage = null!;
+                var prepared = await backend.ExternalizeUserMessageAsync(initial, CancellationToken.None).ConfigureAwait(false);
+                initial = null!;
                 await backend.RunAgentTurnAsync(
                     session,
                     selectedModel,
                     effort,
-                    message,
+                    prepared,
                     ev =>
                     {
                         observe?.Invoke(ev);
@@ -256,7 +262,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         if (_backend is null || string.IsNullOrEmpty(sessionId) ||
             string.Equals(_activeLiveSession?.Id, sessionId, StringComparison.Ordinal) ||
             _backgroundTurnsRunning.ContainsKey(sessionId) ||
-            !_sessionUiStates.ContainsKey(sessionId) ||
             !_composerSessionStates.TryGetValue(sessionId, out var composerState))
         {
             return false;
@@ -292,7 +297,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             turnGen,
             model,
             displayText,
-            prompt.Attachments,
+            message.Content,
             prompt.MentionBlocks,
             prompt.Text,
             synthetic);

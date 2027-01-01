@@ -46,7 +46,7 @@ internal interface IAcpTurnHost
 /// per-request counters are the prompt's result, not a per-request measurement.
 /// </para>
 /// </summary>
-public sealed class AcpProvider : IChatProvider, IExternalToolBridge
+public sealed class AcpProvider : IChatProvider, IExternalToolBridge, IMediaMaterializingChatProvider
 {
     private readonly IAcpTurnHost channel;
     private long activeGeneration;
@@ -119,7 +119,7 @@ public sealed class AcpProvider : IChatProvider, IExternalToolBridge
             if (Volatile.Read(ref activeGeneration) == 0)
             {
                 var openingPrefix = string.IsNullOrWhiteSpace(request.SystemPrompt) ? null : request.SystemPrompt;
-                var started = await channel.StartPromptAsync(request.Model, PromptBlocks(request.Messages), ct, openingPrefix).ConfigureAwait(false);
+                var started = await StartPromptAsync(request, openingPrefix, ct).ConfigureAwait(false);
                 Volatile.Write(ref activeGeneration, started);
             }
 
@@ -183,10 +183,10 @@ public sealed class AcpProvider : IChatProvider, IExternalToolBridge
                 {
                     try
                     {
-                        if (ct.IsCancellationRequested)
-                        {
-                            await channel.CancelAsync(generation).ConfigureAwait(false);
-                        }
+                        // The stream is being abandoned without a delivered answer, whether the caller cancelled or the
+                        // delivery queue failed: cancel the prompt still running inside the agent before releasing the
+                        // session's prompt slot and generation.
+                        await channel.CancelAsync(generation).ConfigureAwait(false);
                     }
                     finally
                     {
@@ -195,6 +195,17 @@ public sealed class AcpProvider : IChatProvider, IExternalToolBridge
                 }
             }
         }
+    }
+
+    private async Task<long> StartPromptAsync(ChatRequest request, string? openingPrefix, CancellationToken ct)
+    {
+        var blocks = PromptBlocks(request.Messages);
+        if (request.MediaStore is { } mediaStore)
+        {
+            blocks = MediaPayloads.Materialize(mediaStore, blocks, ct);
+        }
+
+        return await channel.StartPromptAsync(request.Model, blocks, ct, openingPrefix).ConfigureAwait(false);
     }
 
     private MessageCompleted CompleteSegment(AcpSegment segment, out bool promptEnded)

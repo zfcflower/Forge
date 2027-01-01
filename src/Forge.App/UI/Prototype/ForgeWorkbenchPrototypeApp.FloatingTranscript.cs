@@ -315,6 +315,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         var targetComposer = TakeComposerSessionStateForSwap(sessionId) ?? new CachedComposerState();
         InstallComposerState(targetComposer, sessionId);
         ApplySessionSnapshot(state);
+        FlushDeferredLiveResponse();
         AdoptLiveBackgroundJobsForSession(sessionId, notifyUi: false);
         RefreshAutomationBannerState();
         RefreshTelemetryText();
@@ -343,6 +344,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         _activeLiveSession = _floatingSwapResidentSession;
         _activeLiveSessionReadOnly = _floatingSwapResidentReadOnly;
         ApplySessionSnapshot(savedResident);
+        FlushDeferredLiveResponse();
         var residentId = _floatingSwapResidentSessionId;
         AdoptLiveBackgroundJobsForSession(residentId, notifyUi: false);
         InstallComposerState(_floatingSwapSavedResidentComposer ?? new CachedComposerState(), residentId);

@@ -12,6 +12,11 @@ public static class OutputSpill
     /// <summary>Threshold above which <see cref="Preview"/> encodes only head/tail windows instead of the full text.</summary>
     private const int WindowedPreviewMinBytes = 64 * 1024;
 
+    /// <summary>Above this size a spill avoids materialising the whole text as one UTF-8 buffer.</summary>
+    private const int MaxFullBufferBytes = 1024 * 1024;
+
+    private const int SaveTextChunkChars = 16 * 1024;
+
     /// <summary>
     /// Saves <paramref name="text"/> when it exceeds <paramref name="budget"/> in UTF-8 bytes or lines and returns the
     /// bounded head+tail view with the cut note; a text within the budget is returned unchanged. The byte and line limits
@@ -37,18 +42,9 @@ public static class OutputSpill
             return text;
         }
 
-        var buffer = ArrayPool<byte>.Shared.Rent(totalBytes);
-        try
-        {
-            var written = Encoding.UTF8.GetBytes(text.AsSpan(), buffer);
-            var totalLines = written == 0 ? 0 : buffer.AsSpan(0, written - 1).Count((byte)'\n') + 1;
-            var saved = await SaveAsync(outputs, buffer.AsMemory(0, written), onSaveFailure, ct).ConfigureAwait(false);
-            return BuildPreview(buffer.AsSpan(0, written), budget.InlineBytes, budget.MaxLines, totalLines, saved);
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(buffer);
-        }
+        var saved = await SaveTextAsync(outputs, text, totalBytes, onSaveFailure, ct).ConfigureAwait(false);
+        var totalLines = saved.LineCount >= 0 ? saved.LineCount : OutputText.LineCount(text);
+        return BuildPreviewFromText(text, totalBytes, budget.InlineBytes, budget.MaxLines, totalLines, saved.Label);
     }
 
     /// <summary>
@@ -74,23 +70,8 @@ public static class OutputSpill
             return text;
         }
 
-        if ((long)totalBytes > Math.Max((long)maxBytes * 2, WindowedPreviewMinBytes))
-        {
-            return BuildWindowedPreview(text, totalBytes, maxBytes, maxLines, countLines ? OutputText.LineCount(text) : -1, saved);
-        }
-
-        var buffer = ArrayPool<byte>.Shared.Rent(totalBytes);
-        try
-        {
-            var written = Encoding.UTF8.GetBytes(text.AsSpan(), buffer);
-            var span = buffer.AsSpan(0, written);
-            var totalLines = countLines ? (written == 0 ? 0 : span[..^1].Count((byte)'\n') + 1) : -1;
-            return BuildPreview(span, maxBytes, maxLines, totalLines, saved);
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(buffer);
-        }
+        var totalLines = countLines ? OutputText.LineCount(text) : -1;
+        return BuildPreviewFromText(text, totalBytes, maxBytes, maxLines, totalLines, saved);
     }
 
     private static string BuildWindowedPreview(string text, int totalBytes, int maxBytes, int maxLines, int totalLines, string saved)
@@ -101,11 +82,49 @@ public static class OutputSpill
         var tailWindowLimit = tailBudget + 8;
 
         var span = text.AsSpan();
-        var headChars = OutputText.PrefixWithinBytes(span, headWindowLimit, out var headWindowBytes);
-        var tailCharStart = OutputText.SuffixStartWithinBytes(span, tailWindowLimit, out var tailWindowBytes);
+        int headChars;
+        int headWindowBytes;
+        int tailCharStart;
+        int tailWindowBytes;
+        var ascii = true;
+        var headCharsLimit = Math.Min(span.Length, headWindowLimit);
+        var tailCharLimit = Math.Max(0, span.Length - tailWindowLimit);
+        for (var index = 0; index < headCharsLimit; index++)
+        {
+            if (!char.IsAscii(span[index]))
+            {
+                ascii = false;
+                break;
+            }
+        }
 
-        var headBuffer = ArrayPool<byte>.Shared.Rent(headWindowBytes);
-        var tailBuffer = ArrayPool<byte>.Shared.Rent(tailWindowBytes);
+        if (ascii)
+        {
+            for (var index = tailCharLimit; index < span.Length; index++)
+            {
+                if (!char.IsAscii(span[index]))
+                {
+                    ascii = false;
+                    break;
+                }
+            }
+        }
+
+        if (ascii)
+        {
+            headChars = headCharsLimit;
+            headWindowBytes = headChars;
+            tailCharStart = tailCharLimit;
+            tailWindowBytes = span.Length - tailCharStart;
+        }
+        else
+        {
+            headChars = OutputText.PrefixWithinBytes(span, headWindowLimit, out headWindowBytes);
+            tailCharStart = OutputText.SuffixStartWithinBytes(span, tailWindowLimit, out tailWindowBytes);
+        }
+
+        var headBuffer = ArrayPool<byte>.Shared.Rent(Math.Max(1, headWindowBytes));
+        var tailBuffer = ArrayPool<byte>.Shared.Rent(Math.Max(1, tailWindowBytes));
         try
         {
             var headWritten = Encoding.UTF8.GetBytes(span[..headChars], headBuffer);
@@ -128,7 +147,7 @@ public static class OutputSpill
 
             var headLines = maxLines <= 0 ? int.MaxValue : (maxLines + 1) / 2;
             var tailLines = maxLines <= 0 ? int.MaxValue : maxLines / 2;
-            var start = StartEnd(headWindow, headSize, headLines, whole: false);
+            var start = StartEnd(headWindow, headSize, headLines, whole: headSize >= totalBytes);
             var localTailStart = Math.Max(0, tailWindow.Length - tailBudget);
             var localFrom = EndStart(tailWindow, localTailStart, tailLines);
             var endCutsLine = localFrom < tailWindow.Length && localFrom > 0 && tailWindow[localFrom - 1] != (byte)'\n';
@@ -144,21 +163,56 @@ public static class OutputSpill
         }
     }
 
-    private static async Task<string> SaveAsync(
+    private static string BuildPreviewFromText(
+        string text,
+        int totalBytes,
+        int maxBytes,
+        int maxLines,
+        int totalLines,
+        string saved)
+    {
+        if (maxBytes < totalBytes
+            && ((long)totalBytes > Math.Max((long)maxBytes * 2, WindowedPreviewMinBytes) || totalBytes > MaxFullBufferBytes))
+        {
+            return BuildWindowedPreview(text, totalBytes, maxBytes, maxLines, totalLines, saved);
+        }
+
+        var buffer = ArrayPool<byte>.Shared.Rent(Math.Max(1, totalBytes));
+        try
+        {
+            var written = Encoding.UTF8.GetBytes(text.AsSpan(), buffer);
+            return BuildPreview(buffer.AsSpan(0, written), maxBytes, maxLines, totalLines, saved);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    private readonly record struct SavedText(string Label, int LineCount);
+
+    private static async Task<SavedText> SaveTextAsync(
         IToolOutputStore? outputs,
-        ReadOnlyMemory<byte> bytes,
+        string text,
+        int totalBytes,
         Action<Exception>? onSaveFailure,
         CancellationToken ct)
     {
         if (outputs is null)
         {
-            return SaveFailedMarker + "no output store is configured";
+            return new SavedText(SaveFailedMarker + "no output store is configured", -1);
         }
 
         try
         {
-            var path = await outputs.SaveAsync(bytes, ct).ConfigureAwait(false);
-            return SavedMarker + path;
+            if (outputs is IToolOutputTextStore textStore)
+            {
+                var saved = textStore.SaveText(text, ct);
+                return new SavedText(SavedMarker + saved.Path, saved.LineCount);
+            }
+
+            var (path, lines) = await SaveBytesAsync(outputs, text, totalBytes, ct).ConfigureAwait(false);
+            return new SavedText(SavedMarker + path, lines);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException
             && !(exception is OperationCanceledException && ct.IsCancellationRequested))
@@ -172,7 +226,98 @@ public static class OutputSpill
                 // A failing diagnostic callback must not turn a handled save failure into an unhandled exception.
             }
 
-            return SaveFailedMarker + Describe(exception);
+            return new SavedText(SaveFailedMarker + Describe(exception), -1);
+        }
+    }
+
+    private static int LineBreaks(ReadOnlySpan<byte> bytes, bool lastChunk)
+    {
+        var counted = lastChunk && bytes.Length > 0 ? bytes[..^1] : bytes;
+        return counted.Count((byte)'\n');
+    }
+
+    private static async Task<(string Path, int LineCount)> SaveBytesAsync(
+        IToolOutputStore outputs,
+        string text,
+        int totalBytes,
+        CancellationToken ct)
+    {
+        if (totalBytes <= MaxFullBufferBytes)
+        {
+            var buffer = ArrayPool<byte>.Shared.Rent(totalBytes);
+            try
+            {
+                var written = Encoding.UTF8.GetBytes(text.AsSpan(), buffer);
+                var path = await outputs.SaveAsync(buffer.AsMemory(0, written), ct).ConfigureAwait(false);
+                var lines = written == 0 ? 0 : LineBreaks(buffer.AsSpan(0, written), lastChunk: true) + 1;
+                return (path, lines);
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
+        }
+
+        // A store without the streaming companion still owns the path and its retention; stream into the reserved file in
+        // bounded chunks so a multi-megabyte spill never needs one contiguous byte array.
+        var target = outputs.CreatePath();
+        var created = false;
+        try
+        {
+            long lineBreaks = 0;
+            await using var stream = new FileStream(
+                target,
+                FileMode.CreateNew,
+                FileAccess.Write,
+                FileShare.Read,
+                bufferSize: 4096,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+            created = true;
+            var buffer = ArrayPool<byte>.Shared.Rent(Encoding.UTF8.GetMaxByteCount(SaveTextChunkChars));
+            try
+            {
+                for (var offset = 0; offset < text.Length;)
+                {
+                    var count = Math.Min(SaveTextChunkChars, text.Length - offset);
+                    if (offset + count < text.Length && char.IsHighSurrogate(text[offset + count - 1]))
+                    {
+                        count--;
+                    }
+
+                    var written = Encoding.UTF8.GetBytes(text.AsSpan(offset, count), buffer);
+                    var last = offset + count >= text.Length;
+                    lineBreaks += LineBreaks(buffer.AsSpan(0, written), last);
+                    await stream.WriteAsync(buffer.AsMemory(0, written), ct).ConfigureAwait(false);
+                    offset += count;
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
+
+            await stream.FlushAsync(ct).ConfigureAwait(false);
+            return (target, text.Length == 0 ? 0 : (int)Math.Min(int.MaxValue, lineBreaks + 1));
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            if (!created)
+            {
+                throw;
+            }
+
+            try
+            {
+                File.Delete(target);
+            }
+            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
+            {
+                throw new IOException(
+                    $"the spilled output '{target}' could not be written ({exception.Message}) and its partial file could not be removed ({cleanup.Message})",
+                    exception);
+            }
+
+            throw;
         }
     }
 

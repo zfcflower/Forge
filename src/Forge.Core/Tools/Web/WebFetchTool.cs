@@ -190,7 +190,7 @@ public sealed class WebFetchTool : ITool
             return TooLarge();
         }
 
-        byte[] body;
+        ArrayBufferWriter<byte> body;
         await using (var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
         {
             var read = await ReadLimitedAsync(stream, options.MaxBodyBytes, ct).ConfigureAwait(false);
@@ -203,13 +203,13 @@ public sealed class WebFetchTool : ITool
         }
 
         var mediaType = headers.ContentType?.MediaType?.ToLowerInvariant();
-        var kind = Classify(mediaType, body);
+        var kind = Classify(mediaType, body.WrittenSpan);
         if (kind == ContentKind.Binary)
         {
             return Error($"binary content not supported ({mediaType ?? "unknown content type"}).");
         }
 
-        var text = Decode(body, headers.ContentType?.CharSet);
+        var text = Decode(body.WrittenSpan, headers.ContentType?.CharSet);
         string? title = null;
         if (kind == ContentKind.Html)
         {
@@ -242,24 +242,24 @@ public sealed class WebFetchTool : ITool
 
     private ToolResult TooLarge() => Error($"response is larger than the {options.MaxBodyBytes / (1024 * 1024)} MB limit.");
 
-    private static async Task<byte[]?> ReadLimitedAsync(Stream stream, long limit, CancellationToken ct)
+    private static async Task<ArrayBufferWriter<byte>?> ReadLimitedAsync(Stream stream, long limit, CancellationToken ct)
     {
         var buffer = ArrayPool<byte>.Shared.Rent(16 * 1024);
         try
         {
-            using var output = new MemoryStream();
+            var output = new ArrayBufferWriter<byte>(4 * 1024);
             int n;
             while ((n = await stream.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
             {
-                if (output.Length + n > limit)
+                if (output.WrittenCount + n > limit)
                 {
                     return null;
                 }
 
-                output.Write(buffer, 0, n);
+                output.Write(buffer.AsSpan(0, n));
             }
 
-            return output.ToArray();
+            return output;
         }
         finally
         {
@@ -269,11 +269,11 @@ public sealed class WebFetchTool : ITool
 
     private enum ContentKind { Html, Text, Binary }
 
-    private static ContentKind Classify(string? mediaType, byte[] body)
+    private static ContentKind Classify(string? mediaType, ReadOnlySpan<byte> body)
     {
         if (mediaType is null)
         {
-            var head = body.AsSpan(0, Math.Min(body.Length, 512));
+            var head = body[..Math.Min(body.Length, 512)];
             if (head.IndexOf((byte)0) >= 0)
             {
                 return ContentKind.Binary;
@@ -300,7 +300,7 @@ public sealed class WebFetchTool : ITool
         return ContentKind.Binary;
     }
 
-    private static string Decode(byte[] body, string? charset)
+    private static string Decode(ReadOnlySpan<byte> body, string? charset)
     {
         var encoding = Encoding.UTF8;
         if (!string.IsNullOrWhiteSpace(charset))

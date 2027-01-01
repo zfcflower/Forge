@@ -26,6 +26,7 @@ internal sealed class ForgeAppRuntime : IDisposable
     private McpServerManager? _mcpManager;
     private HttpClient? _sharedHttp;
     private PluginRuntimeService? _pluginRuntime;
+    private Forge.WorkerHost.CompileWorkerPool? _compileWorkers;
     private bool _pluginRuntimeInitialized;
     private LocText _pluginUnavailable;
     private PrerequisiteService? _prerequisiteService;
@@ -261,11 +262,13 @@ internal sealed class ForgeAppRuntime : IDisposable
             try
             {
                 var hostData = Path.Combine(_paths.UserDataDirectory, "extension-host");
+                var compileWorkers = GetOrCreateCompileWorkersLocked(workerPath);
                 _pluginRuntime = new PluginRuntimeService(new PluginRuntimeOptions
                 {
                     PluginsDirectory = Path.Combine(hostData, "plugins"),
                     DataDirectory = hostData,
                     WorkerExecutablePath = workerPath,
+                    CompileWorkers = compileWorkers,
                 });
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or NotSupportedException or System.Security.SecurityException or PluginRuntimeException)
@@ -274,6 +277,53 @@ internal sealed class ForgeAppRuntime : IDisposable
             }
 
             return _pluginRuntime;
+        }
+    }
+
+    /// <summary>
+    /// The one compile-mode worker pool of this app, shared by script compilation and plugin compilation. Null when the
+    /// worker executable cannot be located; each supervisor then falls back to its own pool.
+    /// </summary>
+    public Forge.WorkerHost.CompileWorkerPool? GetOrCreateCompileWorkers(string? executablePath = null)
+    {
+        lock (_gate)
+        {
+            return GetOrCreateCompileWorkersLocked(executablePath);
+        }
+    }
+
+    private Forge.WorkerHost.CompileWorkerPool? GetOrCreateCompileWorkersLocked(string? executablePath)
+    {
+        if (Volatile.Read(ref _disposed) != 0 || string.IsNullOrWhiteSpace(_paths.UserDataDirectory))
+        {
+            return null;
+        }
+
+        if (_compileWorkers is not null)
+        {
+            return _compileWorkers;
+        }
+
+        try
+        {
+            var path = string.IsNullOrWhiteSpace(executablePath)
+                ? Forge.WorkerHost.WorkerHostOptions.Locate()
+                : executablePath;
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return null;
+            }
+
+            _compileWorkers = new Forge.WorkerHost.CompileWorkerPool(
+                path,
+                Path.Combine(_paths.UserDataDirectory, "extension-host"));
+            return _compileWorkers;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException
+                                       or System.Security.SecurityException or InvalidDataException)
+        {
+            ForgeLog.Warn("worker.compile", $"the shared compile worker pool is unavailable: {ex.Message}", ex);
+            return null;
         }
     }
 
@@ -480,6 +530,7 @@ internal sealed class ForgeAppRuntime : IDisposable
         McpServerManager? manager;
         HttpClient? sharedHttp;
         PluginRuntimeService? plugins;
+        Forge.WorkerHost.CompileWorkerPool? compileWorkers;
         PrerequisiteService? prerequisites;
         ForgeUpdateService? updates;
         lock (_gate)
@@ -487,11 +538,13 @@ internal sealed class ForgeAppRuntime : IDisposable
             manager = _mcpManager;
             sharedHttp = _sharedHttp;
             plugins = _pluginRuntime;
+            compileWorkers = _compileWorkers;
             prerequisites = _prerequisiteService;
             updates = _updateService;
             _mcpManager = null;
             _sharedHttp = null;
             _pluginRuntime = null;
+            _compileWorkers = null;
             _prerequisiteService = null;
             _updateService = null;
         }
@@ -520,6 +573,18 @@ internal sealed class ForgeAppRuntime : IDisposable
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 ForgeLog.Warn("extensions", "disposing the shared plugin runtime failed: " + ex.Message, ex);
+            }
+        }
+
+        if (compileWorkers is not null)
+        {
+            try
+            {
+                Task.Run(async () => await compileWorkers.DisposeAsync().ConfigureAwait(false)).GetAwaiter().GetResult();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                ForgeLog.Warn("worker.compile", "disposing the shared compile worker pool failed: " + ex.Message, ex);
             }
         }
 

@@ -69,7 +69,12 @@ public sealed partial class PluginRuntimeService : IAsyncDisposable
         Directory.CreateDirectory(DataDirectory);
 
         var workerPath = ResolveWorkerPath(options.WorkerExecutablePath);
-        supervisor = new PluginWorkerSupervisor(workerPath, DataDirectory, options.MaxLiveWorkers, options.WorkerIdleTimeout);
+        supervisor = new PluginWorkerSupervisor(
+            workerPath,
+            DataDirectory,
+            options.MaxLiveWorkers,
+            options.WorkerIdleTimeout,
+            sharedCompileWorkers: options.CompileWorkers);
     }
 
     public string PluginsDirectory { get; }

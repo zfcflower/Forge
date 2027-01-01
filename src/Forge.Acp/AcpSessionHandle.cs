@@ -44,6 +44,8 @@ public sealed record AcpCompletion(string Text, AcpPromptUsage Usage);
 public sealed class AcpSessionHandle : IAsyncDisposable, IAcpTurnHost, IAcpSessionSink
 {
     private const int MaxRetainedDeltaCapacity = 16 * 1024;
+    private const int MaxQueuedDeliveries = 512;
+    private const long MaxQueuedDeliveryChars = 4 * 1024 * 1024;
 
     private readonly AcpHost host;
     private readonly AcpSessionHandleOptions options;
@@ -73,6 +75,8 @@ public sealed class AcpSessionHandle : IAsyncDisposable, IAcpTurnHost, IAcpSessi
     private long pendingDeltaGeneration;
     private bool pendingDeltaIsThinking;
     private bool deliveryCompleted;
+    private bool deliveryOverflowed;
+    private long queuedDeliveryChars;
     private bool holdsHostOperation;
     private bool holdsHostPromptSlot;
     private int activeStartCount;
@@ -552,20 +556,25 @@ public sealed class AcpSessionHandle : IAsyncDisposable, IAcpTurnHost, IAcpSessi
         }
     }
 
-    public ValueTask DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         CancellationTokenSource? turn;
         var releaseSlot = false;
         var endOperation = false;
         var disposeSyncNow = false;
+        var closeOperation = false;
+        string? closeSession = null;
+        AcpClient? closeClient = null;
 
         lock (stateGate)
         {
             if (Interlocked.Exchange(ref disposed, 1) != 0)
             {
-                return ValueTask.CompletedTask;
+                return;
             }
 
+            closeSession = Volatile.Read(ref agentSessionId) ?? registeredRouteSessionId;
+            closeClient = boundClient ?? host.CurrentClient;
             if (registeredRouteSessionId is { Length: > 0 } registered)
             {
                 if (boundClient is { } currentClient)
@@ -603,6 +612,16 @@ public sealed class AcpSessionHandle : IAsyncDisposable, IAcpTurnHost, IAcpSessi
                 syncPrimitivesDisposed = true;
                 disposeSyncNow = true;
             }
+
+            if (closeSession is { Length: > 0 }
+                && closeClient is { IsClosed: false }
+                && host.IsCurrentClient(closeClient))
+            {
+                // Keep the shared host alive while the close request is on the wire; the last handle release may
+                // otherwise start reclaiming or killing the host before session/close is sent.
+                host.BeginOperation();
+                closeOperation = true;
+            }
         }
 
         try
@@ -618,6 +637,23 @@ public sealed class AcpSessionHandle : IAsyncDisposable, IAcpTurnHost, IAcpSessi
             mapper.ConfigUpdated = null;
             mapper.FailPending("The ACP session handle was released.");
             CompleteDeliveries();
+
+            if (closeOperation)
+            {
+                try
+                {
+                    using var closeTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                    await closeClient!.CloseSessionAsync(closeSession!, closeTimeout.Token).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is AcpJsonRpcException or AcpConnectionClosedException or IOException or OperationCanceledException or ObjectDisposedException)
+                {
+                    ForgeLog.Info("acp", $"{host.ProviderId}: ACP session '{options.SessionId}' was not closed: {exception.Message}");
+                }
+                finally
+                {
+                    host.EndOperation();
+                }
+            }
         }
         finally
         {
@@ -638,8 +674,6 @@ public sealed class AcpSessionHandle : IAsyncDisposable, IAcpTurnHost, IAcpSessi
                 handleLifetime.Dispose();
             }
         }
-
-        return ValueTask.CompletedTask;
     }
 
     internal void ClearAgentSessionId(string expectedSessionId)
@@ -1314,7 +1348,7 @@ public sealed class AcpSessionHandle : IAsyncDisposable, IAcpTurnHost, IAcpSessi
     {
         lock (deliveryGate)
         {
-            if (deliveryCompleted)
+            if (deliveryCompleted || deliveryOverflowed)
             {
                 return;
             }
@@ -1324,9 +1358,17 @@ public sealed class AcpSessionHandle : IAsyncDisposable, IAcpTurnHost, IAcpSessi
                 FlushPendingDeltaLocked();
             }
 
-            pendingDeltaGeneration = generation;
-            pendingDeltaIsThinking = isThinking;
-            pendingDelta.Append(chunk);
+            if (deliveryQueue.Count >= MaxQueuedDeliveries
+                || queuedDeliveryChars + pendingDelta.Length + chunk.Length > MaxQueuedDeliveryChars)
+            {
+                OverflowDeliveriesLocked(Volatile.Read(ref promptGeneration));
+            }
+            else
+            {
+                pendingDeltaGeneration = generation;
+                pendingDeltaIsThinking = isThinking;
+                pendingDelta.Append(chunk);
+            }
         }
 
         deliverySignal.Writer.TryWrite(true);
@@ -1336,7 +1378,7 @@ public sealed class AcpSessionHandle : IAsyncDisposable, IAcpTurnHost, IAcpSessi
     {
         lock (deliveryGate)
         {
-            if (deliveryCompleted)
+            if (deliveryCompleted || deliveryOverflowed)
             {
                 return;
             }
@@ -1346,10 +1388,61 @@ public sealed class AcpSessionHandle : IAsyncDisposable, IAcpTurnHost, IAcpSessi
                 FlushPendingDeltaLocked();
             }
 
-            deliveryQueue.Enqueue(delivery);
+            var chars = DeliveryChars(delivery);
+            if (deliveryQueue.Count >= MaxQueuedDeliveries
+                || queuedDeliveryChars + chars > MaxQueuedDeliveryChars)
+            {
+                OverflowDeliveriesLocked(Volatile.Read(ref promptGeneration));
+            }
+            else
+            {
+                deliveryQueue.Enqueue(delivery);
+                queuedDeliveryChars += chars;
+            }
         }
 
         deliverySignal.Writer.TryWrite(true);
+    }
+
+    private void OverflowDeliveriesLocked(long generation)
+    {
+        deliveryQueue.Clear();
+        pendingDelta.Clear();
+        if (pendingDelta.Capacity > MaxRetainedDeltaCapacity)
+        {
+            pendingDelta.Capacity = 0;
+        }
+
+        deliveryOverflowed = true;
+        queuedDeliveryChars = 0;
+        var error = new InvalidOperationException("The ACP agent produced more queued updates than the client can hold.");
+        deliveryQueue.Enqueue(new AcpDelivery(generation, null, error));
+    }
+
+    private static long DeliveryChars(AcpDelivery delivery)
+    {
+        long chars = delivery.DeltaText?.Length ?? 0;
+        chars += delivery.Error?.Message.Length ?? 0;
+        if (delivery.Segment is { } segment)
+        {
+            for (var i = 0; i < segment.Content.Count; i++)
+            {
+                switch (segment.Content[i])
+                {
+                    case TextBlock text:
+                        chars += text.Text.Length;
+                        break;
+                    case ThinkingBlock thinking:
+                        chars += thinking.Text.Length;
+                        break;
+                    case ToolCallBlock call:
+                        chars += call.Id.Length + call.Name.Length + call.ArgumentsJson.Length;
+                        break;
+                }
+            }
+        }
+
+        return chars;
     }
 
     private void FlushPendingDeltaLocked()
@@ -1361,7 +1454,9 @@ public sealed class AcpSessionHandle : IAsyncDisposable, IAcpTurnHost, IAcpSessi
             pendingDelta.Capacity = 0;
         }
 
-        deliveryQueue.Enqueue(new AcpDelivery(pendingDeltaGeneration, null, null, text, pendingDeltaIsThinking));
+        var delivery = new AcpDelivery(pendingDeltaGeneration, null, null, text, pendingDeltaIsThinking);
+        deliveryQueue.Enqueue(delivery);
+        queuedDeliveryChars += text.Length;
     }
 
     private async ValueTask<AcpDelivery> ReadDeliveryAsync(CancellationToken cancellationToken)
@@ -1372,7 +1467,9 @@ public sealed class AcpSessionHandle : IAsyncDisposable, IAcpTurnHost, IAcpSessi
             {
                 if (deliveryQueue.Count > 0)
                 {
-                    return deliveryQueue.Dequeue();
+                    var delivery = deliveryQueue.Dequeue();
+                    queuedDeliveryChars = Math.Max(0, queuedDeliveryChars - DeliveryChars(delivery));
+                    return delivery;
                 }
 
                 if (pendingDelta.Length > 0)
@@ -1387,7 +1484,7 @@ public sealed class AcpSessionHandle : IAsyncDisposable, IAcpTurnHost, IAcpSessi
                     return new AcpDelivery(pendingDeltaGeneration, null, null, text, pendingDeltaIsThinking);
                 }
 
-                if (deliveryCompleted)
+                if (deliveryCompleted || deliveryOverflowed)
                 {
                     throw new ChannelClosedException();
                 }
@@ -1403,6 +1500,8 @@ public sealed class AcpSessionHandle : IAsyncDisposable, IAcpTurnHost, IAcpSessi
         {
             deliveryQueue.Clear();
             pendingDelta.Clear();
+            deliveryOverflowed = false;
+            queuedDeliveryChars = 0;
             if (pendingDelta.Capacity > MaxRetainedDeltaCapacity)
             {
                 pendingDelta.Capacity = 0;
@@ -1417,6 +1516,7 @@ public sealed class AcpSessionHandle : IAsyncDisposable, IAcpTurnHost, IAcpSessi
             deliveryCompleted = true;
             deliveryQueue.Clear();
             pendingDelta.Clear();
+            queuedDeliveryChars = 0;
         }
 
         deliverySignal.Writer.TryComplete();

@@ -13,6 +13,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             // The session reads idle again: a receipt the window could not take while it read busy belongs in the
             // session now, not left in the sender's durable outbox waiting for an event that already happened.
             FlushPendingSessionMessages(sessionId);
+            // A session that just stopped being live may now be evicted: a background turn that ran past the UI cache
+            // limit used to stay rooted until the user happened to switch sessions.
+            EvictExcessSessionUiStates();
         });
 
     /// <summary>

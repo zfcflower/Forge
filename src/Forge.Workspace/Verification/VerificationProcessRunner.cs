@@ -26,9 +26,26 @@ public interface IVerificationProcessRunner
 /// <summary>Runs <c>dotnet test --project</c> in the workspace and captures bounded output.</summary>
 public sealed class DotNetTestRunner : IVerificationProcessRunner
 {
+    private const int MaxCaptureCharacters = 1024 * 1024;
+    private const int GateConcurrency = 2;
+    private static readonly SemaphoreSlim ConcurrencyGate = new(GateConcurrency, GateConcurrency);
+
     public async Task<VerificationProcessResult> RunAsync(VerificationProcessRequest request, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        await ConcurrencyGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await RunCoreAsync(request, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            ConcurrencyGate.Release();
+        }
+    }
+
+    private static async Task<VerificationProcessResult> RunCoreAsync(VerificationProcessRequest request, CancellationToken ct)
+    {
         var start = new ProcessStartInfo
         {
             FileName = request.FileName,
@@ -61,8 +78,8 @@ public sealed class DotNetTestRunner : IVerificationProcessRunner
             return new VerificationProcessResult(-1, string.Empty, string.Empty, exception.Message);
         }
 
-        var stdout = process.StandardOutput.ReadToEndAsync(ct);
-        var stderr = process.StandardError.ReadToEndAsync(ct);
+        var stdout = ReadTailAsync(process.StandardOutput);
+        var stderr = ReadTailAsync(process.StandardError);
         try
         {
             await process.WaitForExitAsync(ct).ConfigureAwait(false);
@@ -79,6 +96,17 @@ public sealed class DotNetTestRunner : IVerificationProcessRunner
                 ForgeLog.Warn("verification", "the cancelled test process had already exited before it could be killed.", exception);
             }
 
+            try
+            {
+                await Task.WhenAll(stdout, stderr).WaitAsync(TimeSpan.FromSeconds(2), CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                // The pipes close when the killed process exits; a read that does not finish in the grace window must
+                // not hide the cancellation itself.
+                ForgeLog.Warn("verification", "timed out waiting for the cancelled test process pipes to close.", exception);
+            }
+
             throw;
         }
 
@@ -86,6 +114,53 @@ public sealed class DotNetTestRunner : IVerificationProcessRunner
             process.ExitCode,
             await stdout.ConfigureAwait(false),
             await stderr.ConfigureAwait(false));
+    }
+
+    private static async Task<string> ReadTailAsync(StreamReader reader)
+    {
+        var buffer = new char[16 * 1024];
+        var capture = new System.Text.StringBuilder();
+        try
+        {
+            while (true)
+            {
+                var read = await reader.ReadAsync(buffer, CancellationToken.None).ConfigureAwait(false);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                capture.Append(buffer, 0, read);
+                if (capture.Length > MaxCaptureCharacters * 2)
+                {
+                    var skip = capture.Length - MaxCaptureCharacters;
+                    if (char.IsLowSurrogate(capture[skip]))
+                    {
+                        skip++;
+                    }
+
+                    capture.Remove(0, skip);
+                }
+            }
+        }
+        catch (Exception exception) when (exception is IOException or ObjectDisposedException or InvalidOperationException)
+        {
+            // The process ended while its pipe was still being read; keep what already arrived.
+            ForgeLog.Warn("verification", "reading test process output stopped before EOF; keeping the tail read so far.", exception);
+        }
+
+        if (capture.Length > MaxCaptureCharacters)
+        {
+            var skip = capture.Length - MaxCaptureCharacters;
+            if (char.IsLowSurrogate(capture[skip]))
+            {
+                skip++;
+            }
+
+            capture.Remove(0, skip);
+        }
+
+        return capture.ToString();
     }
 }
 

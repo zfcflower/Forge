@@ -220,6 +220,21 @@ public sealed partial class SqliteSessionStore
                 await messages.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
             }
 
+            await using (var refs = Command(
+                             connection,
+                             transaction,
+                             """
+                             INSERT OR IGNORE INTO message_media_refs (session_id, seq, media_id)
+                             SELECT $target, seq, media_id FROM message_media_refs
+                             WHERE session_id = $source AND seq < $before
+                             """))
+            {
+                refs.Parameters.AddWithValue("$target", targetSessionId);
+                refs.Parameters.AddWithValue("$source", sourceSessionId);
+                refs.Parameters.AddWithValue("$before", beforeSeq);
+                await refs.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+
             await using (var compactions = Command(
                              connection,
                              transaction,
@@ -296,6 +311,8 @@ public sealed partial class SqliteSessionStore
         bool clearSessionState,
         CancellationToken ct) : WriteOp<bool>(ct)
     {
+        private readonly List<string> _mediaFiles = [];
+
         public override bool UsesSavepoint => true;
 
         protected override async ValueTask<bool> ExecuteAsync(
@@ -304,9 +321,25 @@ public sealed partial class SqliteSessionStore
             SeqAllocator sequences)
         {
             _ = sequences;
+            _mediaFiles.Clear();
             if (!await SessionExistsAsync(connection, transaction, sessionId).ConfigureAwait(false))
             {
                 return false;
+            }
+
+            var mediaCandidates = new HashSet<string>(StringComparer.Ordinal);
+            await using (var selectMedia = Command(
+                             connection,
+                             transaction,
+                             "SELECT media_id FROM message_media_refs WHERE session_id = $id AND seq >= $from"))
+            {
+                selectMedia.Parameters.AddWithValue("$id", sessionId);
+                selectMedia.Parameters.AddWithValue("$from", fromSeq);
+                await using var reader = await selectMedia.ExecuteReaderAsync(CancellationToken.None).ConfigureAwait(false);
+                while (await reader.ReadAsync(CancellationToken.None).ConfigureAwait(false))
+                {
+                    mediaCandidates.Add(reader.GetString(0));
+                }
             }
 
             var exactTurn = await MetricBoundaryTurnAsync(connection, transaction, sessionId, fromSeq).ConfigureAwait(false);
@@ -326,6 +359,21 @@ public sealed partial class SqliteSessionStore
                 messages.Parameters.AddWithValue("$id", sessionId);
                 messages.Parameters.AddWithValue("$from", fromSeq);
                 await messages.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+
+            await using (var refs = Command(
+                             connection,
+                             transaction,
+                             "DELETE FROM message_media_refs WHERE session_id = $id AND seq >= $from"))
+            {
+                refs.Parameters.AddWithValue("$id", sessionId);
+                refs.Parameters.AddWithValue("$from", fromSeq);
+                await refs.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+
+            if (mediaCandidates.Count > 0)
+            {
+                _mediaFiles.AddRange(await RemoveUnreferencedMediaRefsAsync(connection, transaction, mediaCandidates).ConfigureAwait(false));
             }
 
             await using (var compactions = Command(
@@ -410,6 +458,13 @@ public sealed partial class SqliteSessionStore
             return true;
         }
 
-        protected override void OnCommitted() => owner._lastSeq.TryRemove(sessionId, out _);
+        protected override void OnCommitted()
+        {
+            owner._lastSeq.TryRemove(sessionId, out _);
+            foreach (var mediaId in _mediaFiles)
+            {
+                owner.DeleteMediaFileIfUnprotected(mediaId);
+            }
+        }
     }
 }

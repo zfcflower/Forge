@@ -465,7 +465,8 @@ public sealed class SubAgentReuseTests
         Assert.NotEqual(first.AgentId, second.AgentId);
         Assert.False(scheduler.TryGetInstance(first.AgentId, out _));
         Assert.Equal(SubAgentControlResult.AlreadyFinished, scheduler.Stop(first.AgentId, null));
-        Assert.True(scheduler.TryGetInstance(automation.AgentId, out _));
+        Assert.False(scheduler.TryGetInstance(automation.AgentId, out _));
+        Assert.Equal(SubAgentControlResult.AlreadyFinished, scheduler.Stop(automation.AgentId, null));
         Assert.True(scheduler.TryGetInstance(second.AgentId, out _));
 
         // Explicit resumeId on an expired reusable child deterministically fails once its window has closed.
@@ -480,7 +481,7 @@ public sealed class SubAgentReuseTests
         Assert.False(rebuilt.TryGetInstance(second.AgentId, out _));
         Assert.Equal(SubAgentControlResult.AlreadyFinished, rebuilt.Stop(second.AgentId, null));
         Assert.Equal(SubAgentControlResult.AlreadyFinished, rebuilt.Stop(first.AgentId, null));
-        Assert.True(rebuilt.TryGetInstance(automation.AgentId, out _));
+        Assert.False(rebuilt.TryGetInstance(automation.AgentId, out _));
     }
 
     [Fact]

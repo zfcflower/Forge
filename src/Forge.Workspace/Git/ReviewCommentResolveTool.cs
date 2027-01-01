@@ -12,10 +12,10 @@ namespace Forge.Workspace;
 internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) : GitToolBase(
     git,
     ReviewCommentResolveTool.Name,
-    "Answer one local review comment of this session (sent, or reviewer finding in draft): `apply` resolves after fixing; `push_back` (plain-words `note`, no jargon) disputes until user decides; `clarify` (`note`) asks user and stays open. " +
+    "Answer one local review comment of this session (sent, or reviewer finding in draft): `apply` resolves after fixing; `push_back` (plain-words `note` with the concrete evidence: path:line, run output or rule quote) disputes until user decides; `clarify` (`note`) asks user and stays open. " +
     "Refuses user drafts, other sessions, and `disputed`; on resolved/dismissed, `apply` is a no-op and `push_back`/`clarify` fail. Batch multiple via `run_code` (`Tools.WhenAll`).",
     """
-    {"type":"object","properties":{"commentId":{"type":"integer","description":"Comment id (`[rc/N]`, `[#N]`, or from `review_comments`)."},"verdict":{"type":"string","enum":["apply","push_back","clarify"],"description":"Resolution verdict."},"note":{"type":"string","description":"Fix summary (`apply`), or clear plain-words reason/question (required for `push_back`/`clarify`)."}},"required":["commentId","verdict"],"additionalProperties":false}
+    {"type":"object","properties":{"commentId":{"type":"integer","description":"Comment id (`[rc/N]`, `[#N]`, or from `review_comments`)."},"verdict":{"type":"string","enum":["apply","push_back","clarify"],"description":"Resolution verdict."},"note":{"type":"string","description":"Fix summary (`apply`), or clear plain-words reason/question (required for `push_back`/`clarify`; `push_back` states the concrete evidence: path:line, run output or rule quote)."}},"required":["commentId","verdict"],"additionalProperties":false}
     """,
     ToolSideEffect.Write)
 {

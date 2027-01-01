@@ -1792,7 +1792,7 @@ internal static class ForgeTranscriptMapper
                         IsImage = false,
                         Name = file.Name ?? Loc.Instance["files.name"],
                         MediaType = file.MediaType,
-                        MetaText = FormatByteSize(EstimateBase64Bytes(file.Data)),
+                        MetaText = FormatByteSize(file.Media?.SizeBytes ?? EstimateBase64Bytes(file.Data)),
                         Base64Data = lazyFromStore ? null : file.Data,
                         SourceBlock = lazyFromStore ? null : block,
                         MessageSeq = messageSeq,

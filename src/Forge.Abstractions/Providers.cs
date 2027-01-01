@@ -57,6 +57,12 @@ public sealed record ChatRequest(
     public IReadOnlyList<ChatMessage>? NativeRetainedMessages { get; init; }
 
     /// <summary>
+    /// Media store used to resolve lightweight external media references while a provider builds the wire request. Null
+    /// when the request's media blocks are already inline (custom hosts and tests).
+    /// </summary>
+    public IMediaStore? MediaStore { get; init; }
+
+    /// <summary>
     /// Whether the Chat Completions route accepts a chronological <c>system</c> role message mid-conversation. Set from the
     /// resolved model metadata, false when the catalog or override says nothing, so unknown compatible endpoints keep the
     /// wrapped user-text fallback.

@@ -23,6 +23,7 @@ internal static class ProviderRequestShaper
     // on every call. Weak keys keep the facts only while the block is alive.
     private static readonly ConditionalWeakTable<ImageBlock, ImageFacts> Images = new();
     private static readonly ConditionalWeakTable<FileBlock, FileFacts> Files = new();
+    private static readonly ConditionalWeakTable<MediaRef, PasswordFact> MediaPasswords = new();
 
     public static IReadOnlyList<ChatMessage> Shape(
         IReadOnlyList<ChatMessage> messages,
@@ -225,6 +226,23 @@ internal static class ProviderRequestShaper
         }
     }
 
+    private static string ImageLabel(ImageBlock image) => string.IsNullOrEmpty(image.Name) ? "image" : "\"" + image.Name + "\"";
+
+    private static string ImageInvalidNote(ImageBlock image) =>
+        "ERROR: Cannot read " + ImageLabel(image) + " (the image data is empty or not valid base64). Inform the user.";
+
+    private static string ImageUnsupportedFormatNote(ImageBlock image, string detected) =>
+        "ERROR: Cannot read " + ImageLabel(image) + " (unsupported image format: " + detected + "). Inform the user.";
+
+    private static string FileInvalidNote(FileBlock file, ModelInputs modality)
+    {
+        var kind = modality == ModelInputs.Pdf ? "PDF" : ModalityName(modality);
+        return "ERROR: Cannot read " + FileLabel(file, modality) + " (the " + kind + " data is empty or not valid base64). Inform the user.";
+    }
+
+    private static string FilePasswordNote(FileBlock file, ModelInputs modality) =>
+        "ERROR: Cannot read " + FileLabel(file, modality) + " (the PDF is password protected). Inform the user and ask for a copy without a password.";
+
     private static ContentBlock? ReplaceImage(
         ImageBlock image,
         ModelInputs? inputs,
@@ -233,16 +251,16 @@ internal static class ProviderRequestShaper
         bool toolResult)
     {
         var facts = FactsOf(image);
-        var label = string.IsNullOrEmpty(image.Name) ? "image" : "\"" + image.Name + "\"";
+        var label = ImageLabel(image);
         if (!facts.ValidBase64)
         {
-            return new TextBlock("ERROR: Cannot read " + label + " (the image data is empty or not valid base64). Inform the user.");
+            return new TextBlock(ImageInvalidNote(image));
         }
 
         var detected = facts.Detected;
         if (detected is not null && !detected.StartsWith("image/", StringComparison.Ordinal))
         {
-            return new TextBlock("ERROR: Cannot read " + label + " (unsupported image format: " + detected + "). Inform the user.");
+            return new TextBlock(ImageUnsupportedFormatNote(image, detected));
         }
 
         var modality = facts.Kind;
@@ -272,8 +290,7 @@ internal static class ProviderRequestShaper
         var modality = facts.Kind;
         if (!facts.HasValidBase64(file))
         {
-            var kind = modality == ModelInputs.Pdf ? "PDF" : ModalityName(modality);
-            return new TextBlock("ERROR: Cannot read " + FileLabel(file, modality) + " (the " + kind + " data is empty or not valid base64). Inform the user.");
+            return new TextBlock(FileInvalidNote(file, modality));
         }
 
         if (modality == ModelInputs.None)
@@ -298,7 +315,7 @@ internal static class ProviderRequestShaper
 
         if (modality == ModelInputs.Pdf && facts.NeedsPassword(file))
         {
-            return new TextBlock("ERROR: Cannot read " + FileLabel(file, modality) + " (the PDF is password protected). Inform the user and ask for a copy without a password.");
+            return new TextBlock(FilePasswordNote(file, modality));
         }
 
         return null;
@@ -314,35 +331,6 @@ internal static class ProviderRequestShaper
         string.IsNullOrWhiteSpace(file.Name)
             ? ModalityName(modality)
             : "\"" + file.Name + "\"";
-
-    private static byte[] DecodeBase64(string value)
-    {
-        var hasWhitespace = false;
-        foreach (var c in value)
-        {
-            if (char.IsWhiteSpace(c))
-            {
-                hasWhitespace = true;
-                break;
-            }
-        }
-
-        if (!hasWhitespace)
-        {
-            return Convert.FromBase64String(value);
-        }
-
-        var builder = new StringBuilder(value.Length);
-        foreach (var c in value)
-        {
-            if (!char.IsWhiteSpace(c))
-            {
-                builder.Append(c);
-            }
-        }
-
-        return Convert.FromBase64String(builder.ToString());
-    }
 
     private static IReadOnlyList<ChatMessage> BoundPass(
         IReadOnlyList<ChatMessage> messages,
@@ -469,8 +457,8 @@ internal static class ProviderRequestShaper
 
     private static long SizeOf(ContentBlock block) => block switch
     {
-        ImageBlock image => image.Data.Length,
-        FileBlock file => file.Data.Length,
+        ImageBlock image => image.EncodedLength,
+        FileBlock file => file.EncodedLength,
         _ => 0,
     };
 
@@ -487,6 +475,273 @@ internal static class ProviderRequestShaper
         return "[This " + label + " was removed to reduce the request size and is no longer available. Do not make claims about its contents from memory. If needed, read "
                + name + " again or ask the user to attach it again.]";
     }
+
+    /// <summary>
+    /// Validates the external media references kept in a provider request without reading their payloads as large base64
+    /// strings. Streaming stores keep the lightweight references for the provider body writer; a store without the
+    /// streaming companion falls back to full materialization.
+    /// </summary>
+    internal static ChatRequest PrepareProviderMediaRequest(ChatRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (request.MediaStore is not { } mediaStore)
+        {
+            return request;
+        }
+
+        if (mediaStore is not IMediaStreamStore)
+        {
+            return MaterializeRequest(request, ct);
+        }
+
+        var messages = PrepareMedia(request.Messages, mediaStore, ct);
+        var retained = request.NativeRetainedMessages is { } list
+            ? PrepareMedia(list, mediaStore, ct)
+            : null;
+        if (ReferenceEquals(messages, request.Messages)
+            && ReferenceEquals(retained, request.NativeRetainedMessages))
+        {
+            return request;
+        }
+
+        return request with { Messages = messages, NativeRetainedMessages = retained };
+    }
+
+    private static IReadOnlyList<ChatMessage> PrepareMedia(
+        IReadOnlyList<ChatMessage> messages,
+        IMediaStore mediaStore,
+        CancellationToken ct)
+    {
+        List<ChatMessage>? result = null;
+        for (var index = 0; index < messages.Count; index++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var message = messages[index];
+            var mapped = MapMessage(message, block => PrepareMediaBlock(block, mediaStore, ct));
+            if (result is null)
+            {
+                if (ReferenceEquals(mapped, message))
+                {
+                    continue;
+                }
+
+                result = new List<ChatMessage>(messages.Count);
+                for (var earlier = 0; earlier < index; earlier++)
+                {
+                    result.Add(messages[earlier]);
+                }
+            }
+
+            result.Add(mapped);
+        }
+
+        return result ?? messages;
+    }
+
+    private static ContentBlock? PrepareMediaBlock(ContentBlock block, IMediaStore mediaStore, CancellationToken ct)
+    {
+        switch (block)
+        {
+            case ToolResultBlock result:
+            {
+                var mapped = MapBlocks(result.Blocks, inner => PrepareMediaBlock(inner, mediaStore, ct));
+                return ReferenceEquals(mapped, result.Blocks) ? null : result with { Blocks = mapped };
+            }
+
+            case ImageBlock image when image.Media is { } media && string.IsNullOrEmpty(image.Data):
+            {
+                if (media.SizeBytes <= 0 || mediaStore is not IMediaStreamStore streamStore)
+                {
+                    return new TextBlock(ImageInvalidNote(image));
+                }
+
+                using var stream = streamStore.OpenMedia(media);
+                if (stream is null || (stream.CanSeek && stream.Length != media.SizeBytes))
+                {
+                    return new TextBlock(ImageInvalidNote(image));
+                }
+
+                Span<byte> head = stackalloc byte[32];
+                var read = 0;
+                while (read < head.Length)
+                {
+                    var count = stream.Read(head[read..]);
+                    if (count == 0)
+                    {
+                        break;
+                    }
+
+                    read += count;
+                }
+
+                if (read == 0)
+                {
+                    return new TextBlock(ImageInvalidNote(image));
+                }
+
+                var detected = DetectImage(head[..read]);
+                if (detected is not null && !detected.StartsWith("image/", StringComparison.Ordinal))
+                {
+                    return new TextBlock(ImageUnsupportedFormatNote(image, detected));
+                }
+
+                return detected is not null && !string.Equals(detected, image.MediaType, StringComparison.OrdinalIgnoreCase)
+                    ? image with { MediaType = detected }
+                    : null;
+            }
+
+            case FileBlock file when file.Media is { } media && string.IsNullOrEmpty(file.Data):
+            {
+                var modality = Modality(Essence(file.MediaType));
+                if (media.SizeBytes <= 0 || mediaStore is not IMediaStreamStore streamStore)
+                {
+                    return new TextBlock(FileInvalidNote(file, modality));
+                }
+
+                using var stream = streamStore.OpenMedia(media);
+                if (stream is null || (stream.CanSeek && stream.Length != media.SizeBytes))
+                {
+                    return new TextBlock(FileInvalidNote(file, modality));
+                }
+
+                if (modality == ModelInputs.Pdf && MediaNeedsPassword(media, stream))
+                {
+                    return new TextBlock(FilePasswordNote(file, modality));
+                }
+
+                return null;
+            }
+
+            default:
+                return null;
+        }
+    }
+
+    internal static ChatRequest MaterializeRequest(ChatRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (request.MediaStore is not { } mediaStore)
+        {
+            return request;
+        }
+
+        var messages = MaterializeMedia(request.Messages, mediaStore, ct);
+        var retained = request.NativeRetainedMessages is { } list
+            ? MaterializeMedia(list, mediaStore, ct)
+            : null;
+        if (ReferenceEquals(messages, request.Messages)
+            && ReferenceEquals(retained, request.NativeRetainedMessages))
+        {
+            return request;
+        }
+
+        return request with { Messages = messages, NativeRetainedMessages = retained };
+    }
+
+    /// <summary>
+    /// Replaces every external media reference left after bounding with its inline base64 payload. Runs only on the
+    /// request copy right before it is sent, so history and compaction state stay lightweight while dropped media is never
+    /// read from disk. Missing or unreadable blobs become the same readable error notes an invalid inline block gets.
+    /// </summary>
+    internal static IReadOnlyList<ChatMessage> MaterializeMedia(
+        IReadOnlyList<ChatMessage> messages,
+        IMediaStore mediaStore,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+        ArgumentNullException.ThrowIfNull(mediaStore);
+        List<ChatMessage>? result = null;
+        for (var index = 0; index < messages.Count; index++)
+        {
+            var message = messages[index];
+            var mapped = MapMessage(message, block => MaterializeBlock(block, mediaStore, ct));
+            if (result is null)
+            {
+                if (ReferenceEquals(mapped, message))
+                {
+                    continue;
+                }
+
+                result = new List<ChatMessage>(messages.Count);
+                for (var earlier = 0; earlier < index; earlier++)
+                {
+                    result.Add(messages[earlier]);
+                }
+            }
+
+            result.Add(mapped);
+        }
+
+        return result ?? messages;
+    }
+
+    private static ContentBlock? MaterializeBlock(ContentBlock block, IMediaStore mediaStore, CancellationToken ct)
+    {
+        switch (block)
+        {
+            case ToolResultBlock result:
+            {
+                var mapped = MapBlocks(result.Blocks, inner => MaterializeBlock(inner, mediaStore, ct));
+                return ReferenceEquals(mapped, result.Blocks) ? null : result with { Blocks = mapped };
+            }
+
+            case ImageBlock image when image.Media is { } media && string.IsNullOrEmpty(image.Data):
+            {
+                var base64 = mediaStore.ReadBase64(media, ct);
+                if (string.IsNullOrEmpty(base64))
+                {
+                    return new TextBlock(ImageInvalidNote(image));
+                }
+
+                var detected = DetectImage(base64);
+                if (detected is not null && !detected.StartsWith("image/", StringComparison.Ordinal))
+                {
+                    return new TextBlock(ImageUnsupportedFormatNote(image, detected));
+                }
+
+                return image with
+                {
+                    MediaType = detected ?? image.MediaType,
+                    Data = base64,
+                    Media = null,
+                };
+            }
+
+            case FileBlock file when file.Media is { } media && string.IsNullOrEmpty(file.Data):
+            {
+                var base64 = mediaStore.ReadBase64(media, ct);
+                var modality = Modality(Essence(file.MediaType));
+                if (string.IsNullOrEmpty(base64))
+                {
+                    return new TextBlock(FileInvalidNote(file, modality));
+                }
+
+                if (modality == ModelInputs.Pdf && MediaNeedsPassword(media, base64))
+                {
+                    return new TextBlock(FilePasswordNote(file, modality));
+                }
+
+                return file with { Data = base64, Media = null };
+            }
+
+            case FileMentionBlock mention when mention.Media is { } media && string.IsNullOrEmpty(mention.DataBase64):
+            {
+                var base64 = mediaStore.ReadBase64(media, ct);
+                return string.IsNullOrEmpty(base64) ? null : mention with { DataBase64 = base64, Media = null };
+            }
+
+            default:
+                return null;
+        }
+    }
+
+    private static bool MediaNeedsPassword(MediaRef media, string base64) =>
+        MediaPasswords.GetValue(media, _ => new PasswordFact(PdfPassword.NeedsPassword(base64))).Value;
+
+    private static bool MediaNeedsPassword(MediaRef media, Stream stream) =>
+        MediaPasswords.GetValue(media, _ => new PasswordFact(PdfPassword.NeedsPassword(stream, media.SizeBytes))).Value;
+
+    private sealed record PasswordFact(bool Value);
 
     private static ChatMessage MapMessage(ChatMessage message, Func<ContentBlock, ContentBlock?> map)
     {
@@ -591,7 +846,7 @@ internal static class ProviderRequestShaper
         return length > 0 && length % 4 == 0;
     }
 
-    private static string? DetectImage(string base64)
+    internal static string? DetectImage(string base64)
     {
         var sample = base64;
         var lead = sample.AsSpan(0, Math.Min(128, sample.Length));
@@ -645,6 +900,11 @@ internal static class ProviderRequestShaper
             return null;
         }
 
+        return DetectImage(bytes);
+    }
+
+    private static string? DetectImage(ReadOnlySpan<byte> bytes)
+    {
         if (bytes.Length >= 8
             && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47
             && bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A)
@@ -676,7 +936,7 @@ internal static class ProviderRequestShaper
         return null;
     }
 
-    private static bool StartsWithAscii(byte[] bytes, string text)
+    private static bool StartsWithAscii(ReadOnlySpan<byte> bytes, string text)
     {
         if (bytes.Length < text.Length)
         {
@@ -699,6 +959,19 @@ internal static class ProviderRequestShaper
         public static ImageFacts Read(ImageBlock image)
         {
             var declared = Essence(image.MediaType);
+            if (image.Media is { } media)
+            {
+                // Externalization only stores payloads that were valid base64; materialization validates and detects the
+                // actual image format before the request reaches the provider.
+                var externalModality = Modality(declared);
+                if (externalModality == ModelInputs.None)
+                {
+                    externalModality = ModelInputs.Image;
+                }
+
+                return new ImageFacts(media.SizeBytes > 0, declared, null, declared, externalModality);
+            }
+
             if (!IsValidBase64(image.Data))
             {
                 return new ImageFacts(false, declared, null, declared, ModelInputs.None);
@@ -736,16 +1009,22 @@ internal static class ProviderRequestShaper
         {
             lock (gate)
             {
-                validBase64 ??= IsValidBase64(file.Data);
+                validBase64 ??= file.Media is { } media ? media.SizeBytes > 0 : IsValidBase64(file.Data);
                 return validBase64.Value;
             }
         }
 
         public bool NeedsPassword(FileBlock file)
         {
+            if (file.Media is not null)
+            {
+                // The external payload is checked when the kept media block is materialized for a real request.
+                return false;
+            }
+
             lock (gate)
             {
-                needsPassword ??= PdfPassword.NeedsPassword(DecodeBase64(file.Data));
+                needsPassword ??= PdfPassword.NeedsPassword(file.Data);
                 return needsPassword.Value;
             }
         }

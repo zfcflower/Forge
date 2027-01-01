@@ -37,6 +37,19 @@ public sealed class HiddenModelsTests : IDisposable
     }
 
     [Fact]
+    public void A_failed_preferences_read_is_not_cached()
+    {
+        var settingsPath = Path.Combine(Root, "settings.json");
+        File.WriteAllText(settingsPath, "{ not valid json");
+        var stamp = File.GetLastWriteTimeUtc(settingsPath);
+        Assert.True(ForgeSettingsStore.LoadPreferencesSnapshot(settingsPath).ChatToolImagesToModel);
+
+        File.WriteAllText(settingsPath, """{"preferences":{"chatToolImagesToModel":false}}""");
+        File.SetLastWriteTimeUtc(settingsPath, stamp);
+        Assert.False(ForgeSettingsStore.LoadPreferencesSnapshot(settingsPath).ChatToolImagesToModel);
+    }
+
+    [Fact]
     public async Task The_models_tool_hides_a_model_only_on_the_provider_that_hid_it()
     {
         var configured = new[]

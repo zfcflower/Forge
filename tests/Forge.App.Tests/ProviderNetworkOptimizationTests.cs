@@ -213,6 +213,25 @@ public sealed class ProviderNetworkOptimizationTests : IDisposable
     }
 
     [Fact]
+    public void ProviderJson_WriteRaw_preserves_nested_escapes_and_unicode()
+    {
+        var raw = "{\"text\":\"line\\n\\\"quoted\\\"\\\\slash\\/tab\\t\\u00e9\\uD83D\\uDE00\",\"n\":42,\"ok\":true,\"items\":[null,\"x\"]}";
+        using var buffer = ProviderJson.Write(writer =>
+        {
+            writer.WritePropertyName("arguments");
+            ProviderJson.WriteRaw(writer, raw);
+        });
+        using var wire = new MemoryStream();
+        buffer.CopyTo(wire);
+        using var document = JsonDocument.Parse(wire.ToArray());
+        var arguments = document.RootElement.GetProperty("arguments");
+        Assert.Equal("line\n\"quoted\"\\slash/tab\t\u00e9\uD83D\uDE00", arguments.GetProperty("text").GetString());
+        Assert.Equal(42, arguments.GetProperty("n").GetInt32());
+        Assert.True(arguments.GetProperty("ok").GetBoolean());
+        Assert.Equal("x", arguments.GetProperty("items")[1].GetString());
+    }
+
+    [Fact]
     public async Task OpenAiCompatibleProvider_serializes_large_attachment_and_long_text_without_corruption()
     {
         var largeBase64 = Convert.ToBase64String(new byte[20_000]);

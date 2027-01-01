@@ -26,6 +26,10 @@ public static class ReviewReportText
     /// <summary>How many open findings an approval-blocked report lists before counting the rest.</summary>
     private const int MaxListedOpenFindings = 5;
 
+    /// <summary>The one verification rule every branch that hands findings back to the caller carries.</summary>
+    private const string VerifyFindings =
+        "Verify each finding against the code (and a targeted run when cheap) before acting: fix a confirmed finding and resolve it with review_comment_resolve `apply` (commentId is the number in [#N] from the findings list or from review_comments; batch via run_code when resolving many); for a sent finding the code or a run disproves, push_back with the concrete evidence in note (it stays open for the user to decide in the review panel); for a sent finding you cannot judge, clarify with the question; for a draft finding, report the disproving evidence or question to the user instead (the user sends or dismisses drafts). Never skip or resolve a finding you did not fix or disprove; after the user decides a push_back or answers a clarify, act on the result.";
+
     /// <summary>First line of the tool result: "verdict: approve" / "verdict: request changes" / "verdict: unstructured".</summary>
     public static string VerdictLine(ReviewVerdict verdict) => verdict switch
     {
@@ -34,7 +38,7 @@ public static class ReviewReportText
         _ => "verdict: unstructured",
     };
 
-    /// <summary>What the caller must do next, per verdict (2 sentences max).</summary>
+    /// <summary>What the caller must do next, per verdict, including verifying each finding before acting on it.</summary>
     /// <param name="verdict">What the reviewer's report block said.</param>
     /// <param name="policy">The auto-fix settings, read on every result.</param>
     /// <param name="round">How many non-approving review rounds the step already has.</param>
@@ -106,17 +110,18 @@ public static class ReviewReportText
 
                 if (awaiting == 0)
                 {
-                    return head + " Resolve each one you actually addressed with review_comment_resolve (commentId is the number in [#N] from the findings list or from review_comments; batch via run_code when resolving many), then request this step's review again with spawn_agent (kind \"Reviewer\" and the same review request). Do not report the step as approved while any reviewer finding on it is open.";
+                    return head + " " + VerifyFindings + " Once every finding is resolved or dismissed, request this step's review again with spawn_agent (kind \"Reviewer\" and the same review request). Do not report the step as approved while any reviewer finding on it is open.";
                 }
 
                 var ask = " " + awaiting.ToString(CultureInfo.InvariantCulture)
                     + (awaiting == 1 ? " of them is" : " of them are")
-                    + " waiting for the user's decision (" + awaitingIds + "): ask the user with ask_user_question — name each id and your reason — and wait; the user decides, then continue from their answer. Do not retry review_comment_resolve on those findings.";
+                    + " waiting for the user's decision (" + awaitingIds + "): ask the user with ask_user_question - name each id and your reason - and wait; the user decides, then continue from their answer: a rejected push_back or answered clarify must be addressed (fix and apply, or push_back again with new evidence), while an accepted push back dismisses the finding. Do not call review_comment_resolve on a finding before the user decides or answers it.";
                 var rest = ordinary > 0
-                    ? " Resolve the " + ordinary.ToString(CultureInfo.InvariantCulture)
-                        + (ordinary == 1 ? " other finding you actually addressed" : " other findings you actually addressed")
-                        + " with review_comment_resolve (commentId is the number in [#N] from the findings list or from review_comments; batch via run_code when resolving many). After the user decides, request this step's review again with spawn_agent (kind \"Reviewer\" and the same review request)."
-                    : " After the user decides, request this step's review again with spawn_agent (kind \"Reviewer\" and the same review request).";
+                    ? " For the " + ordinary.ToString(CultureInfo.InvariantCulture)
+                        + (ordinary == 1 ? " other finding, " : " other findings, ")
+                        + VerifyFindings
+                        + " Once every finding is resolved or dismissed, request this step's review again with spawn_agent (kind \"Reviewer\" and the same review request)."
+                    : " Once every finding is resolved or dismissed, request this step's review again with spawn_agent (kind \"Reviewer\" and the same review request).";
                 return head + ask + rest + " Do not report the step as approved while any reviewer finding on it is open.";
             }
 
@@ -134,36 +139,36 @@ public static class ReviewReportText
         {
             if (!policy.AutoFix)
             {
-                return "Do not fix these findings on your own. Report them to the user, with the verdict, and wait for their decision; do not start another review until they ask for it."
+                return "Verify each finding against the code (and a targeted run when cheap) before reporting it. Do not fix these findings on your own: report the verdict and each finding to the user, stating which you confirmed and which the code or a run disproves with the concrete evidence (these findings are drafts the user sends or dismisses; do not call review_comment_resolve on them), then wait for the user's decision; do not start another review until they ask for it."
                     + (stepReview && !adoptedCommit ? " The step is not settled until the findings are resolved or dismissed and it is reviewed again." : string.Empty);
             }
 
             if (!stepReview)
             {
-                return "Address the findings in the working tree, resolve addressed findings via review_comment_resolve (commentId is the number in [#N] from the findings list or from review_comments; batch via run_code when resolving many), then request the same scope review again with spawn_agent (kind Reviewer and the same review request). Scope-review findings do not gate a step; they are the reviewer's findings the user sees in the review panel.";
+                return "Verify each finding against the code first: fix the confirmed findings in the working tree and resolve them via review_comment_resolve `apply` (commentId is the number in [#N] from the findings list or from review_comments; batch via run_code when resolving many); for a finding the code or a run disproves, push_back with the concrete evidence in note; for one you cannot judge, clarify with the question. If any finding is pushed back or clarified, report it to the user with ask_user_question and wait for the user's decision; act on the result (fix a rejected push_back or answered clarify, or leave an accepted push back dismissed). Once every finding is fixed and applied or dismissed, request the same scope review again with spawn_agent (kind Reviewer and the same review request). Scope-review findings do not gate a step; they are the reviewer's findings the user sees in the review panel.";
             }
 
             var limit = Math.Max(1, policy.MaxRounds);
             if (round < 0)
             {
-                return "The automatic fix rounds for this step are over (terminal): stop fixing and do not start another review. Summarize the findings that still stand and ask the user with ask_user_question how to proceed."
+                return "Verify each finding against the code first (these findings are drafts the user sends or dismisses): stop fixing and do not start another review. Summarize the findings you confirmed and those the code or a run disproves with the concrete evidence, and ask the user with ask_user_question how to proceed."
                     + (adoptedCommit ? string.Empty : " The step is not settled (changes requested).");
             }
 
             if (round > limit)
             {
-                return $"This was review round {round}, beyond the limit of {limit} automatic fix rounds. Stop fixing and do not start another review: summarize the findings that still stand and ask the user with ask_user_question how to proceed."
+                return $"This was review round {round}, beyond the limit of {limit} automatic fix rounds. Verify each finding against the code first (these findings are drafts the user sends or dismisses): stop fixing and do not start another review. Summarize the findings you confirmed and those the code or a run disproves with the concrete evidence, and ask the user with ask_user_question how to proceed."
                     + (adoptedCommit ? string.Empty : " The step is not settled (changes requested).");
             }
 
             if (adoptedCommit)
             {
-                return "Address the findings in the working tree and resolve addressed findings via review_comment_resolve (commentId is the number in [#N] from the findings list or from review_comments; batch via run_code when resolving many). This commit belongs to no plan step, so there is nothing to reopen; make the fix and commit it, then review the follow-up commit when it appears as a new adopted entry.";
+                return "Verify each finding against the code first: fix the confirmed findings in the working tree and resolve them via review_comment_resolve `apply` (commentId is the number in [#N] from the findings list or from review_comments; batch via run_code when resolving many); for a finding the code or a run disproves, push_back with the concrete evidence in note; for one you cannot judge, clarify with the question. If any finding is pushed back or clarified, report it to the user with ask_user_question and wait for the user's decision, then act on the result. This commit belongs to no plan step, so there is nothing to reopen: make and commit the confirmed fixes, then review the follow-up commit when it appears as a new adopted entry; if every finding was dismissed with no fix, request this step's review again with spawn_agent (kind \"Reviewer\", review.stepId set to this step's id).";
             }
 
-            return "Set this same step back to in_progress with todo_update (that opens a fresh work window for the fix), fix all reviewer findings of this review together, and resolve fixed findings via review_comment_resolve (commentId is the number in [#N] from the findings list or from review_comments; batch via run_code when resolving many). Then mark the step done with todo_update using a fresh summary, verification and commitSubject (the host commits only this step's new delta); the host automatically reviews the step again when you mark it done"
+            return "Verify each reviewer finding against the code (and a targeted run when cheap) first. Set this same step back to in_progress with todo_update (that opens a fresh work window for the fix) only when a finding is confirmed; fix all confirmed findings of this review together and resolve them with review_comment_resolve `apply` (commentId is the number in [#N] from the findings list or from review_comments; batch via run_code when resolving many). For a finding the code or a run disproves, push_back with the concrete evidence in note; for one you cannot judge, clarify with the question. If any finding is pushed back or clarified, report it to the user with ask_user_question and wait for the user's decision before marking the step done; act on the result (fix and apply a rejected push_back or answered clarify; leave an accepted push back dismissed). After confirmed fixes are made, mark the step done with todo_update using a fresh summary, verification and commitSubject (the host commits only this step's new delta); the host automatically reviews the step again when you mark it done"
                 + (round > 0 ? $" (round {round} of {limit} used)" : string.Empty)
-                + ". Do not report the step as approved while any reviewer finding on it remains open.";
+                + ". If no fix changed any file (every finding was dismissed or closed on user decision), request this step's review again yourself with spawn_agent (kind \"Reviewer\", review.stepId set to this step's id). Do not report the step as approved while any reviewer finding on it remains open.";
         }
 
         return "The reviewer returned no valid report block, so this review has no verdict and is not an approval: ask for another review of the same change set before relying on it.";

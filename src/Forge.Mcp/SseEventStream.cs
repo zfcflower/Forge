@@ -11,12 +11,13 @@ internal readonly record struct SseEvent(string? Id, string? Name, string Data);
 internal sealed class SseEventStream : IDisposable
 {
     private const int BufferSize = 8192;
+    private const int MaxRetainedEventBytes = 64 * 1024;
     private static readonly UTF8Encoding SharedUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
 
     private readonly Stream stream;
     private byte[]? buffer;
-    private readonly ArrayBufferWriter<byte> lineBuffer = new(256);
-    private readonly ArrayBufferWriter<byte> dataBuffer = new(512);
+    private ArrayBufferWriter<byte> lineBuffer = new(256);
+    private ArrayBufferWriter<byte> dataBuffer = new(512);
 
     private int offset;
     private int available;
@@ -143,7 +144,7 @@ internal sealed class SseEventStream : IDisposable
             var evt = AcceptLine(line);
             if (lineBuffer.WrittenCount > 0)
             {
-                lineBuffer.ResetWrittenCount();
+                ResetLineBuffer();
             }
 
             if (evt is not null)
@@ -169,7 +170,7 @@ internal sealed class SseEventStream : IDisposable
         if (lineBuffer.WrittenCount > 0)
         {
             var flushed = AcceptLine(lineBuffer.WrittenSpan);
-            lineBuffer.ResetWrittenCount();
+            ResetLineBuffer();
             if (flushed is not null)
             {
                 return flushed;
@@ -249,11 +250,31 @@ internal sealed class SseEventStream : IDisposable
         if (dataBuffer.WrittenCount > 0)
         {
             var payload = SharedUtf8.GetString(dataBuffer.WrittenSpan);
-            dataBuffer.ResetWrittenCount();
+            if (dataBuffer.Capacity > MaxRetainedEventBytes)
+            {
+                dataBuffer = new ArrayBufferWriter<byte>(512);
+            }
+            else
+            {
+                dataBuffer.ResetWrittenCount();
+            }
+
             return new SseEvent(id, name, payload);
         }
 
         return hadData || id is not null ? new SseEvent(id, name, string.Empty) : null;
+    }
+
+    private void ResetLineBuffer()
+    {
+        if (lineBuffer.Capacity > MaxRetainedEventBytes)
+        {
+            lineBuffer = new ArrayBufferWriter<byte>(256);
+        }
+        else
+        {
+            lineBuffer.ResetWrittenCount();
+        }
     }
 
     private static string DecodeEventName(ReadOnlySpan<byte> value)

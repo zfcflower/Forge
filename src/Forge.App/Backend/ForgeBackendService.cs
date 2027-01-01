@@ -216,7 +216,11 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
     private readonly ForgeReviewConclusionStore _reviewConclusions;
     private readonly ForgeReviewFindingSeam _reviewFindings;
     private readonly ForgeAdoptedCommitSource _adoptedCommits;
-    private readonly FileTools _fileTools = new();
+    private readonly ProcessRunner _processRunner = new();
+    private readonly AgentConcurrencyBudget _agentSlots = new(DefaultAgentConcurrency);
+    private readonly Lock _sharedToolLock = new();
+    private FileTools? _sharedFileTools;
+    private SpecTools? _sharedSpecTools;
     private readonly WorktreeManager _worktrees;
     private readonly HttpClient _httpClient;
     private readonly InteractiveApprovalHandler _approvalHandler;
@@ -235,7 +239,8 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
     /// <summary>
     /// Sessions whose hosts have to be released as soon as their running turn ends: an archive or a purge that arrived
     /// while a turn was in flight cannot pull the host out from under that turn, so the release is deferred to
-    /// <see cref="EndSessionTurn"/> instead of being dropped.
+    /// <see cref="EndSessionTurn"/> instead of being dropped. Value 1 marks a release deferred by closing a session's UI
+    /// tab, which a reopen cancels; 0 marks an archive or purge that goes ahead once the work settles.
     /// </summary>
     private readonly ConcurrentDictionary<string, byte> _pendingHostReleases = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> _forkingSessions = new(StringComparer.Ordinal);
@@ -510,8 +515,8 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                     break;
                 case AgentAssistantPersisted when isRoot:
                     // The answer is in the store now: a reopened transcript reads it there and must not draw it twice.
-                    entry.PartialText.Clear();
-                    entry.PartialThinking.Clear();
+                    ClearPartialBuffer(entry.PartialText);
+                    ClearPartialBuffer(entry.PartialThinking);
                     break;
             }
         }
@@ -563,12 +568,21 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                 if (entry.ActiveTurns == 0)
                 {
                     entry.ActiveTools.RemoveAll(static tool => string.Equals(tool.AgentId, "root", StringComparison.Ordinal));
-                    entry.PartialText.Clear();
-                    entry.PartialThinking.Clear();
+                    ClearPartialBuffer(entry.PartialText);
+                    ClearPartialBuffer(entry.PartialThinking);
                     entry.Steps = null;
                     entry.TurnNumber = 0;
                     entry.TurnStartedAt = default;
                 }
+            }
+        }
+
+        private static void ClearPartialBuffer(StringBuilder buffer)
+        {
+            buffer.Clear();
+            if (buffer.Capacity > 16 * 1024)
+            {
+                buffer.Capacity = 0;
             }
         }
 
@@ -691,6 +705,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
     {
         _paths = paths ?? throw new ArgumentNullException(nameof(paths));
         Directory.CreateDirectory(_paths.UserDataDirectory);
+        _agentSlots.SetLimit(Math.Clamp(ForgeSettingsStore.LoadPreferencesSnapshot(_paths.SettingsPath).AgentsMaxParallelSubAgents, 1, 16));
         ForgeNetworkRuntime.Initialize(_paths.SettingsPath);
         _runtime = new ForgeAppRuntime(_paths);
         _runtime.McpChanged += OnRuntimeMcpChanged;
@@ -816,6 +831,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         if (!string.IsNullOrEmpty(sessionId))
         {
             _sessionActivity.PruneIdle(sessionId, () => HasLiveWork(sessionId));
+            RetryPendingHostRelease(sessionId);
         }
     }
 
@@ -1005,22 +1021,48 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
 
     public void MarkSessionOpenInUi(string sessionId)
     {
-        if (!string.IsNullOrEmpty(sessionId))
+        if (string.IsNullOrEmpty(sessionId))
+        {
+            return;
+        }
+
+        lock (_sessionHostLifecycleLock)
         {
             _uiOpenSessions[sessionId] = 0;
+            if (_pendingHostReleases.TryGetValue(sessionId, out var reason) && reason == 1)
+            {
+                _pendingHostReleases.TryRemove(sessionId, out _);
+            }
         }
     }
 
-    public bool IsSessionOpenInUi(string sessionId) =>
-        !string.IsNullOrEmpty(sessionId) && _uiOpenSessions.ContainsKey(sessionId);
+    public bool IsSessionOpenInUi(string sessionId)
+    {
+        if (string.IsNullOrEmpty(sessionId))
+        {
+            return false;
+        }
+
+        lock (_sessionHostLifecycleLock)
+        {
+            return _uiOpenSessions.ContainsKey(sessionId);
+        }
+    }
 
     public void MarkSessionClosedInUi(string sessionId)
     {
-        if (!string.IsNullOrEmpty(sessionId))
+        if (string.IsNullOrEmpty(sessionId))
+        {
+            return;
+        }
+
+        lock (_sessionHostLifecycleLock)
         {
             _uiOpenSessions.TryRemove(sessionId, out _);
-            ReleaseIdleSessionHost(sessionId);
+            SetPendingHostReleaseLocked(sessionId, 1);
         }
+
+        RetryPendingHostRelease(sessionId);
     }
 
     public void NotifySessionsArchivedExternally(IReadOnlyList<string> sessionIds)
@@ -1389,6 +1431,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
 
             owner.ReleaseIdleDetachedHosts(sessionId);
             owner.ReleaseIdleSupersededHosts(sessionId);
+            owner.RetryPendingHostRelease(sessionId);
         }
     }
 
@@ -1524,7 +1567,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         var lazy = _hostRestoreTasks.GetOrAdd(
             host,
             h => new Lazy<Task>(
-                () => h.RestoreSubAgentsAsync(sessionId, CancellationToken.None),
+                () => h.RestoreSubAgentIndexAsync(sessionId, CancellationToken.None),
                 LazyThreadSafetyMode.ExecutionAndPublication));
         return lazy.Value;
     }
@@ -2449,7 +2492,9 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
 
         await foreach (var message in _sessions.ReadAsync(sessionId, seq, seq, ct).ConfigureAwait(false))
         {
-            return message;
+            // Attachment previews and draft restore read one stored row and need its inline payload; history itself keeps
+            // only the lightweight media reference.
+            return message with { Message = MediaPayloads.Materialize(_sessions, message.Message, ct) };
         }
 
         return null;
@@ -5567,6 +5612,12 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         return Directory.Exists(chosen) ? chosen : _paths.WorkspaceDirectory;
     }
 
+    internal Task<ChatMessage> ExternalizeUserMessageAsync(ChatMessage message, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        return MessageMedia.ExternalizeAsync(_sessions, message, ct);
+    }
+
     public async Task RunAgentTurnAsync(
         SessionInfo session,
         ForgeConfiguredModel model,
@@ -5582,6 +5633,8 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         CancellationToken externalCt = default)
     {
         ArgumentNullException.ThrowIfNull(userMessage);
+        userMessage = await MessageMedia.ExternalizeAsync(_sessions, userMessage, externalCt).ConfigureAwait(false);
+
         if (_forkingSessions.ContainsKey(session.Id))
         {
             throw new InvalidOperationException(Loc.Instance["session.localCommandBusy"]);
@@ -5667,6 +5720,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             }
 
             root.ReceiptTurn = receiptTurn;
+            ResourceStateChanged?.Invoke();
 
             var turnStartedAt = DateTimeOffset.UtcNow;
             var (turnStartUsage, turnStartStreamElapsed) = root.ReadCounters();
@@ -5950,6 +6004,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                 _rootBySession[session.Id] = root;
             }
 
+            ResourceStateChanged?.Invoke();
             return await host.SpawnChildAsync(
                     root,
                     "Scout",

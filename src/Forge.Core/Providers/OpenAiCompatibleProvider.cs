@@ -321,9 +321,9 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
 
             if (role == MessageRole.Tool)
             {
-                WriteToolResults(writer, messages, i, end, request.IncludeToolImages);
+                WriteToolResults(writer, messages, i, end, request.IncludeToolImages, request.MediaStore);
             }
-            else if (WriteMerged(writer, role, messages, i, end, request.IncludeToolImages, signsToolCalls, sendReasoning))
+            else if (WriteMerged(writer, role, messages, i, end, request.IncludeToolImages, signsToolCalls, sendReasoning, request.MediaStore))
             {
                 sentReasoning = true;
             }
@@ -432,15 +432,15 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
 
     private static bool WriteMerged(
         Utf8JsonWriter writer, MessageRole role, IReadOnlyList<ChatMessage> messages, int start, int end,
-        bool includeToolImages, bool signsToolCalls, bool writeReasoning)
+        bool includeToolImages, bool signsToolCalls, bool writeReasoning, IMediaStore? mediaStore)
     {
         if (role == MessageRole.User)
         {
-            WriteToolResults(writer, messages, start, end, includeToolImages);
+            WriteToolResults(writer, messages, start, end, includeToolImages, mediaStore);
 
             if (ProviderJson.HasMedia(messages, start, end))
             {
-                WriteUserWithImages(writer, MergedText(messages, start, end), messages, start, end);
+                WriteUserWithImages(writer, MergedText(messages, start, end), messages, start, end, mediaStore);
             }
             else
             {
@@ -644,7 +644,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
     /// A text-only turn keeps the plain string form (<see cref="WritePlain"/>) so its bytes never change.
     /// </summary>
     private static void WriteUserWithImages(
-        Utf8JsonWriter writer, string? text, IReadOnlyList<ChatMessage> messages, int start, int end)
+        Utf8JsonWriter writer, string? text, IReadOnlyList<ChatMessage> messages, int start, int end, IMediaStore? mediaStore)
     {
         writer.WriteStartObject();
         writer.WriteString("role", "user");
@@ -664,10 +664,10 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
                 switch (block)
                 {
                     case ImageBlock image:
-                        WriteImagePart(writer, image);
+                        WriteImagePart(writer, image, mediaStore);
                         break;
                     case FileBlock file:
-                        WriteFile(writer, file);
+                        WriteFile(writer, file, mediaStore);
                         break;
                 }
             }
@@ -678,7 +678,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
     }
 
     /// <summary>A PDF as a <c>file</c> part (data URL), wav/mp3 audio as <c>input_audio</c>; anything else fails the request.</summary>
-    private static void WriteFile(Utf8JsonWriter writer, FileBlock file)
+    private static void WriteFile(Utf8JsonWriter writer, FileBlock file, IMediaStore? mediaStore)
     {
         if (ProviderAttachments.IsPdf(file.MediaType))
         {
@@ -686,7 +686,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
             writer.WriteString("type"u8, "file"u8);
             writer.WriteStartObject("file"u8);
             writer.WriteString("filename"u8, ProviderAttachments.FileName(file));
-            ProviderJson.WriteDataUrl(writer, "file_data"u8, file.MediaType, file.Data);
+            ProviderJson.WriteDataUrl(writer, "file_data"u8, file.MediaType, file.Data, file.Media, mediaStore);
             writer.WriteEndObject();
             writer.WriteEndObject();
             return;
@@ -698,7 +698,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
             writer.WriteStartObject();
             writer.WriteString("type"u8, "input_audio"u8);
             writer.WriteStartObject("input_audio"u8);
-            ProviderJson.WriteLongString(writer, "data"u8, file.Data);
+            ProviderJson.WriteMediaString(writer, "data"u8, file.Data, file.Media, mediaStore);
             writer.WriteString("format"u8, format);
             writer.WriteEndObject();
             writer.WriteEndObject();
@@ -752,7 +752,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
     /// before.
     /// </summary>
     private static void WriteToolResults(
-        Utf8JsonWriter writer, IReadOnlyList<ChatMessage> messages, int start, int end, bool includeToolImages)
+        Utf8JsonWriter writer, IReadOnlyList<ChatMessage> messages, int start, int end, bool includeToolImages, IMediaStore? mediaStore)
     {
         var carriesMedia = false;
         for (var i = start; i <= end; i++)
@@ -786,12 +786,12 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
 
         if (includeToolImages && carriesMedia)
         {
-            WriteToolImagesTurn(writer, messages, start, end);
+            WriteToolImagesTurn(writer, messages, start, end, mediaStore);
         }
     }
 
     /// <summary>One user turn carrying every image the tool results of the run produced, with a line saying where they came from.</summary>
-    private static void WriteToolImagesTurn(Utf8JsonWriter writer, IReadOnlyList<ChatMessage> messages, int start, int end)
+    private static void WriteToolImagesTurn(Utf8JsonWriter writer, IReadOnlyList<ChatMessage> messages, int start, int end, IMediaStore? mediaStore)
     {
         writer.WriteStartObject();
         writer.WriteString("role", "user");
@@ -816,7 +816,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
                             WriteTextPart(writer, image.Name);
                         }
 
-                        WriteImagePart(writer, image);
+                        WriteImagePart(writer, image, mediaStore);
                     }
                     else if (block is FileBlock file)
                     {
@@ -825,7 +825,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
                             WriteTextPart(writer, file.Name);
                         }
 
-                        WriteFile(writer, file);
+                        WriteFile(writer, file, mediaStore);
                     }
                 }
             }
@@ -843,12 +843,12 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
         writer.WriteEndObject();
     }
 
-    private static void WriteImagePart(Utf8JsonWriter writer, ImageBlock image)
+    private static void WriteImagePart(Utf8JsonWriter writer, ImageBlock image, IMediaStore? mediaStore)
     {
         writer.WriteStartObject();
         writer.WriteString("type"u8, "image_url"u8);
         writer.WriteStartObject("image_url"u8);
-        ProviderJson.WriteDataUrl(writer, "url"u8, image.MediaType, image.Data);
+        ProviderJson.WriteDataUrl(writer, "url"u8, image.MediaType, image.Data, image.Media, mediaStore);
         writer.WriteEndObject();
         writer.WriteEndObject();
     }

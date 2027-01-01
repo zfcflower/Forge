@@ -340,7 +340,7 @@ internal sealed partial class ForgeBackendService
         return (purged, warning, null);
     }
 
-    internal void ReleaseIdleSessionHost(string sessionId) => TryDisposeIdleSessionHosts(sessionId);
+    internal bool ReleaseIdleSessionHost(string sessionId) => TryDisposeIdleSessionHosts(sessionId);
 
     private bool TryDisposeIdleSessionHosts(string sessionId)
     {
@@ -370,17 +370,6 @@ internal sealed partial class ForgeBackendService
 
         FinalizeDisposedSessionHosts(sessionId, hosts);
         return true;
-    }
-
-    private void DisposeSessionHosts(string sessionId)
-    {
-        List<AgentHost> hosts = [];
-        lock (_sessionHostLifecycleLock)
-        {
-            DetachSessionHostsLocked(sessionId, hosts);
-        }
-
-        FinalizeDisposedSessionHosts(sessionId, hosts);
     }
 
     private void DetachSessionHostsLocked(string sessionId, List<AgentHost> hosts)
@@ -450,6 +439,14 @@ internal sealed partial class ForgeBackendService
         StopPromptWatcher(sessionId);
     }
 
+    private void SetPendingHostReleaseLocked(string sessionId, byte reason)
+    {
+        if (!_pendingHostReleases.TryGetValue(sessionId, out var current) || current != 0)
+        {
+            _pendingHostReleases[sessionId] = reason;
+        }
+    }
+
     private void ReleaseSidebarSessionHosts(string sessionId)
     {
         if (string.IsNullOrEmpty(sessionId))
@@ -457,37 +454,84 @@ internal sealed partial class ForgeBackendService
             return;
         }
 
-        if (HasLiveWork(sessionId))
+        List<AgentHost> hosts = [];
+        lock (_sessionHostLifecycleLock)
         {
-            // Work still owns this session's host (a turn, a background job, a running child, a receipt on its way in):
-            // releasing it now would pull it out from under that work. The session is remembered and released the moment
-            // the last of it settles, which is how the app defers a runtime release instead of dropping it.
-            _pendingHostReleases[sessionId] = 0;
-            return;
-        }
+            if (IsSessionOpenInUi(sessionId) || HasLiveWork(sessionId))
+            {
+                // Work still owns this session's host, or the tab is still open for it: releasing it now would pull the host
+                // out from under that work or leave an open tab pointing at a disposed host. Remember the unconditional
+                // archive/purge release (reason 0, never downgraded by a UI close) and let the settle/close path retry.
+                SetPendingHostReleaseLocked(sessionId, 0);
+                return;
+            }
 
-        _pendingHostReleases.TryRemove(sessionId, out _);
+            _pendingHostReleases.TryRemove(sessionId, out _);
+            DetachSessionHostsLocked(sessionId, hosts);
+            _uiOpenSessions.TryRemove(sessionId, out _);
+            _sessionEventCallbacks.TryRemove(sessionId, out _);
+            _pendingDeliveries.TryRemove(sessionId, out _);
+        }
 
         // The session is going away (archived, purged): a background child or shell job that outlived its turn must not keep
         // running with nobody able to stop it or read its report. Neither is delivered - there is no reader left.
         _backgroundJobTracker.Stop(sessionId, deliver: false);
-        DisposeSessionHosts(sessionId);
+        FinalizeDisposedSessionHosts(sessionId, hosts);
         _approvalHandler.ReleaseSession(sessionId);
         _questionHandler.ReleaseSession(sessionId);
-        _uiOpenSessions.TryRemove(sessionId, out _);
-        _sessionEventCallbacks.TryRemove(sessionId, out _);
-        _pendingDeliveries.TryRemove(sessionId, out _);
     }
 
     /// <summary>
-    /// Releases a session that was archived or purged while it still had work, once that work has settled. Every place
-    /// work ends calls it - a turn, a background job, a spawned child, a receipt hand-over.
+    /// Releases a session that was archived, purged or closed in the UI while it still had work or an open tab, once that
+    /// work has settled and the tab is closed. Every place work ends calls it - a turn, a background job, a spawned child,
+    /// a receipt hand-over - and repeated calls are idempotent.
     /// </summary>
     private void RetryPendingHostRelease(string sessionId)
     {
-        if (_pendingHostReleases.ContainsKey(sessionId) && !HasLiveWork(sessionId))
+        if (string.IsNullOrEmpty(sessionId))
+        {
+            return;
+        }
+
+        byte reason;
+        lock (_sessionHostLifecycleLock)
+        {
+            if (!_pendingHostReleases.TryGetValue(sessionId, out reason))
+            {
+                return;
+            }
+
+            if (_uiOpenSessions.ContainsKey(sessionId))
+            {
+                if (reason == 1)
+                {
+                    _pendingHostReleases.TryRemove(sessionId, out _);
+                }
+
+                return;
+            }
+
+            if (HasLiveWork(sessionId))
+            {
+                return;
+            }
+        }
+
+        if (reason == 0)
         {
             ReleaseSidebarSessionHosts(sessionId);
+            return;
+        }
+
+        if (TryDisposeIdleSessionHosts(sessionId))
+        {
+            lock (_sessionHostLifecycleLock)
+            {
+                if (_pendingHostReleases.TryGetValue(sessionId, out var current) && current == 1)
+                {
+                    _pendingHostReleases.TryRemove(sessionId, out _);
+                }
+            }
         }
     }
 

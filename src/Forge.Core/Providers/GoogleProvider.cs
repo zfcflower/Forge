@@ -227,11 +227,11 @@ public sealed class GoogleProvider : HttpChatProvider
 
             if (role == MessageRole.Tool)
             {
-                WriteToolTurn(writer, messages, i, end, request.IncludeToolImages, names);
+                WriteToolTurn(writer, messages, i, end, request.IncludeToolImages, names, request.MediaStore);
             }
             else
             {
-                WriteTurn(writer, role, messages, i, end);
+                WriteTurn(writer, role, messages, i, end, request.MediaStore);
             }
 
             i = end;
@@ -260,7 +260,7 @@ public sealed class GoogleProvider : HttpChatProvider
     }
 
     private static void WriteTurn(
-        Utf8JsonWriter writer, MessageRole role, IReadOnlyList<ChatMessage> messages, int start, int end)
+        Utf8JsonWriter writer, MessageRole role, IReadOnlyList<ChatMessage> messages, int start, int end, IMediaStore? mediaStore)
     {
         var text = MergedText(messages, start, end);
         var calls = role == MessageRole.Assistant ? ToolCalls(messages, start, end) : [];
@@ -295,10 +295,10 @@ public sealed class GoogleProvider : HttpChatProvider
                     switch (block)
                     {
                         case ImageBlock image:
-                            WriteInlineData(writer, image.MediaType, image.Data);
+                            WriteInlineData(writer, image.MediaType, image.Data, image.Media, mediaStore);
                             break;
                         case FileBlock file:
-                            WriteInlineData(writer, file.MediaType, file.Data);
+                            WriteInlineData(writer, file.MediaType, file.Data, file.Media, mediaStore);
                             break;
                     }
                 }
@@ -342,7 +342,8 @@ public sealed class GoogleProvider : HttpChatProvider
         int start,
         int end,
         bool includeToolImages,
-        IReadOnlyDictionary<string, string> names)
+        IReadOnlyDictionary<string, string> names,
+        IMediaStore? mediaStore)
     {
         var parts = 0;
         var media = new List<ContentBlock>();
@@ -414,10 +415,10 @@ public sealed class GoogleProvider : HttpChatProvider
             switch (item)
             {
                 case ImageBlock image:
-                    WriteInlineData(writer, image.MediaType, image.Data);
+                    WriteInlineData(writer, image.MediaType, image.Data, image.Media, mediaStore);
                     break;
                 case FileBlock file:
-                    WriteInlineData(writer, file.MediaType, file.Data);
+                    WriteInlineData(writer, file.MediaType, file.Data, file.Media, mediaStore);
                     break;
             }
         }
@@ -427,12 +428,17 @@ public sealed class GoogleProvider : HttpChatProvider
     }
 
     /// <summary>One inline attachment: the bytes ride in the request as base64, which is the only form this protocol takes here.</summary>
-    private static void WriteInlineData(Utf8JsonWriter writer, string mediaType, string data)
+    private static void WriteInlineData(
+        Utf8JsonWriter writer,
+        string mediaType,
+        string data,
+        MediaRef? media,
+        IMediaStore? mediaStore)
     {
         writer.WriteStartObject();
         writer.WriteStartObject("inlineData"u8);
         writer.WriteString("mimeType"u8, mediaType);
-        ProviderJson.WriteLongString(writer, "data"u8, data);
+        ProviderJson.WriteMediaString(writer, "data"u8, data, media, mediaStore);
         writer.WriteEndObject();
         writer.WriteEndObject();
     }

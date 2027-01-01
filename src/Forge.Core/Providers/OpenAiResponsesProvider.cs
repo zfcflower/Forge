@@ -210,6 +210,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
             throw new ProviderException($"{Id}: native compaction trigger is not supported.", retryable: false);
         }
 
+        request = ProviderRequestShaper.PrepareProviderMediaRequest(request, ct);
         return trigger
             ? await CompactWithTriggerAsync(request, ct).ConfigureAwait(false)
             : await CompactWithEndpointAsync(request, ct).ConfigureAwait(false);
@@ -219,30 +220,13 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
     {
         var responsesUri = BuildUri(request);
         var compactUri = new Uri(responsesUri.GetLeftPart(UriPartial.Path).TrimEnd('/') + "/compact" + responsesUri.Query, UriKind.Absolute);
-        HttpResponseMessage response;
-        var degrades = 0;
-        while (true)
-        {
-            var body = ProviderJson.Write(writer => WriteCompactBody(writer, request));
-            using var attemptRequest = await CreateRequestAsync(body, request, compactUri, ct).ConfigureAwait(false);
-            try
-            {
-                response = await SendAsync(attemptRequest, ct).ConfigureAwait(false);
-                break;
-            }
-            catch (ProviderException failure) when (degrades < MaxDegrades && CanDegrade(failure))
-            {
-                degrades++;
-                Degrade();
-            }
-        }
-
-        using var message = response;
-        var payload = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        using var message = await SendCompactionAsync(request, compactUri, trigger: false, ct).ConfigureAwait(false);
+        var response = message;
         JsonDocument document;
         try
         {
-            document = JsonDocument.Parse(payload);
+            await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            document = await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
         }
         catch (JsonException exception)
         {
@@ -288,7 +272,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
                 throw new ProviderException($"{Id}: compaction response did not contain a checkpoint.", retryable: false);
             }
 
-            using var buffer = new MemoryStream();
+            var buffer = new System.Buffers.ArrayBufferWriter<byte>(1024);
             using (var writer = new Utf8JsonWriter(buffer))
             {
                 writer.WriteStartArray();
@@ -307,7 +291,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
             }
 
             return new NativeCompactionResult(
-                Encoding.UTF8.GetString(buffer.ToArray()),
+                Encoding.UTF8.GetString(buffer.WrittenSpan),
                 IsReplacement: true,
                 usage.ToTokenUsage(),
                 ResponseId: ProviderJson.Str(root, "id"));
@@ -317,25 +301,8 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
     private async Task<NativeCompactionResult> CompactWithTriggerAsync(ChatRequest request, CancellationToken ct)
     {
         var uri = BuildUri(request);
-        HttpResponseMessage response;
-        var degrades = 0;
-        while (true)
-        {
-            var body = ProviderJson.Write(writer => WriteCreateBody(writer, request, compactionTrigger: true));
-            using var attemptRequest = await CreateRequestAsync(body, request, uri, ct).ConfigureAwait(false);
-            try
-            {
-                response = await SendAsync(attemptRequest, ct).ConfigureAwait(false);
-                break;
-            }
-            catch (ProviderException failure) when (degrades < MaxDegrades && CanDegrade(failure))
-            {
-                degrades++;
-                Degrade();
-            }
-        }
-
-        using var message = response;
+        using var message = await SendCompactionAsync(request, uri, trigger: true, ct).ConfigureAwait(false);
+        var response = message;
         var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         var idle = new IdleTimeoutStream(stream, IdleTimeout, Time);
         await using (idle.ConfigureAwait(false))
@@ -443,7 +410,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
             }
 
             var checkpoint = checkpoints.First();
-            using var buffer = new MemoryStream();
+            var buffer = new System.Buffers.ArrayBufferWriter<byte>(1024);
             using (var writer = new Utf8JsonWriter(buffer))
             {
                 writer.WriteStartArray();
@@ -451,19 +418,44 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
                 {
                     foreach (var kept in retained)
                     {
-                        WriteRetainedMessage(writer, kept);
+                        WriteRetainedMessage(writer, kept, request.MediaStore);
                     }
                 }
 
-                writer.WriteRawValue(checkpoint, skipInputValidation: true);
+                ProviderJson.WriteRaw(writer, checkpoint);
                 writer.WriteEndArray();
             }
 
             return new NativeCompactionResult(
-                Encoding.UTF8.GetString(buffer.ToArray()),
+                Encoding.UTF8.GetString(buffer.WrittenSpan),
                 IsReplacement: true,
                 usage.ToTokenUsage(),
                 responseId);
+        }
+    }
+
+    private async Task<HttpResponseMessage> SendCompactionAsync(
+        ChatRequest request,
+        Uri uri,
+        bool trigger,
+        CancellationToken ct)
+    {
+        var degrades = 0;
+        while (true)
+        {
+            using var body = trigger
+                ? ProviderJson.Write(writer => WriteCreateBody(writer, request, compactionTrigger: true))
+                : ProviderJson.Write(writer => WriteCompactBody(writer, request));
+            using var attemptRequest = await CreateRequestAsync(body, request, uri, ct).ConfigureAwait(false);
+            try
+            {
+                return await SendAsync(attemptRequest, ct).ConfigureAwait(false);
+            }
+            catch (ProviderException failure) when (degrades < MaxDegrades && CanDegrade(failure))
+            {
+                degrades++;
+                Degrade();
+            }
         }
     }
 
@@ -477,7 +469,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
         checkpoints.Add(item.GetRawText());
     }
 
-    private static void WriteRetainedMessage(Utf8JsonWriter writer, ChatMessage message)
+    private static void WriteRetainedMessage(Utf8JsonWriter writer, ChatMessage message, IMediaStore? mediaStore)
     {
         writer.WriteStartObject();
         writer.WriteString("type", "message");
@@ -496,7 +488,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
                 case ImageBlock image:
                     writer.WriteStartObject();
                     writer.WriteString("type", "input_image");
-                    ProviderJson.WriteDataUrl(writer, "image_url"u8, image.MediaType, image.Data);
+                    ProviderJson.WriteDataUrl(writer, "image_url"u8, image.MediaType, image.Data, image.Media, mediaStore);
                     writer.WriteEndObject();
                     break;
                 case FileBlock file:
@@ -508,7 +500,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
                     writer.WriteStartObject();
                     writer.WriteString("type", "input_file");
                     writer.WriteString("filename", ProviderAttachments.FileName(file));
-                    ProviderJson.WriteDataUrl(writer, "file_data"u8, file.MediaType, file.Data);
+                    ProviderJson.WriteDataUrl(writer, "file_data"u8, file.MediaType, file.Data, file.Media, mediaStore);
                     writer.WriteEndObject();
                     break;
             }
@@ -589,12 +581,12 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
             }
 
             // A tool result answers the call, so it opens the turn the way the other adapters order it.
-            WriteToolResults(writer, message.Content, request.IncludeToolImages);
+            WriteToolResults(writer, message.Content, request.IncludeToolImages, request.MediaStore);
 
             var text = ProviderJson.Text(message.Content);
             if (message.Role == MessageRole.User && ProviderJson.HasMedia(message.Content))
             {
-                WriteUserItemWithImages(writer, text, message.Content);
+                WriteUserItemWithImages(writer, text, message.Content, request.MediaStore);
             }
             else if (text is { Length: > 0 })
             {
@@ -678,7 +670,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
     /// A user turn with images or files: one input message whose content is the text (if any) followed by each image
     /// (<c>input_image</c>) and PDF (<c>input_file</c>); other files fail the request.
     /// </summary>
-    private static void WriteUserItemWithImages(Utf8JsonWriter writer, string? text, IReadOnlyList<ContentBlock> blocks)
+    private static void WriteUserItemWithImages(Utf8JsonWriter writer, string? text, IReadOnlyList<ContentBlock> blocks, IMediaStore? mediaStore)
     {
         writer.WriteStartObject();
         writer.WriteString("role"u8, "user"u8);
@@ -697,7 +689,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
             {
                 writer.WriteStartObject();
                 writer.WriteString("type"u8, "input_image"u8);
-                ProviderJson.WriteDataUrl(writer, "image_url"u8, image.MediaType, image.Data);
+                ProviderJson.WriteDataUrl(writer, "image_url"u8, image.MediaType, image.Data, image.Media, mediaStore);
                 writer.WriteEndObject();
             }
             else if (block is FileBlock file)
@@ -710,7 +702,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
                 writer.WriteStartObject();
                 writer.WriteString("type"u8, "input_file"u8);
                 writer.WriteString("filename"u8, ProviderAttachments.FileName(file));
-                ProviderJson.WriteDataUrl(writer, "file_data"u8, file.MediaType, file.Data);
+                ProviderJson.WriteDataUrl(writer, "file_data"u8, file.MediaType, file.Data, file.Media, mediaStore);
                 writer.WriteEndObject();
             }
         }
@@ -724,7 +716,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
     /// provider wrote before tool results could carry a picture — unless the result has images the model may see, in which case it
     /// is the input-content array this protocol takes there (<c>input_text</c> first, then each <c>input_image</c>).
     /// </summary>
-    private static void WriteToolResults(Utf8JsonWriter writer, IReadOnlyList<ContentBlock> blocks, bool includeToolImages)
+    private static void WriteToolResults(Utf8JsonWriter writer, IReadOnlyList<ContentBlock> blocks, bool includeToolImages, IMediaStore? mediaStore)
     {
         for (var index = 0; index < blocks.Count; index++)
         {
@@ -763,7 +755,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
                     {
                         writer.WriteStartObject();
                         writer.WriteString("type"u8, "input_image"u8);
-                        ProviderJson.WriteDataUrl(writer, "image_url"u8, image.MediaType, image.Data);
+                        ProviderJson.WriteDataUrl(writer, "image_url"u8, image.MediaType, image.Data, image.Media, mediaStore);
                         writer.WriteEndObject();
                     }
                     else if (block is FileBlock file)
@@ -776,7 +768,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
                         writer.WriteStartObject();
                         writer.WriteString("type"u8, "input_file"u8);
                         writer.WriteString("filename"u8, ProviderAttachments.FileName(file));
-                        ProviderJson.WriteDataUrl(writer, "file_data"u8, file.MediaType, file.Data);
+                        ProviderJson.WriteDataUrl(writer, "file_data"u8, file.MediaType, file.Data, file.Media, mediaStore);
                         writer.WriteEndObject();
                     }
                 }

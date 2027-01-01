@@ -67,7 +67,7 @@
     <value>同时运行的 Agent 上限</value>
   </data>
   <data name="agents.maxParallelHint" feature="agentSettings" xml:space="preserve">
-    <value>按派生树计数：正在对话或跑工具的子 Agent 才算占位，等待子结果的不占。改完对正在运行的会话下一回合生效。</value>
+    <value>所有会话合计的并发上限（1–16）：正在流式请求或跑工具的 Agent 才算占位，等待子结果的不占；根 Agent 和子 Agent 都计入。改完对正在运行的会话下一回合生效。</value>
   </data>
   <data name="idleArchive.section" feature="agentSettings" xml:space="preserve">
     <value>闲置会话归档</value>
@@ -7806,7 +7806,7 @@
     <value>回滚行数</value>
   </data>
   <data name="terminal.settings.hint" feature="terminal" xml:space="preserve">
-    <value>Shell 留空时用平台默认值；参数按空格切分，双引号可分组（例如 "-l -i"）。回滚行数取 1000–100000，默认 1000；每个终端另有 32 MB 预算，宽终端保留的行会少一些。</value>
+    <value>Shell 留空时用平台默认值；参数按空格切分，双引号可分组（例如 "-l -i"）。回滚行数取 1000–100000，默认 1000；每个终端最多 32 MB，所有终端合计最多 64 MB，宽终端保留的行会少一些。</value>
   </data>
   <data name="timeline.name.user" feature="timeline" xml:space="preserve">
     <value>用户消息</value>

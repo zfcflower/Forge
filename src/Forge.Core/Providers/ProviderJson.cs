@@ -1,3 +1,6 @@
+using System.Buffers;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Forge.Abstractions;
@@ -44,7 +47,206 @@ internal static class ProviderJson
             return;
         }
 
-        writer.WriteRawValue(json, skipInputValidation: false);
+        // Write a parsed value token by token: WriteRawValue(string) asks the writer for one contiguous buffer the size
+        // of the whole value, which made a large tool-call argument request an LOH-sized chunk (and copied it once more).
+        // The writer allows nesting up to 1000 levels; the document parser must accept the same range.
+        using var document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 1000 });
+        WriteElement(writer, document.RootElement);
+    }
+
+    private static void WriteElement(Utf8JsonWriter writer, JsonElement element)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                writer.WriteStartObject();
+                foreach (var property in element.EnumerateObject())
+                {
+                    writer.WritePropertyName(property.Name);
+                    WriteElement(writer, property.Value);
+                }
+
+                writer.WriteEndObject();
+                break;
+            case JsonValueKind.Array:
+                writer.WriteStartArray();
+                foreach (var item in element.EnumerateArray())
+                {
+                    WriteElement(writer, item);
+                }
+
+                writer.WriteEndArray();
+                break;
+            case JsonValueKind.String:
+                WriteJsonStringElement(writer, element);
+                break;
+            case JsonValueKind.Number:
+            case JsonValueKind.True:
+            case JsonValueKind.False:
+            case JsonValueKind.Null:
+                writer.WriteRawValue(element.GetRawText(), skipInputValidation: true);
+                break;
+            default:
+                throw new JsonException($"Unsupported JSON value kind '{element.ValueKind}'.");
+        }
+    }
+
+    private static void WriteJsonStringElement(Utf8JsonWriter writer, JsonElement element)
+    {
+        ReadOnlySpan<byte> raw;
+        try
+        {
+            raw = JsonMarshal.GetRawUtf8Value(element);
+        }
+        catch (InvalidOperationException)
+        {
+            WriteLongStringValue(writer, element.GetString() ?? string.Empty);
+            return;
+        }
+
+        if (raw.Length < 2 || raw[0] != (byte)'"' || raw[^1] != (byte)'"')
+        {
+            WriteLongStringValue(writer, element.GetString() ?? string.Empty);
+            return;
+        }
+
+        var index = 1;
+        var end = raw.Length - 1;
+        Span<byte> utf8Buffer = stackalloc byte[4];
+        while (index < end)
+        {
+            var relative = raw[index..end].IndexOf((byte)'\\');
+            var runEnd = relative < 0 ? end : index + relative;
+            if (runEnd > index)
+            {
+                WriteUtf8StringSegments(writer, raw[index..runEnd]);
+                index = runEnd;
+            }
+
+            if (index >= end)
+            {
+                break;
+            }
+
+            if (index + 1 >= end)
+            {
+                break;
+            }
+
+            var escape = raw[index + 1];
+            if (escape == (byte)'u')
+            {
+                if (!TryReadHex4(raw, index + 2, end, out var codeUnit))
+                {
+                    WriteLongStringValue(writer, element.GetString() ?? string.Empty);
+                    return;
+                }
+
+                index += 6;
+                int codePoint = codeUnit;
+                if (codeUnit is >= 0xD800 and <= 0xDBFF
+                    && index + 6 <= end
+                    && raw[index] == (byte)'\\'
+                    && raw[index + 1] == (byte)'u'
+                    && TryReadHex4(raw, index + 2, end, out var low)
+                    && low is >= 0xDC00 and <= 0xDFFF)
+                {
+                    codePoint = 0x10000 + ((codeUnit - 0xD800) << 10) + (low - 0xDC00);
+                    index += 6;
+                }
+                else if (codeUnit is >= 0xD800 and <= 0xDFFF)
+                {
+                    codePoint = 0xFFFD;
+                }
+
+                var written = new Rune(codePoint).EncodeToUtf8(utf8Buffer);
+                writer.WriteStringValueSegment(utf8Buffer[..written], isFinalSegment: false);
+                continue;
+            }
+
+            byte decoded = escape switch
+            {
+                (byte)'"' => (byte)'"',
+                (byte)'\\' => (byte)'\\',
+                (byte)'/' => (byte)'/',
+                (byte)'b' => (byte)'\b',
+                (byte)'f' => (byte)'\f',
+                (byte)'n' => (byte)'\n',
+                (byte)'r' => (byte)'\r',
+                (byte)'t' => (byte)'\t',
+                _ => 0,
+            };
+            if (decoded == 0)
+            {
+                WriteLongStringValue(writer, element.GetString() ?? string.Empty);
+                return;
+            }
+
+            utf8Buffer[0] = decoded;
+            writer.WriteStringValueSegment(utf8Buffer[..1], isFinalSegment: false);
+            index += 2;
+        }
+
+        writer.WriteStringValueSegment(ReadOnlySpan<byte>.Empty, isFinalSegment: true);
+    }
+
+    private static void WriteUtf8StringSegments(Utf8JsonWriter writer, ReadOnlySpan<byte> value)
+    {
+        const int segmentBytes = 2 * 1024;
+        var offset = 0;
+        while (offset < value.Length)
+        {
+            var take = Math.Min(segmentBytes, value.Length - offset);
+            while (offset + take < value.Length && take > 0 && (value[offset + take] & 0xC0) == 0x80)
+            {
+                take--;
+            }
+
+            writer.WriteStringValueSegment(value.Slice(offset, take), isFinalSegment: false);
+            offset += take;
+        }
+    }
+
+    private static bool TryReadHex4(ReadOnlySpan<byte> raw, int start, int end, out int value)
+    {
+        if (start + 4 > end)
+        {
+            value = 0;
+            return false;
+        }
+
+        value = 0;
+        for (var offset = 0; offset < 4; offset++)
+        {
+            var digit = raw[start + offset];
+            int nibble = digit switch
+            {
+                >= (byte)'0' and <= (byte)'9' => digit - (byte)'0',
+                >= (byte)'a' and <= (byte)'f' => digit - (byte)'a' + 10,
+                >= (byte)'A' and <= (byte)'F' => digit - (byte)'A' + 10,
+                _ => -1,
+            };
+            if (nibble < 0)
+            {
+                value = 0;
+                return false;
+            }
+
+            value = (value << 4) | nibble;
+        }
+
+        return true;
+    }
+
+    private static void WriteLongStringValue(Utf8JsonWriter writer, string value)
+    {
+        if (value.Length <= StringSegmentChars)
+        {
+            writer.WriteStringValue(value);
+            return;
+        }
+
+        WriteStringSegments(writer, value.AsSpan(), isFinal: true);
     }
 
     /// <summary>
@@ -68,12 +270,136 @@ internal static class ProviderJson
     /// without concatenating a temporary LOH string or forcing an LOH write buffer.
     /// </summary>
     internal static void WriteDataUrl(Utf8JsonWriter writer, ReadOnlySpan<byte> propertyName, string mediaType, string data)
+        => WriteDataUrl(writer, propertyName, mediaType, data, media: null, store: null);
+
+    internal static void WriteDataUrl(
+        Utf8JsonWriter writer,
+        ReadOnlySpan<byte> propertyName,
+        string mediaType,
+        string data,
+        MediaRef? media,
+        IMediaStore? store)
     {
         writer.WritePropertyName(propertyName);
         writer.WriteStringValueSegment("data:", isFinalSegment: false);
         WriteStringSegments(writer, mediaType.AsSpan(), isFinal: false);
         writer.WriteStringValueSegment(";base64,", isFinalSegment: false);
-        WriteStringSegments(writer, data.AsSpan(), isFinal: true);
+        WriteMediaBase64(writer, data, media, store);
+    }
+
+    /// <summary>
+    /// Writes a base64 string property, reading an external media blob through the store in bounded segments instead of
+    /// materialising its whole base64 string in memory.
+    /// </summary>
+    internal static void WriteMediaString(
+        Utf8JsonWriter writer,
+        ReadOnlySpan<byte> propertyName,
+        string data,
+        MediaRef? media,
+        IMediaStore? store)
+    {
+        if (media is not null && string.IsNullOrEmpty(data) && store is IMediaStreamStore streamStore)
+        {
+            writer.WritePropertyName(propertyName);
+            using var stream = streamStore.OpenMedia(media)
+                ?? throw new ProviderException($"media blob '{media.Id}' is missing or unreadable.", retryable: false);
+            WriteBase64StreamSegments(writer, stream, media.SizeBytes);
+            return;
+        }
+
+        WriteLongString(writer, propertyName, ResolveMediaData(data, media, store));
+    }
+
+    private static void WriteMediaBase64(Utf8JsonWriter writer, string data, MediaRef? media, IMediaStore? store)
+    {
+        if (media is not null && string.IsNullOrEmpty(data) && store is IMediaStreamStore streamStore)
+        {
+            using var stream = streamStore.OpenMedia(media)
+                ?? throw new ProviderException($"media blob '{media.Id}' is missing or unreadable.", retryable: false);
+            WriteBase64StreamSegments(writer, stream, media.SizeBytes);
+            return;
+        }
+
+        WriteStringSegments(writer, ResolveMediaData(data, media, store).AsSpan(), isFinal: true);
+    }
+
+    private static string ResolveMediaData(string data, MediaRef? media, IMediaStore? store)
+    {
+        if (media is null || !string.IsNullOrEmpty(data))
+        {
+            return data;
+        }
+
+        var base64 = store?.ReadBase64(media);
+        if (string.IsNullOrEmpty(base64))
+        {
+            throw new ProviderException($"media blob '{media.Id}' is missing or unreadable.", retryable: false);
+        }
+
+        return base64;
+    }
+
+    private static void WriteBase64StreamSegments(Utf8JsonWriter writer, Stream stream, long expectedBytes)
+    {
+        const int chunkBytes = 3 * 1024;
+        var bytes = ArrayPool<byte>.Shared.Rent(chunkBytes);
+        var chars = ArrayPool<char>.Shared.Rent(chunkBytes / 3 * 4);
+        try
+        {
+            long total = 0;
+            var pending = 0;
+            while (true)
+            {
+                var read = stream.Read(bytes, pending, chunkBytes - pending);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                total += read;
+                var available = pending + read;
+                if (available <= 3)
+                {
+                    pending = available;
+                    continue;
+                }
+
+                var encode = available - 3;
+                encode -= encode % 3;
+                if (!Convert.TryToBase64Chars(bytes.AsSpan(0, encode), chars, out var written))
+                {
+                    throw new IOException("media blob could not be base64 encoded.");
+                }
+
+                writer.WriteStringValueSegment(chars.AsSpan(0, written), isFinalSegment: false);
+                pending = available - encode;
+                bytes.AsSpan(encode, pending).CopyTo(bytes);
+            }
+
+            if (total != expectedBytes)
+            {
+                throw new IOException("media blob does not match its recorded size.");
+            }
+
+            if (pending > 0)
+            {
+                if (!Convert.TryToBase64Chars(bytes.AsSpan(0, pending), chars, out var written))
+                {
+                    throw new IOException("media blob could not be base64 encoded.");
+                }
+
+                writer.WriteStringValueSegment(chars.AsSpan(0, written), isFinalSegment: true);
+            }
+            else
+            {
+                writer.WriteStringValueSegment(ReadOnlySpan<char>.Empty, isFinalSegment: true);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(bytes);
+            ArrayPool<char>.Shared.Return(chars);
+        }
     }
 
     internal static void WriteStringSegments(Utf8JsonWriter writer, ReadOnlySpan<char> value, bool isFinal)

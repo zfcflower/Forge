@@ -1040,13 +1040,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
             return;
         }
 
-        EnqueueUiUpdate(() =>
-        {
-            if (!_isRunning)
-            {
-                TrimIdleCaches();
-            }
-        });
+        EnqueueUiUpdate(() => TrimIdleCaches());
     }
 
     private void TrimIdleCaches()
@@ -1069,8 +1063,24 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
             }
         }
 
-        TrimSubAgentsForCache(_liveSubAgentList);
+        // A parked view is off screen since it was put away: its parsed Markdown, drawer details and images are not
+        // needed again until the view returns, so the running foreground turn no longer holds them hostage. The view
+        // being drawn for a parked event (if any) is skipped for the duration of that synchronous swap.
+        foreach (var state in _sessionUiStates.Values)
+        {
+            if (string.Equals(state.SessionId, _parkedSwapTarget, StringComparison.Ordinal)
+                || IsFloatingConversationTab(state.SessionId))
+            {
+                continue;
+            }
+
+            TrimTranscriptItemsForCache(state.Items);
+            TrimSubAgentsForCache(state.SubAgents);
+        }
+
+        TrimSubAgentsForCache(_liveSubAgentList, IsSubAgentDisplayed);
         HibernateInactivePreviewTabs();
+        TrimChangesMarkdownImagesForIdleCaches();
         TrimTranscriptImageCache(8);
         ForgeMermaid.ClearCache();
         ForgeMath.ClearCache();
@@ -1083,7 +1093,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
 
         ForgeWavyLine.TrimCache();
         _backend?.TrimIdleHosts(_activeLiveSession?.Id);
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        if (!_isRunning && _backgroundTurnsRunning.IsEmpty)
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        }
     }
 
     private int _disposedFlag;

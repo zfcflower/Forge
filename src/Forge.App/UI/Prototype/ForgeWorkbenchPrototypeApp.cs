@@ -2046,6 +2046,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
 
     private void RenderWorkbench()
     {
+        if (_resourceSnapshotDirty)
+        {
+            RefreshResourceSnapshot(GetComposerWorkingDirectory());
+        }
+
         UpdateAutomationBannerCountdownIfDue();
         if (_automationBannerRun is { Status: AutomationRunStatus.WaitingQuota, ResumeAt: not null })
         {

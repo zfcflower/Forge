@@ -25,7 +25,7 @@ public sealed class WorkerHostTests
                     Mode = WorkerProtocol.ModeScript,
                     ExecutablePath = executable!,
                     DataDirectory = data,
-                    ScriptGcHeapHardLimitBytes = 512L * 1024 * 1024,
+                    GcHeapHardLimitBytes = 512L * 1024 * 1024,
                 },
                 static (type, payload, _) =>
                 {

@@ -12,6 +12,9 @@
     <InternalsVisibleTo Include="Forge.App.Tests" />
   </ItemGroup>
   <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\Forge.Worker.Contracts\Forge.Worker.Contracts.csproj" />
     <ProjectReference Include="..\Forge.Abstractions\Forge.Abstractions.csproj" />
     <ProjectReference Include="..\Forge.Logging\Forge.Logging.csproj" />

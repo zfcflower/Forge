@@ -4,6 +4,7 @@ using Forge.App.Localization;
 using Forge.Core.Agents;
 using Forge.Logging;
 using Forge.Core.Prompts;
+using Forge.Core.Tools.Web;
 using Forge.Mcp;
 using Forge.RunCodeHost;
 using Forge.Workspace;
@@ -92,11 +93,56 @@ internal sealed partial class ForgeBackendService
     public bool ArePromptsStale(string? sessionId) =>
         !string.IsNullOrEmpty(sessionId) && _promptsStaleBySession.ContainsKey(sessionId);
 
+    private static readonly IReadOnlyDictionary<string, (int Tools, int Chars, int Tokens)> EmptyResourceMcpUsage =
+        new Dictionary<string, (int Tools, int Chars, int Tokens)>(StringComparer.Ordinal);
+
+    private sealed record ResourceSnapshotCache(
+        AgentDefinition? RootDefinition,
+        ExternalTools? PublishedTools,
+        IReadOnlyList<McpToolAdapter>? McpTools,
+        IReadOnlyList<ITool>? PluginTools,
+        ITool? ExtensionTool,
+        bool AppliedAgentReview,
+        string? McpInstructions,
+        int CodeScriptMaxConcurrentCalls,
+        int CodeScriptInnerResultBytes,
+        string CodeScriptTools,
+        string WorkspaceDir,
+        string LanguageTag,
+        IReadOnlyDictionary<string, (int Tools, int Chars, int Tokens)> McpUsage,
+        ForgeResourceInspectorSnapshot Snapshot)
+    {
+        public bool Matches(
+            AgentDefinition? rootDefinition,
+            ExternalTools? publishedTools,
+            IReadOnlyList<McpToolAdapter>? mcpTools,
+            IReadOnlyList<ITool>? pluginTools,
+            ITool? extensionTool,
+            bool appliedAgentReview,
+            string? mcpInstructions,
+            int codeScriptMaxConcurrentCalls,
+            int codeScriptInnerResultBytes,
+            string codeScriptTools,
+            string workspaceDir,
+            string languageTag) =>
+            ReferenceEquals(RootDefinition, rootDefinition)
+            && ReferenceEquals(PublishedTools, publishedTools)
+            && ReferenceEquals(McpTools, mcpTools)
+            && ReferenceEquals(PluginTools, pluginTools)
+            && ReferenceEquals(ExtensionTool, extensionTool)
+            && AppliedAgentReview == appliedAgentReview
+            && string.Equals(McpInstructions, mcpInstructions, StringComparison.Ordinal)
+            && CodeScriptMaxConcurrentCalls == codeScriptMaxConcurrentCalls
+            && CodeScriptInnerResultBytes == codeScriptInnerResultBytes
+            && string.Equals(CodeScriptTools, codeScriptTools, StringComparison.Ordinal)
+            && string.Equals(WorkspaceDir, workspaceDir, StringComparison.Ordinal)
+            && string.Equals(LanguageTag, languageTag, StringComparison.Ordinal);
+    }
+
     public ForgeResourceInspectorSnapshot BuildResourceSnapshot(
         string? sessionId,
         string? workspaceDir,
-        IReadOnlyDictionary<string, int> toolCallCounts,
-        IReadOnlyList<ForgeDiscoveredSkill> skills)
+        IReadOnlyDictionary<string, int> toolCallCounts)
     {
         AgentHost? host = null;
         ForgeHostSurface? surface = null;
@@ -109,89 +155,214 @@ internal sealed partial class ForgeBackendService
         }
 
         var manager = _runtime.TryGetMcpManager(out var mcpManager) ? mcpManager : null;
-        var hasHost = host is not null && surface is not null;
+        if (host is null || surface is null)
+        {
+            // Usage returns ResourceUsage.Empty until the first turn builds the host; MCP rows still come
+            // from the app-wide manager so an enabled server that failed can be reconnected before any turn.
+            return ForgeResourceSnapshotBuilder.Build(
+                ForgeSettingsStore.UserForgeDirectory,
+                workspaceDir,
+                toolCallCounts,
+                [],
+                [],
+                ArePromptsStale(sessionId),
+                hasHost: false,
+                layerFiles: null,
+                systemFilePath: null,
+                mcpServers: BuildResourceMcpRows(manager, EmptyResourceMcpUsage),
+                hasMcpFailure: HasFailedMcpServer(manager),
+                roleText: null,
+                roleLabel: null,
+                chatRenderingText: null,
+                profile: PromptProfile.Coding);
+        }
+
+        AgentInstance? root = null;
+        if (!string.IsNullOrEmpty(sessionId))
+        {
+            _rootBySession.TryGetValue(sessionId, out root);
+        }
+
+        var preferences = ForgeSettingsStore.LoadPreferencesSnapshot(_paths.SettingsPath);
+        var rootDefinition = root?.Definition;
+        var pluginTools = _pluginCatalog?.Tools;
+        var extensionTool = _extensionTool;
+        var codeScriptMaxConcurrentCalls = preferences.CodeScriptMaxConcurrentCalls;
+        var codeScriptInnerResultBytes = Math.Max(
+            preferences.CodeScriptInnerResultBytes,
+            ForgeToolPreferences.ReadMaxBytes(preferences));
+        var codeScriptTools = preferences.CodeScriptTools ?? string.Empty;
+        var languageTag = Loc.Instance.Language.Tag;
+        var effectiveWorkspace = workspaceDir ?? string.Empty;
+        lock (surface.ResourceSnapshotGate)
+        {
+            var publishedTools = surface.PublishedTools;
+            var mcpTools = manager?.Tools;
+            var appliedAgentReview = surface.AppliedAgentReview;
+            var mcpInstructions = surface.McpInstructions;
+            var cache = surface.ResourceSnapshotCache;
+            if (cache is null
+                || !cache.Matches(
+                    rootDefinition,
+                    publishedTools,
+                    mcpTools,
+                    pluginTools,
+                    extensionTool,
+                    appliedAgentReview,
+                    mcpInstructions,
+                    codeScriptMaxConcurrentCalls,
+                    codeScriptInnerResultBytes,
+                    codeScriptTools,
+                    effectiveWorkspace,
+                    languageTag))
+            {
+                cache = BuildResourceSnapshotCache(
+                    surface,
+                    host,
+                    root,
+                    manager,
+                    workspaceDir,
+                    languageTag,
+                    appliedAgentReview,
+                    mcpInstructions,
+                    codeScriptMaxConcurrentCalls,
+                    codeScriptInnerResultBytes,
+                    codeScriptTools,
+                    pluginTools,
+                    extensionTool,
+                    publishedTools,
+                    mcpTools,
+                    toolCallCounts);
+                surface.ResourceSnapshotCache = cache;
+            }
+
+            var mcpRows = BuildResourceMcpRows(manager, cache.McpUsage);
+            var updated = ForgeResourceSnapshotBuilder.Update(
+                cache.Snapshot,
+                toolCallCounts,
+                mcpRows,
+                ArePromptsStale(sessionId),
+                HasFailedMcpServer(manager));
+            if (!ReferenceEquals(updated, cache.Snapshot))
+            {
+                surface.ResourceSnapshotCache = cache with { Snapshot = updated };
+            }
+
+            return updated;
+        }
+    }
+
+    private ResourceSnapshotCache BuildResourceSnapshotCache(
+        ForgeHostSurface surface,
+        AgentHost host,
+        AgentInstance? root,
+        McpServerManager? manager,
+        string? workspaceDir,
+        string languageTag,
+        bool appliedAgentReview,
+        string? mcpInstructions,
+        int codeScriptMaxConcurrentCalls,
+        int codeScriptInnerResultBytes,
+        string codeScriptTools,
+        IReadOnlyList<ITool>? pluginTools,
+        ITool? extensionTool,
+        ExternalTools? publishedTools,
+        IReadOnlyList<McpToolAdapter>? mcpTools,
+        IReadOnlyDictionary<string, int> toolCallCounts)
+    {
+        var descriptors = BuildResourceDescriptors(surface, manager, pluginTools, extensionTool);
+        var selected = host.SelectTools(root?.Definition, 0);
         var registeredTools = new List<ForgeRegisteredTool>();
         var mcpUsage = new Dictionary<string, (int Tools, int Chars, int Tokens)>(StringComparer.Ordinal);
-        AgentLayerFiles? layerFiles = null;
-        string? systemPath = null;
-        var snapshotSkills = skills;
+        CollectTools(selected.Tools, inScripts: false);
+        CollectTools(selected.Scripted, inScripts: true);
+        var snapshotSkills = surface.Skills is not null && root is not null && ForgeSkillPrompt.CanLoadSkills(root.Definition)
+            ? surface.Skills.RootSkills
+            : [];
         string? chatRendering = null;
         string? roleText = null;
         string? roleLabel = null;
-        var profile = PromptProfile.Coding;
-
-        if (hasHost && sessionId is not null)
+        if (root is not null)
         {
-            var descriptors = BuildResourceDescriptors(surface!, manager);
-            AgentInstance? root = null;
-            _rootBySession.TryGetValue(sessionId, out root);
-            var selected = host!.SelectTools(root?.Definition, 0);
-            CollectTools(selected.Tools, inScripts: false);
-            CollectTools(selected.Scripted, inScripts: true);
-            profile = PromptProfiles.Of(selected.Tools, selected.Scripted);
-            layerFiles = surface!.LayerFiles;
-            systemPath = surface.SystemPromptPath;
-            snapshotSkills = surface.Skills is not null && root is not null && ForgeSkillPrompt.CanLoadSkills(root.Definition)
-                ? surface.Skills.RootSkills
-                : [];
-            if (root is not null)
-            {
-                chatRendering = ForgeChatRenderingPrompt.Build();
-                (roleText, roleLabel) = BuildResourceRolePrompt(root, surface, snapshotSkills, chatRendering);
-            }
-
-            void CollectTools(IReadOnlyList<ITool> tools, bool inScripts)
-            {
-                for (var i = 0; i < tools.Count; i++)
-                {
-                    var tool = tools[i];
-                    var definition = tool.Definition;
-                    var name = definition.Name ?? string.Empty;
-                    if (!descriptors.TryGetValue(name, out var descriptor))
-                    {
-                        continue;
-                    }
-
-                    var chars = inScripts
-                        ? 0
-                        : (definition.Name?.Length ?? 0) + (definition.Description?.Length ?? 0) + (definition.InputSchemaJson?.Length ?? 0);
-                    var tokens = inScripts
-                        ? 0
-                        : ApproximateTokenCounter.Count(definition.Name, definition.Description, definition.InputSchemaJson);
-                    if (descriptor.Origin == ToolOrigin.Mcp)
-                    {
-                        var server = descriptor.Source ?? descriptor.Group;
-                        mcpUsage.TryGetValue(server, out var usage);
-                        mcpUsage[server] = (usage.Tools + 1, usage.Chars + chars, usage.Tokens + tokens);
-                        continue;
-                    }
-
-                    var group = descriptor.Origin == ToolOrigin.Extension ? ToolGroups.Extensions : descriptor.Group;
-                    registeredTools.Add(new ForgeRegisteredTool(group, tool, inScripts));
-                }
-            }
+            chatRendering = ForgeChatRenderingPrompt.Build();
+            (roleText, roleLabel) = BuildResourceRolePrompt(
+                root,
+                surface,
+                snapshotSkills,
+                chatRendering,
+                appliedAgentReview,
+                mcpInstructions);
         }
 
-        var mcpRows = BuildResourceMcpRows(manager, mcpUsage);
-        return ForgeResourceSnapshotBuilder.Build(
+        var snapshot = ForgeResourceSnapshotBuilder.Build(
             ForgeSettingsStore.UserForgeDirectory,
             workspaceDir,
             toolCallCounts,
             snapshotSkills,
             registeredTools,
-            ArePromptsStale(sessionId),
-            hasHost,
-            layerFiles,
-            systemPath,
-            mcpRows,
-            HasFailedMcpServer(manager),
-            roleText,
-            roleLabel,
-            chatRendering,
-            profile);
+            promptsStale: false,
+            hasHost: true,
+            layerFiles: surface.LayerFiles,
+            systemFilePath: surface.SystemPromptPath,
+            mcpServers: [],
+            hasMcpFailure: false,
+            roleText: roleText,
+            roleLabel: roleLabel,
+            chatRenderingText: chatRendering,
+            profile: PromptProfiles.Of(selected.Tools, selected.Scripted));
+        return new ResourceSnapshotCache(
+            root?.Definition,
+            publishedTools,
+            mcpTools,
+            pluginTools,
+            extensionTool,
+            appliedAgentReview,
+            mcpInstructions,
+            codeScriptMaxConcurrentCalls,
+            codeScriptInnerResultBytes,
+            codeScriptTools,
+            workspaceDir ?? string.Empty,
+            languageTag,
+            mcpUsage,
+            snapshot);
+
+        void CollectTools(IReadOnlyList<ITool> tools, bool inScripts)
+        {
+            for (var i = 0; i < tools.Count; i++)
+            {
+                var tool = tools[i];
+                var definition = tool.Definition;
+                var name = definition.Name ?? string.Empty;
+                if (!descriptors.TryGetValue(name, out var descriptor))
+                {
+                    continue;
+                }
+
+                var chars = inScripts
+                    ? 0
+                    : (definition.Name?.Length ?? 0) + (definition.Description?.Length ?? 0) + (definition.InputSchemaJson?.Length ?? 0);
+                var tokens = inScripts
+                    ? 0
+                    : ApproximateTokenCounter.Count(definition.Name, definition.Description, definition.InputSchemaJson);
+                if (descriptor.Origin == ToolOrigin.Mcp)
+                {
+                    var server = descriptor.Source ?? descriptor.Group;
+                    mcpUsage.TryGetValue(server, out var usage);
+                    mcpUsage[server] = (usage.Tools + 1, usage.Chars + chars, usage.Tokens + tokens);
+                    continue;
+                }
+
+                var group = descriptor.Origin == ToolOrigin.Extension ? ToolGroups.Extensions : descriptor.Group;
+                registeredTools.Add(new ForgeRegisteredTool(group, name, chars, tokens, inScripts));
+            }
+        }
     }
 
-    private Dictionary<string, ToolDescriptor> BuildResourceDescriptors(ForgeHostSurface surface, McpServerManager? manager)
+    private Dictionary<string, ToolDescriptor> BuildResourceDescriptors(
+        ForgeHostSurface surface,
+        McpServerManager? manager,
+        IReadOnlyList<ITool>? pluginTools,
+        ITool? extensionTool)
     {
         var descriptors = new Dictionary<string, ToolDescriptor>(StringComparer.Ordinal);
         void Add(string? name, ToolOrigin origin, string group, string? source = null)
@@ -239,18 +410,15 @@ internal sealed partial class ForgeBackendService
         Add(VerificationToolNames.VerifySpecs, ToolOrigin.BuiltIn, ToolGroups.Retrieval);
         Add(surface.SkillTool.Definition.Name, ToolOrigin.BuiltIn, ToolGroups.Session);
         Add(surface.ModelsTool.Definition.Name, ToolOrigin.BuiltIn, ToolGroups.Agents);
+        Add(WebFetchTool.Name, ToolOrigin.BuiltIn, ToolGroups.Web);
+        Add(WebSearchTool.Name, ToolOrigin.BuiltIn, ToolGroups.Web);
 
-        foreach (var tool in _webTools.CreateTools())
+        Add(extensionTool?.Definition.Name, ToolOrigin.BuiltIn, ToolGroups.Extensions);
+        if (pluginTools is not null)
         {
-            Add(tool.Definition.Name, ToolOrigin.BuiltIn, ToolGroups.Web);
-        }
-
-        Add(_extensionTool?.Definition.Name, ToolOrigin.BuiltIn, ToolGroups.Extensions);
-        if (_pluginCatalog is { } pluginCatalog)
-        {
-            foreach (var tool in pluginCatalog.Tools)
+            for (var i = 0; i < pluginTools.Count; i++)
             {
-                Add(tool.Definition.Name, ToolOrigin.Extension, ToolGroups.Extensions);
+                Add(pluginTools[i].Definition.Name, ToolOrigin.Extension, ToolGroups.Extensions);
             }
         }
 
@@ -272,7 +440,9 @@ internal sealed partial class ForgeBackendService
         AgentInstance root,
         ForgeHostSurface surface,
         IReadOnlyList<ForgeDiscoveredSkill> rootSkills,
-        string? chatRendering)
+        string? chatRendering,
+        bool appliedAgentReview,
+        string? mcpInstructions)
     {
         var definition = root.Definition;
         var role = definition.Prompt ?? string.Empty;
@@ -345,7 +515,7 @@ internal sealed partial class ForgeBackendService
         }
 
         var own = role;
-        var stable = StableContextFor(surface, root, surface.GitEnabled && surface.AppliedAgentReview);
+        var stable = StableContextFor(surface, root, surface.GitEnabled && appliedAgentReview, mcpInstructions);
         var text = own + todoSuffix;
         if (!string.IsNullOrWhiteSpace(stable))
         {

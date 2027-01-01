@@ -185,13 +185,13 @@ internal sealed partial class MediaLimits
         {
             case ImageBlock image:
                 counts[Image]++;
-                bytes += image.Data.Length;
+                bytes += image.EncodedLength;
                 break;
             case FileBlock file:
                 if (KindOf(file.MediaType) is var kind and >= 0)
                 {
                     counts[kind]++;
-                    bytes += file.Data.Length;
+                    bytes += file.EncodedLength;
                 }
 
                 break;

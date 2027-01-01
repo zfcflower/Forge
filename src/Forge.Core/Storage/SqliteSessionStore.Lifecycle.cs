@@ -638,6 +638,8 @@ public sealed partial class SqliteSessionStore
             }
 
             var json = JsonArray(ids);
+            var messageMediaIds = await CollectMessageMediaRefsAsync(connection, transaction, json).ConfigureAwait(false);
+            await DeleteSessionRowsAsync(connection, transaction, "message_media_refs", json).ConfigureAwait(false);
             await DeleteSessionRowsAsync(connection, transaction, "messages", json).ConfigureAwait(false);
 
             // Media bytes live outside the database (<data>/media/<id>); remember the ids so the files leave with their rows.
@@ -750,6 +752,20 @@ public sealed partial class SqliteSessionStore
                 await sessions.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
             }
 
+            if (messageMediaIds.Count > 0)
+            {
+                // Media is content-addressed and shared by forks: delete a file only when no surviving message still
+                // references its media_id.
+                var unreferenced = await RemoveUnreferencedMediaRefsAsync(connection, transaction, messageMediaIds).ConfigureAwait(false);
+                foreach (var mediaId in unreferenced)
+                {
+                    if (IsSafeMediaId(mediaId))
+                    {
+                        _mediaFiles.Add(mediaId);
+                    }
+                }
+            }
+
             _purged = ids;
             return ids;
         }
@@ -761,32 +777,9 @@ public sealed partial class SqliteSessionStore
                 store._lastSeq.TryRemove(id, out _);
             }
 
-            if (_mediaFiles.Count == 0)
-            {
-                return;
-            }
-
-            var dataDirectory = store._dataDirectory ?? Path.GetDirectoryName(store._databasePath);
-            if (string.IsNullOrEmpty(dataDirectory))
-            {
-                return;
-            }
-
-            var mediaDirectory = Path.Combine(dataDirectory, "media");
             foreach (var id in _mediaFiles)
             {
-                var path = Path.Combine(mediaDirectory, id);
-                try
-                {
-                    if (File.Exists(path))
-                    {
-                        File.Delete(path);
-                    }
-                }
-                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-                {
-                    ForgeLog.Warn("media", $"purged media blob '{id}' could not be removed: {exception.Message}", exception);
-                }
+                store.DeleteMediaFileIfUnprotected(id);
             }
         }
 

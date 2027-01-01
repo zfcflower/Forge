@@ -110,6 +110,12 @@ public sealed record ImageBlock(string MediaType, string Data) : ContentBlock
 {
     /// <summary>The attached file's original name when known; recent-text labels and search placeholders carry it.</summary>
     public string? Name { get; init; }
+
+    /// <summary>When set, the bytes live in the media store and <see cref="Data"/> is empty; history keeps only this reference.</summary>
+    public MediaRef? Media { get; init; }
+
+    /// <summary>The base64 length of the payload, from the inline data or the external reference's decoded size.</summary>
+    public long EncodedLength => Media is { } media ? media.EncodedLength : Data.Length;
 }
 
 /// <summary>
@@ -120,7 +126,14 @@ public sealed record ImageBlock(string MediaType, string Data) : ContentBlock
 /// Whether a model may receive a kind is decided from <see cref="ModelInputs"/> before sending; a provider whose wire format
 /// has no shape for a kind fails the request instead of dropping the block. A summary or a search view shows a placeholder.
 /// </summary>
-public sealed record FileBlock(string MediaType, string Data, string? Name = null) : ContentBlock;
+public sealed record FileBlock(string MediaType, string Data, string? Name = null) : ContentBlock
+{
+    /// <summary>When set, the bytes live in the media store and <see cref="Data"/> is empty; history keeps only this reference.</summary>
+    public MediaRef? Media { get; init; }
+
+    /// <summary>The base64 length of the payload, from the inline data or the external reference's decoded size.</summary>
+    public long EncodedLength => Media is { } media ? media.EncodedLength : Data.Length;
+}
 
 /// <summary>Reference to a large output stored outside the context; retrieved on demand by id.</summary>
 public sealed record ArtifactRefBlock(string ArtifactId, string Description, long SizeBytes) : ContentBlock;

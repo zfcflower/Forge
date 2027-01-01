@@ -64,18 +64,33 @@ internal sealed class HostToolRelay(string workerKind, string callKind, string l
         Func<ToolCallRequest, WorkerCallContext, CancellationToken, Task<ToolCallResponse>> Handler);
 }
 
+internal interface ICompileWorkerSlot : IAsyncDisposable
+{
+    Task<WorkerHandle> AcquireAsync(CancellationToken ct);
+
+    void Release();
+
+    Task DropAsync(WorkerHandle handle);
+
+    WorkerHandle? TryTakeIdle(TimeSpan idleTimeout);
+
+    bool TryGetIdleRemaining(TimeSpan idleTimeout, out TimeSpan remaining);
+
+    WorkerHandle? TakeForDispose();
+}
+
 /// <summary>
 /// Manages one long-lived compile-mode worker process shared across compilation requests, including lazy start,
 /// failure drop, idle eviction, and synchronized shutdown.
 /// </summary>
-internal sealed class CompileWorkerSlot : IAsyncDisposable
+internal sealed class CompileWorkerSlot : ICompileWorkerSlot
 {
     private readonly Lock sync;
     private readonly Func<bool> isDisposed;
     private readonly object owner;
     private readonly string executable;
     private readonly string? dataDirectory;
-    private readonly long? scriptGcHeapHardLimitBytes;
+    private readonly long? gcHeapHardLimitBytes;
     private readonly Action? onActivityLocked;
     private readonly SemaphoreSlim startGate = new(1, 1);
     private WorkerHandle? worker;
@@ -88,7 +103,7 @@ internal sealed class CompileWorkerSlot : IAsyncDisposable
         Func<bool> isDisposed,
         string executable,
         string? dataDirectory,
-        long? scriptGcHeapHardLimitBytes = null,
+        long? gcHeapHardLimitBytes = null,
         Action? onActivityLocked = null)
     {
         this.sync = sync;
@@ -96,7 +111,7 @@ internal sealed class CompileWorkerSlot : IAsyncDisposable
         this.isDisposed = isDisposed;
         this.executable = executable;
         this.dataDirectory = dataDirectory;
-        this.scriptGcHeapHardLimitBytes = scriptGcHeapHardLimitBytes;
+        this.gcHeapHardLimitBytes = gcHeapHardLimitBytes;
         this.onActivityLocked = onActivityLocked;
     }
 
@@ -165,6 +180,30 @@ internal sealed class CompileWorkerSlot : IAsyncDisposable
         return current;
     }
 
+    public WorkerHandle? TryTakeIdle(TimeSpan idleTimeout)
+    {
+        lock (sync)
+        {
+            return TryTakeIdleLocked(idleTimeout);
+        }
+    }
+
+    public bool TryGetIdleRemaining(TimeSpan idleTimeout, out TimeSpan remaining)
+    {
+        lock (sync)
+        {
+            return TryGetIdleRemainingLocked(idleTimeout, out remaining);
+        }
+    }
+
+    public WorkerHandle? TakeForDispose()
+    {
+        lock (sync)
+        {
+            return TakeForDisposeLocked();
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         await startGate.WaitAsync().ConfigureAwait(false);
@@ -202,7 +241,7 @@ internal sealed class CompileWorkerSlot : IAsyncDisposable
                     Mode = WorkerProtocol.ModeCompile,
                     ExecutablePath = executable,
                     DataDirectory = dataDirectory,
-                    ScriptGcHeapHardLimitBytes = scriptGcHeapHardLimitBytes,
+                    GcHeapHardLimitBytes = gcHeapHardLimitBytes,
                 },
                 static (type, _, _) => Task.FromException<WorkerPayload>(
                     new WorkerRpcException("unsupported_operation", $"The compile worker sent an unexpected request '{type}'.")),
@@ -241,6 +280,124 @@ internal sealed class CompileWorkerSlot : IAsyncDisposable
         finally
         {
             startGate.Release();
+        }
+    }
+}
+
+/// <summary>
+/// One compile-mode worker process shared by the script and plugin supervisors of an app, so Roslyn stays warm in one
+/// GC-limited process instead of one per supervisor.
+/// </summary>
+public sealed class CompileWorkerPool : ICompileWorkerSlot
+{
+    public const long DefaultGcHeapHardLimitBytes = 512L * 1024 * 1024;
+    private static readonly TimeSpan DefaultIdleTimeout = TimeSpan.FromMinutes(3);
+
+    private readonly Lock sync = new();
+    private readonly CompileWorkerSlot slot;
+    private readonly TimeSpan idleTimeout;
+    private readonly Timer idleTimer;
+    private readonly List<Task> idleDisposals = [];
+    private int disposed;
+
+    public CompileWorkerPool(
+        string executable,
+        string? dataDirectory = null,
+        TimeSpan? idleTimeout = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(executable);
+        if (idleTimeout is { } idle && idle <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(idleTimeout), "idleTimeout must be positive.");
+        }
+
+        this.idleTimeout = idleTimeout ?? DefaultIdleTimeout;
+        slot = new CompileWorkerSlot(
+            sync,
+            this,
+            () => Volatile.Read(ref disposed) != 0,
+            executable,
+            dataDirectory,
+            DefaultGcHeapHardLimitBytes,
+            ArmIdleTimerLocked);
+        idleTimer = new Timer(static state => ((CompileWorkerPool)state!).OnIdleTick(), this, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+    }
+
+    Task<WorkerHandle> ICompileWorkerSlot.AcquireAsync(CancellationToken ct) => slot.AcquireAsync(ct);
+
+    void ICompileWorkerSlot.Release() => slot.Release();
+
+    Task ICompileWorkerSlot.DropAsync(WorkerHandle handle) => slot.DropAsync(handle);
+
+    WorkerHandle? ICompileWorkerSlot.TryTakeIdle(TimeSpan idleTimeout) => slot.TryTakeIdle(idleTimeout);
+
+    bool ICompileWorkerSlot.TryGetIdleRemaining(TimeSpan idleTimeout, out TimeSpan remaining) => slot.TryGetIdleRemaining(idleTimeout, out remaining);
+
+    WorkerHandle? ICompileWorkerSlot.TakeForDispose() => slot.TakeForDispose();
+
+    private void ArmIdleTimerLocked()
+    {
+        if (Volatile.Read(ref disposed) == 0)
+        {
+            idleTimer.Change(idleTimeout, Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    private void OnIdleTick()
+    {
+        lock (sync)
+        {
+            if (Volatile.Read(ref disposed) != 0)
+            {
+                return;
+            }
+
+            var stale = slot.TryTakeIdleLocked(idleTimeout);
+            if (stale is not null)
+            {
+                idleDisposals.RemoveAll(static task => task.IsCompleted);
+                idleDisposals.Add(Task.Run(
+                    () => WorkerDisposal.SafeDisposeAsync(stale, "worker.compile.idle", "an idle compile worker failed to stop cleanly"),
+                    CancellationToken.None));
+                return;
+            }
+
+            if (slot.TryGetIdleRemainingLocked(idleTimeout, out var remaining))
+            {
+                idleTimer.Change(remaining > TimeSpan.Zero ? remaining : TimeSpan.FromMilliseconds(1), Timeout.InfiniteTimeSpan);
+            }
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref disposed, 1) != 0)
+        {
+            return;
+        }
+
+        WorkerHandle? worker;
+        Task[] pendingDisposals;
+        lock (sync)
+        {
+            idleTimer.Dispose();
+            worker = slot.TakeForDisposeLocked();
+            pendingDisposals = [.. idleDisposals];
+            idleDisposals.Clear();
+        }
+
+        try
+        {
+            if (worker is not null)
+            {
+                await worker.DisposeAsync().ConfigureAwait(false);
+            }
+
+            await Task.WhenAll(pendingDisposals).ConfigureAwait(false);
+        }
+        finally
+        {
+            await slot.DisposeAsync().ConfigureAwait(false);
         }
     }
 }

@@ -6,6 +6,20 @@ using Forge.Logging;
 
 namespace Forge.Core.Providers;
 
+internal static class ProviderMediaHandling
+{
+    /// <summary>Whether the provider resolves external media references itself, looking through retry wrappers.</summary>
+    public static bool IsMaterializing(object provider)
+    {
+        while (provider is RetryingChatProvider retrying)
+        {
+            provider = retrying.Inner;
+        }
+
+        return provider is IMediaMaterializingChatProvider;
+    }
+}
+
 /// <summary>
 /// Retries only failures that happen before the first event reaches the caller, so a consumer never observes duplicated
 /// output. Every attempt also spends the provider's local budget first (<see cref="ProviderRateLimiter"/>), which is the one
@@ -91,6 +105,8 @@ public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvi
         _delay = delayAsync ?? DefaultDelayAsync;
         _jitter = jitter ?? FullJitter;
     }
+
+    internal IChatProvider Inner => _inner;
 
     public string Id => _inner.Id;
 

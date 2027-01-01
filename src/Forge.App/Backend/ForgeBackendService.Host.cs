@@ -24,6 +24,7 @@ namespace Forge.App.Backend;
 internal sealed partial class ForgeBackendService
 {
     private const long ScriptWorkerGcHeapLimitBytes = 512L * 1024 * 1024;
+    private const int DefaultAgentConcurrency = 4;
 
     private static readonly FrozenDictionary<string, ApprovalMode> SessionToolRules = CreateSessionToolRules();
 
@@ -104,6 +105,10 @@ internal sealed partial class ForgeBackendService
 
         public ExternalTools? PublishedTools { get; set; }
 
+        public ResourceSnapshotCache? ResourceSnapshotCache;
+
+        public Lock ResourceSnapshotGate { get; } = new();
+
         public AgentLayerFiles? LayerFiles { get; set; }
 
         public string? SystemPromptPath { get; set; }
@@ -181,10 +186,12 @@ internal sealed partial class ForgeBackendService
             var workerPath = Forge.WorkerHost.WorkerHostOptions.Locate();
             if (!string.IsNullOrWhiteSpace(workerPath))
             {
+                var sharedCompileWorkers = _runtime.GetOrCreateCompileWorkers(workerPath);
                 _scriptWorkers = new ScriptWorkerSupervisor(
                     workerPath,
                     Path.Combine(_paths.UserDataDirectory, "extension-host"),
-                    gcHeapHardLimitBytes: ScriptWorkerGcHeapLimitBytes);
+                    gcHeapHardLimitBytes: ScriptWorkerGcHeapLimitBytes,
+                    sharedCompileWorkers: sharedCompileWorkers);
                 _runCode = new RunCodeService(_scriptWorkers, _toolRouter.ApproveAsync);
             }
         }
@@ -439,7 +446,7 @@ internal sealed partial class ForgeBackendService
             ReviewPendingChanged = id => PlanReviewPendingChanged?.Invoke(id),
             ReviewCompleted = notice => ReviewCompleted?.Invoke(notice),
             BackgroundJobs = _backgroundJobTracker,
-            StableContext = instance => StableContextFor(surface, instance, agentReview),
+            StableContext = instance => StableContextFor(surface, instance, agentReview, surface.McpInstructions),
             Options = BuildAgentOptions(preferences, model),
             LiveRunsChanged = () =>
             {
@@ -469,6 +476,7 @@ internal sealed partial class ForgeBackendService
 
         surface.Host = host;
         _hostSurfaces.Add(host, surface);
+        host.SubAgentEvicted += instance => ReleaseAcpSubAgentHandle(instance.SessionId);
         RefreshExternalSurface(host, surface, preferences);
         _toolRouter.Register(sessionId, surface);
         return host;
@@ -480,12 +488,10 @@ internal sealed partial class ForgeBackendService
         bool gitEnabled,
         ForgePreferencesSnapshot preferences)
     {
-        Func<ToolOptions> toolOptions = () => ForgeToolPreferences.From(
-            ForgeSettingsStore.LoadPreferencesSnapshot(_paths.SettingsPath));
         Func<string, VerificationPolicy?> specPolicy = ws => _verificationPolicies.EffectiveFor(ws);
-        var fileTools = new FileTools(toolOptions);
+        var fileTools = SharedFileTools();
         var wrapped = ForgeSpecModeWiring.WrapFileTools(fileTools.All, specPolicy);
-        var specTools = ForgeSpecModeWiring.CreateSpecTools(specPolicy);
+        var specTools = SharedSpecTools();
         var skillPreferences = ForgeSkillPreferences.From(preferences);
         var discovered = ForgeSkillSources.Discover(
             workspaceDir,
@@ -598,7 +604,11 @@ internal sealed partial class ForgeBackendService
         if (string.Equals(key, surface.AppliedToolsKey, StringComparison.Ordinal)
             && surface.PublishedTools is not null)
         {
-            ApplyMcpInstructions(host, surface);
+            lock (surface.ResourceSnapshotGate)
+            {
+                ApplyMcpInstructions(host, surface);
+            }
+
             return;
         }
 
@@ -712,10 +722,13 @@ internal sealed partial class ForgeBackendService
         }
 
         var tools = new ExternalTools(fixedTools, conditional, outside);
-        surface.AppliedToolsKey = key;
-        surface.PublishedTools = tools;
-        host.ReplaceExternalTools(tools);
-        ApplyMcpInstructions(host, surface);
+        lock (surface.ResourceSnapshotGate)
+        {
+            surface.AppliedToolsKey = key;
+            surface.PublishedTools = tools;
+            host.ReplaceExternalTools(tools);
+            ApplyMcpInstructions(host, surface);
+        }
     }
 
     private bool RunCodeAvailable(ForgePreferencesSnapshot preferences) =>
@@ -870,14 +883,41 @@ internal sealed partial class ForgeBackendService
         return builder.ToString();
     }
 
+    /// <summary>
+    /// The one stateless file/shell tool set of this backend shared by every host: its process runner is the one gate
+    /// bounding how many child processes all sessions may run at once.
+    /// </summary>
+    private FileTools SharedFileTools()
+    {
+        lock (_sharedToolLock)
+        {
+            return _sharedFileTools ??= new FileTools(
+                () => ForgeToolPreferences.From(ForgeSettingsStore.LoadPreferencesSnapshot(_paths.SettingsPath)),
+                _processRunner);
+        }
+    }
+
+    /// <summary>The one spec tool surface of this backend, so every session shares the same workspace graph cache.</summary>
+    private SpecTools SharedSpecTools()
+    {
+        lock (_sharedToolLock)
+        {
+            return _sharedSpecTools ??= ForgeSpecModeWiring.CreateSpecTools(
+                ws => _verificationPolicies.EffectiveFor(ws));
+        }
+    }
+
     private AgentOptions BuildAgentOptions(ForgePreferencesSnapshot preferences, ForgeConfiguredModel model)
     {
         var runtime = CreateModelRuntime();
         var compaction = ForgeSettingsStore.LoadCompactionSettings(_paths.SettingsPath);
+        var maxParallel = Math.Clamp(preferences.AgentsMaxParallelSubAgents, 1, 16);
+        _agentSlots.SetLimit(maxParallel);
         return new AgentOptions
         {
             DefaultModel = new ModelSettings(model.ModelId, model.DefaultThinking, ProviderId: model.ProviderId),
-            MaxParallelSubAgents = Math.Clamp(preferences.AgentsMaxParallelSubAgents, 1, 16),
+            MaxParallelSubAgents = maxParallel,
+            SharedAgentSlots = _agentSlots,
             Compaction = BuildCompactionPolicy(compaction, runtime),
             Budget = InlineOutputBudget,
             SendToolImagesToModel = () => ForgeSettingsStore.LoadPreferencesSnapshot(_paths.SettingsPath).ChatToolImagesToModel,
@@ -1003,7 +1043,11 @@ internal sealed partial class ForgeBackendService
         };
     }
 
-    private static string? StableContextFor(ForgeHostSurface surface, AgentInstance instance, bool agentReview)
+    private static string? StableContextFor(
+        ForgeHostSurface surface,
+        AgentInstance instance,
+        bool agentReview,
+        string? mcpInstructions)
     {
         string? review = null;
         if (surface.GitEnabled
@@ -1014,18 +1058,17 @@ internal sealed partial class ForgeBackendService
             review = BuiltInPrompts.ReviewGuidance;
         }
 
-        var mcp = surface.McpInstructions;
         if (review is null)
         {
-            return mcp;
+            return mcpInstructions;
         }
 
-        return mcp is { Length: > 0 } ? review + "\n\n" + mcp : review;
+        return mcpInstructions is { Length: > 0 } ? review + "\n\n" + mcpInstructions : review;
     }
 
     /// <summary>
-    /// Re-applies the live preferences to an idle host before a turn: tool switches, agent review, the sub-agent cap,
-    /// the compaction policy and the external tool surface.
+    /// Re-applies the live preferences to an idle host before a turn: tool switches, agent review, the global agent
+    /// concurrency budget, the compaction policy and the external tool surface.
     /// </summary>
     private void RefreshHostForTurn(AgentHost host, ForgeHostSurface surface, string focusText)
     {
@@ -1042,6 +1085,7 @@ internal sealed partial class ForgeBackendService
         }
 
         var maxParallel = Math.Clamp(preferences.AgentsMaxParallelSubAgents, 1, 16);
+        _agentSlots.SetLimit(maxParallel);
         if (maxParallel != surface.AppliedMaxParallel)
         {
             surface.AppliedMaxParallel = maxParallel;

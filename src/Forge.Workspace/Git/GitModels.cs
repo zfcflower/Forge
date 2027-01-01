@@ -108,6 +108,9 @@ public sealed record GitDiffOptions
 
     /// <summary>Untracked files larger than this are reported truncated instead of read whole.</summary>
     public int MaxUntrackedBytes { get; init; } = 1024 * 1024;
+
+    /// <summary>Most untracked files one diff read synthesizes into file diffs.</summary>
+    public int MaxUntrackedFiles { get; init; } = 1000;
 }
 
 public sealed record GitWorktree(

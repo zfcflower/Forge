@@ -326,6 +326,7 @@ internal static class ForgeProviderProbe
             providers[providerId] = array;
             var bytes = System.Text.Encoding.UTF8.GetBytes(root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
             AtomicFile.WriteAllBytes(path, bytes);
+            ForgeProviderConfigReader.InvalidateCache();
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -736,6 +737,7 @@ internal static class ForgeProviderProbe
     {
         var bytes = System.Text.Encoding.UTF8.GetBytes(root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         AtomicFile.WriteAllBytes(path, bytes);
+        ForgeProviderConfigReader.InvalidateCache();
     }
 
     private static string ThinkingToken(ThinkingEffort effort) => effort switch

@@ -58,6 +58,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     // Resource inspector modal state
     private bool _isResourceInspectorOpen;
+    private bool _resourceSnapshotDirty;
     private ForgeResourceInspectorSnapshot? _resourceSnapshot;
     private readonly HashSet<string> _expandedToolCategories = new(StringComparer.Ordinal);
     private readonly HashSet<string> _expandedPromptLayers = new(StringComparer.Ordinal);
@@ -273,18 +274,17 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             _resourceSnapshot = _backend.BuildResourceSnapshot(
                 _activeLiveSession?.Id,
                 workspaceDir,
-                _sessionToolCallsByName,
-                _discoveredSkills);
+                _sessionToolCallsByName);
         }
         else
         {
             _resourceSnapshot = ForgeResourceSnapshotBuilder.Build(
-                userDataDir: ForgeSettingsStore.UserForgeDirectory,
-                workspaceDir: workspaceDir,
-                toolCallCounts: _sessionToolCallsByName,
-                skills: _discoveredSkills,
-                registeredTools: [],
-                promptsStale: _composerPromptsStale,
+                ForgeSettingsStore.UserForgeDirectory,
+                workspaceDir,
+                _sessionToolCallsByName,
+                [],
+                [],
+                _composerPromptsStale,
                 hasHost: false,
                 layerFiles: null,
                 systemFilePath: null,
@@ -295,6 +295,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 chatRenderingText: null,
                 profile: PromptProfile.Coding);
         }
+
+        _resourceSnapshotDirty = false;
     }
 
     private ForgeOrchestrationChoice ConsumeSelectedOrchestrationChoice()

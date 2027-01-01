@@ -11,6 +11,55 @@ namespace Forge.Core.Agents;
 public sealed partial class SubAgentScheduler
 {
     /// <summary>
+    /// Loads the stored sub-agent bookkeeping without rebuilding any child history: id counters move past every stored
+    /// id and eligible finished children get their finished markers, while instances are rebuilt only when a spawn or
+    /// resume actually picks one (see <see cref="RestoreAutoCandidateAsync"/> / <see cref="RestoreInstanceAsync"/>).
+    /// </summary>
+    public async Task RestoreIndexAsync(string rootSessionId, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(rootSessionId);
+        if (stateStore is null || store is null)
+        {
+            return;
+        }
+
+        IReadOnlyList<RestorableSubAgent> restorable;
+        try
+        {
+            restorable = await stateStore.LoadSubAgentStatesAsync(rootSessionId, ct).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            ForgeLog.Warn("sub-agent", $"sub-agent state could not be read: {exception.Message}");
+            return;
+        }
+
+        var now = options.SubAgentReuseClock.GetUtcNow();
+        lock (gate)
+        {
+            foreach (var candidate in restorable)
+            {
+                var state = candidate.State;
+                if (!string.IsNullOrWhiteSpace(state.AgentId))
+                {
+                    BumpCounterLocked(state.Kind, state.AgentId);
+                }
+
+                if (!state.Reusable
+                    || state.FinishedAt is not { } finishedAt
+                    || finishedAt > now
+                    || now - finishedAt > options.SubAgentReuseWindow)
+                {
+                    continue;
+                }
+
+                finished[state.AgentId] = candidate.OwningSession;
+                finished[state.SessionId] = candidate.OwningSession;
+            }
+        }
+    }
+
+    /// <summary>
     /// Rebuilds the children a previous process left continuable: the same agent id and conversation, the model the child
     /// started with, and a window counted from the run end the store recorded. Only what
     /// <see cref="AgentOptions.SubAgentReuseWindow"/> still covers is restored; a kind that no longer exists, a child marked

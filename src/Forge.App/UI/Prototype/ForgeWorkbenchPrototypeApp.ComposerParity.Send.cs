@@ -1092,8 +1092,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     {
         var base64Length = block switch
         {
-            ImageBlock image => image.Data.Length,
-            FileBlock file => file.Data.Length,
+            ImageBlock image => image.EncodedLength,
+            FileBlock file => file.EncodedLength,
             _ => 0,
         };
         return (long)base64Length * 3 / 4;
@@ -1664,7 +1664,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             session.Id,
             selectedModel,
             displayText,
-            prompt.Attachments.Count > 0 ? prompt.Attachments : null,
+            message.Content.Count > 0 ? message.Content : null,
             null,
             prompt.MentionBlocks.Count > 0 ? prompt.MentionBlocks : null,
             synthetic);

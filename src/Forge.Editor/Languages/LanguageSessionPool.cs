@@ -10,6 +10,13 @@ public sealed record LanguageSessionPoolOptions
     public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromMinutes(4);
 
     /// <summary>
+    /// Most Roslyn language-server processes kept alive at once. Roslyn starts one process per worktree and each holds
+    /// hundreds of megabytes; starting another recycles the least recently used quiet Roslyn session. Zero or less
+    /// turns the cap off.
+    /// </summary>
+    public int MaxRoslynSessions { get; init; } = 2;
+
+    /// <summary>
     /// A server holding more private memory than this is replaced by a fresh process while it is quiet (see
     /// <see cref="LanguageSessionPool.RecycleBloatedSessionsAsync"/>); zero or less turns the rule off. Roslyn has no cap of its
     /// own and a long session with many files open has been measured at over a gigabyte, against a ~300 MB baseline.
@@ -200,6 +207,7 @@ public sealed class LanguageSessionPool : IAsyncDisposable
 
         LanguageSession? created = null;
         ServerFallbackEventArgs? fellBack = null;
+        List<LanguageSession>? evicted = null;
         await _startGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -246,6 +254,7 @@ public sealed class LanguageSessionPool : IAsyncDisposable
                     _sessions[key] = new SessionSlot(session);
                     _startFailures.Remove(key);
                     kept = true;
+                    evicted = EvictRoslynOverLimitLocked(key);
                 }
             }
 
@@ -275,14 +284,80 @@ public sealed class LanguageSessionPool : IAsyncDisposable
         // SemaphoreSlim is not reentrant.
         if (created is not null)
         {
-            SessionStarted?.Invoke(this, created);
+            NotifySessionStarted(created);
             if (fellBack is not null)
             {
-                ServerFellBack?.Invoke(this, fellBack);
+                NotifyServerFellBack(fellBack);
+            }
+        }
+
+        if (evicted is not null)
+        {
+            foreach (var doomed in evicted)
+            {
+                NotifySessionClosed(doomed);
+                try
+                {
+                    await doomed.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    _options.Log?.Invoke($"Failed to dispose an evicted language session: {ex.Message}");
+                }
             }
         }
 
         return created;
+    }
+
+    /// <summary>Shuts the least recently used quiet Roslyn sessions beyond the configured cap. Called under the gate.</summary>
+    private List<LanguageSession>? EvictRoslynOverLimitLocked(SessionKey keep)
+    {
+        var cap = _options.MaxRoslynSessions;
+        if (cap <= 0)
+        {
+            return null;
+        }
+
+        var nowTicks = DateTimeOffset.UtcNow.UtcTicks;
+        List<(SessionKey Key, SessionSlot Slot)>? roslyn = null;
+        foreach (var (key, slot) in _sessions)
+        {
+            if (!slot.Retired && RoslynWorkspace.IsRoslyn(slot.Session.Launch))
+            {
+                (roslyn ??= []).Add((key, slot));
+            }
+        }
+
+        if (roslyn is null || roslyn.Count <= cap)
+        {
+            return null;
+        }
+
+        roslyn.Sort(static (left, right) => left.Slot.Session.LastUsedAt.CompareTo(right.Slot.Session.LastUsedAt));
+        List<LanguageSession>? evicted = null;
+        foreach (var (key, slot) in roslyn)
+        {
+            if (roslyn.Count - (evicted?.Count ?? 0) <= cap)
+            {
+                break;
+            }
+
+            var session = slot.Session;
+            if (key.Equals(keep)
+                || session.HasActiveWork
+                || session.EditorOpenDocumentCount > 0
+                || nowTicks - slot.HandoffTicks < HandoffGrace.Ticks)
+            {
+                continue;
+            }
+
+            slot.Retired = true;
+            _sessions.Remove(key);
+            (evicted ??= []).Add(session);
+        }
+
+        return evicted;
     }
 
     /// <summary>A started session for <paramref name="language"/>, or null (the reason is kept for the caller) when its server does not come up.</summary>
@@ -413,7 +488,7 @@ public sealed class LanguageSessionPool : IAsyncDisposable
             _startGate.Release();
         }
 
-        SessionClosed?.Invoke(this, session);
+        NotifySessionClosed(session);
         await session.DisposeAsync().ConfigureAwait(false);
     }
 
@@ -479,7 +554,7 @@ public sealed class LanguageSessionPool : IAsyncDisposable
 
         foreach (var session in sessions)
         {
-            SessionClosed?.Invoke(this, session);
+            NotifySessionClosed(session);
             await session.DisposeAsync().ConfigureAwait(false);
         }
     }
@@ -515,7 +590,7 @@ public sealed class LanguageSessionPool : IAsyncDisposable
 
         foreach (var session in sessions)
         {
-            SessionClosed?.Invoke(this, session);
+            NotifySessionClosed(session);
         }
 
         await Task.WhenAll(sessions.Select(static session => session.DisposeAsync().AsTask())).ConfigureAwait(false);
@@ -569,14 +644,7 @@ public sealed class LanguageSessionPool : IAsyncDisposable
 
         foreach (var session in sessions)
         {
-            try
-            {
-                SessionClosed?.Invoke(this, session);
-            }
-            catch (Exception exception) when (exception is not OutOfMemoryException)
-            {
-                _options.Log?.Invoke($"the session-closed handler failed during teardown: {exception.Message}");
-            }
+            NotifySessionClosed(session);
         }
     }
 
@@ -736,7 +804,7 @@ public sealed class LanguageSessionPool : IAsyncDisposable
 
         foreach (var session in idle)
         {
-            SessionClosed?.Invoke(this, session);
+            NotifySessionClosed(session);
             try
             {
                 await session.DisposeAsync().ConfigureAwait(false);
@@ -760,6 +828,7 @@ public sealed class LanguageSessionPool : IAsyncDisposable
             if (!slot.Retired && slot.Session.State != LanguageSessionState.Disposed)
             {
                 slot.Session.Touch();
+                slot.HandoffTicks = DateTimeOffset.UtcNow.UtcTicks;
                 return slot.Session;
             }
 
@@ -806,6 +875,47 @@ public sealed class LanguageSessionPool : IAsyncDisposable
         public LanguageSession Session { get; } = session;
 
         public bool Retired { get; set; }
+
+        /// <summary>When <see cref="GetSessionAsync"/> last handed the session to a caller that has not leased it yet.</summary>
+        public long HandoffTicks { get; set; }
+    }
+
+    private static readonly TimeSpan HandoffGrace = TimeSpan.FromSeconds(1);
+
+    private void NotifySessionStarted(LanguageSession session)
+    {
+        try
+        {
+            SessionStarted?.Invoke(this, session);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            _options.Log?.Invoke($"the session-started handler failed: {exception.Message}");
+        }
+    }
+
+    private void NotifySessionClosed(LanguageSession session)
+    {
+        try
+        {
+            SessionClosed?.Invoke(this, session);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            _options.Log?.Invoke($"the session-closed handler failed: {exception.Message}");
+        }
+    }
+
+    private void NotifyServerFellBack(ServerFallbackEventArgs args)
+    {
+        try
+        {
+            ServerFellBack?.Invoke(this, args);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            _options.Log?.Invoke($"the server-fallback handler failed: {exception.Message}");
+        }
     }
 
     private readonly record struct StartFailure(int Count, long NextAttemptTicks);

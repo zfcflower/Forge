@@ -26,7 +26,8 @@ public sealed class TranscriptEndScrollTests
     // the transcript is seeded would replace it.
     private static async Task WaitForWindowLoadsAsync(ForgeWorkbenchPrototypeApp app, HeadlessHost host, CancellationToken ct)
     {
-        var deadline = DateTime.UtcNow.AddSeconds(5);
+        await app.WaitForInitialBackendLoadAsync().WaitAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(true);
+        var deadline = DateTime.UtcNow.AddSeconds(30);
         while ((!app.IsBackendLoadedForTest || app.HasPendingBackgroundLoadsForTest) && DateTime.UtcNow < deadline)
         {
             host.Advance(0.016);

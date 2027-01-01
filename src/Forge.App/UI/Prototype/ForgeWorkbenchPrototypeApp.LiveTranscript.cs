@@ -99,6 +99,8 @@ internal sealed class ForgeLiveTurnState
     public DateTimeOffset ResponseStartedAt { get; set; }
     public long LastMarkdownTick { get; set; }
     public bool HasMathDelimiters { get; set; }
+    /// <summary>A parked view buffered answer text without rendering Markdown; the document is built once when the view returns.</summary>
+    public bool DeferredMarkdownDirty { get; set; }
     public long LastThinkingTick { get; set; }
     public long LastSegmentTick { get; set; }
     public int LastDurationTenth { get; set; } = -1;
@@ -1149,7 +1151,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     {
         if (_isResourceInspectorOpen)
         {
-            RefreshResourceSnapshot(GetComposerWorkingDirectory());
+            _resourceSnapshotDirty = true;
             Invalidate();
         }
     }
@@ -1941,6 +1943,15 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             turn.HasMathDelimiters = true;
         }
 
+        if (_parkedSwapTarget.Length > 0)
+        {
+            // A parked session is not on screen: keep buffering its text and skip the Markdown/math/link parse until the
+            // view is shown again. Parsing every background delta allocated a fresh AST and whole-text strings (LOH once
+            // the answer is large) for a document nobody was rendering.
+            turn.DeferredMarkdownDirty = true;
+            return;
+        }
+
         var nowTick = Environment.TickCount64;
         var markdownIntervalMs = turn.TextBuffer.Length <= 16_384 ? 33L : turn.TextBuffer.Length <= 65_536 ? 80L : 150L;
         if (nowTick - turn.LastMarkdownTick < markdownIntervalMs && turn.OpenResponse.MarkdownDoc is not null)
@@ -1962,6 +1973,47 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         // is taller than the view, and ScrollToRow brings such a row to its top.
     }
 
+    /// <summary>
+    /// Materialises a parked view's streamed answer once, when the user returns to it: the text and its Markdown/link
+    /// document are built from the buffered text, never from a per-delta parse in the background.
+    /// </summary>
+    private void FlushDeferredLiveResponse()
+    {
+        FlushDeferredLiveResponse(_liveTurn);
+        for (var i = 0; i < _liveSubAgentList.Count; i++)
+        {
+            var sub = _liveSubAgentList[i];
+            FlushDeferredLiveResponse(sub.Turn);
+            if (!ReferenceEquals(sub.Turn, sub.LastTurn))
+            {
+                FlushDeferredLiveResponse(sub.LastTurn);
+            }
+        }
+    }
+
+    private void FlushDeferredLiveResponse(ForgeLiveTurnState? turn)
+    {
+        if (turn is not { OpenResponse: { IsStreaming: true } row })
+        {
+            return;
+        }
+
+        if (!turn.DeferredMarkdownDirty && row.MarkdownDoc is not null)
+        {
+            return;
+        }
+
+        var raw = turn.TextBuffer.Length > 0 ? turn.TextBuffer.ToString() : row.Text;
+        row.Text = raw;
+        var prevDoc = row.MarkdownDoc;
+        var prepared = turn.HasMathDelimiters ? ForgeMath.PreprocessMarkdownForMath(raw) : raw;
+        var newDoc = ForgeMarkdownImages.Parse(prepared, prevDoc, streaming: true);
+        row.MarkdownDoc = newDoc;
+        ForgeMarkdownPaths.Linkify(newDoc, TranscriptWorkspaceRoot, prevDoc);
+        turn.DeferredMarkdownDirty = false;
+        turn.LastMarkdownTick = Environment.TickCount64;
+    }
+
     private void SealLiveResponse(ForgeLiveTurnState turn, bool intermediate)
     {
         if (turn.OpenResponse is not { } row)
@@ -1969,6 +2021,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return;
         }
 
+        turn.DeferredMarkdownDirty = false;
         var raw = turn.TextBuffer.ToString();
         var prepared = turn.HasMathDelimiters ? ForgeMath.PreprocessMarkdownForMath(raw) : raw;
         row.IsStreaming = false;
@@ -2168,6 +2221,15 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 if (turn.UserRow is not null)
                 {
                     turn.UserRow.Seq = persisted.Seq;
+                    if (persisted.Seq > 0 && turn.UserRow.Attachments is { Count: > 0 } attachments)
+                    {
+                        for (var i = 0; i < attachments.Count; i++)
+                        {
+                            attachments[i].MessageSeq = persisted.Seq;
+                            attachments[i].ReleaseSourceData();
+                        }
+                    }
+
                     // Only the person's own message forks or reverts a session: a delivered receipt is a notice, not a prompt.
                     if (!turn.IsSubAgent && persisted.Seq > 0 && turn.UserRow.Kind == ForgeTranscriptRowKind.UserMessage)
                     {
@@ -2866,6 +2928,19 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     {
                         state.Item.DetailText = null;
                     }
+                }
+            }
+            else
+            {
+                // The stored message does not line up with the reasoning stretches streamed live. Keep the text while the
+                // turn is live, but mark it releasable so closing the drawer or ending the turn frees it instead of
+                // retaining the full reasoning text for the life of the session.
+                ForgeLog.Warn(
+                    "live-thinking",
+                    $"session {turn.SessionId} agent {turn.AgentKey}: {turn.UnboundThinking.Count} streamed reasoning block(s) did not match {persisted.ThinkingBlocks} stored block(s) at seq {persisted.Seq}");
+                for (var i = 0; i < turn.UnboundThinking.Count; i++)
+                {
+                    turn.UnboundThinking[i].Item.ReleaseUnboundThinkingDetail = true;
                 }
             }
 
@@ -4789,7 +4864,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 ? liveKnown
                 : TokenUsage.Empty;
             existing.RunCompletedTurn = false;
-            if (existing.FromStoredRow)
+            if (existing.FromStoredRow || (!existing.HistoryLoaded && existing.Items.Count == 0))
             {
                 EnsureSubAgentHistoryLoaded(existing);
             }

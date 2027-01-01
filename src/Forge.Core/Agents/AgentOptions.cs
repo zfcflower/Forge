@@ -27,6 +27,13 @@ public sealed record AgentOptions
     public int MaxParallelSubAgents { get; init; } = 4;
 
     /// <summary>
+    /// Optional process-wide concurrency budget shared by every host of one app: a host's own
+    /// <see cref="MaxParallelSubAgents"/> limit still applies, and the shared budget bounds their sum so several
+    /// concurrently running sessions cannot multiply active agent loops. Null keeps the host's own limit only.
+    /// </summary>
+    public AgentConcurrencyBudget? SharedAgentSlots { get; init; }
+
+    /// <summary>
     /// The structural depth cap on a session's agent tree. Only a main session's root agent (depth 0) delegates; a
     /// model-spawned child never spawns (no grandchildren), and this number bounds the tree below the main session.
     /// </summary>

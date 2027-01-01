@@ -558,6 +558,7 @@ public sealed partial class SubAgentScheduler
 
         try
         {
+            message = await ExternalizeForHistoryAsync(message, CancellationToken.None).ConfigureAwait(false);
             var seq = await store.AppendAsync(instance.SessionId, message, null, CancellationToken.None).ConfigureAwait(false);
             instance.Add(message, seq);
             return seq;
@@ -580,6 +581,7 @@ public sealed partial class SubAgentScheduler
 
         try
         {
+            message = await ExternalizeForHistoryAsync(message, CancellationToken.None).ConfigureAwait(false);
             var seq = await store.AppendAsync(instance.SessionId, message, null, CancellationToken.None).ConfigureAwait(false);
             instance.Add(message, seq);
             return true;
@@ -590,6 +592,11 @@ public sealed partial class SubAgentScheduler
             return false;
         }
     }
+
+    private async Task<ChatMessage> ExternalizeForHistoryAsync(ChatMessage message, CancellationToken ct) =>
+        store is IMediaStore mediaStore
+            ? await MessageMedia.ExternalizeAsync(mediaStore, message, ct).ConfigureAwait(false)
+            : message;
 
     /// <summary>The direct parent session of <paramref name="instance"/>, or its owning session when the row cannot be read.</summary>
     private async Task<string> ParentSessionOfAsync(AgentInstance instance)
@@ -854,6 +861,7 @@ public sealed partial class SubAgentScheduler
             var message = leftovers[index].ToMessage();
             try
             {
+                message = await ExternalizeForHistoryAsync(message, CancellationToken.None).ConfigureAwait(false);
                 var seq = await store.AppendAsync(instance.SessionId, message, null, CancellationToken.None).ConfigureAwait(false);
                 instance.Add(message, seq);
             }
@@ -887,6 +895,7 @@ public sealed partial class SubAgentScheduler
             var message = interjection.ToMessage();
             try
             {
+                message = await ExternalizeForHistoryAsync(message, CancellationToken.None).ConfigureAwait(false);
                 var seq = await store.AppendAsync(instance.SessionId, message, null, CancellationToken.None).ConfigureAwait(false);
                 instance.Add(message, seq);
             }

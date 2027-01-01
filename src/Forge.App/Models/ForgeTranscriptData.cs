@@ -124,6 +124,11 @@ public sealed class ForgeMessageAttachment
 
         _imageTried = false;
         ImageReloadInFlight = false;
+        ReleaseSourceData();
+    }
+
+    public void ReleaseSourceData()
+    {
         if (MessageSeq > 0 || (!string.IsNullOrEmpty(LocalPath) && File.Exists(LocalPath)))
         {
             Base64Data = null;

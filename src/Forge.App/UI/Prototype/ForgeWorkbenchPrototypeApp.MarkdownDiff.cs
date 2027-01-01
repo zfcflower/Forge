@@ -937,6 +937,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         return Path.GetDirectoryName(fullPath) ?? string.Empty;
     }
 
+    private const int MaxChangesMarkdownImages = 16;
+
+    private long _changesMarkdownImageClock;
+
     private ImageSource? LoadChangesMarkdownImage(string address)
     {
         if (string.IsNullOrWhiteSpace(address))
@@ -976,14 +980,16 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
             if (_changesMarkdownImageFile is { } owner)
             {
-                owner.MarkdownImages ??= new Dictionary<string, ImageSource>(OperatingSystem.IsWindows() ? (IEqualityComparer<string>)StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+                owner.MarkdownImages ??= new Dictionary<string, ChangesDocMarkdownImage>(OperatingSystem.IsWindows() ? (IEqualityComparer<string>)StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
                 if (owner.MarkdownImages.TryGetValue(candidate, out var cached))
                 {
-                    return cached;
+                    cached.LastUsed = ++_changesMarkdownImageClock;
+                    return cached.Image;
                 }
 
                 var loaded = ImageSource.Load(candidate);
-                owner.MarkdownImages[candidate] = loaded;
+                owner.MarkdownImages[candidate] = new ChangesDocMarkdownImage(loaded) { LastUsed = ++_changesMarkdownImageClock };
+                TrimChangesMarkdownImages(MaxChangesMarkdownImages, owner);
                 return loaded;
             }
 
@@ -993,6 +999,152 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             Forge.Logging.ForgeLog.Warn("changes", $"loading markdown image '{address}' failed: {ex.Message}");
             return null;
+        }
+    }
+
+    private void TrimChangesMarkdownImagesForIdleCaches()
+    {
+        var visibleState = _previewPaneActive ? ActivePreviewTab?.Changes : null;
+        if (visibleState is null)
+        {
+            foreach (var tab in _previewTabs)
+            {
+                if (!tab.IsFloating || tab.Changes is not { } floatingChanges)
+                {
+                    continue;
+                }
+
+                var item = new ForgeFloatingItem(ForgeFloatingItemKind.PreviewTab, -1, tab.Id);
+                if (_floatingItemWindows.ContainsKey(item))
+                {
+                    visibleState = floatingChanges;
+                    break;
+                }
+            }
+        }
+
+        HashSet<int>? visibleFiles = null;
+        if (visibleState is not null &&
+            _changesDocVisibleFirstRow >= 0 &&
+            _changesDocVisibleEndRow >= _changesDocVisibleFirstRow)
+        {
+            visibleFiles = [];
+            var end = Math.Min(_changesDocVisibleEndRow, visibleState.RowList.Count - 1);
+            for (var row = Math.Max(0, _changesDocVisibleFirstRow); row <= end; row++)
+            {
+                var fileIndex = visibleState.RowList[row].FileIndex;
+                if ((uint)fileIndex < (uint)visibleState.Files.Count)
+                {
+                    visibleFiles.Add(fileIndex);
+                }
+            }
+        }
+
+        for (var tabIndex = 0; tabIndex < _previewTabs.Count; tabIndex++)
+        {
+            if (_previewTabs[tabIndex].Changes is not { } state)
+            {
+                continue;
+            }
+
+            if (!ReferenceEquals(state, visibleState) || visibleFiles is null)
+            {
+                state.ReleaseMarkdownImages();
+                continue;
+            }
+
+            for (var fileIndex = 0; fileIndex < state.Files.Count; fileIndex++)
+            {
+                if (!visibleFiles.Contains(fileIndex))
+                {
+                    state.Files[fileIndex].ReleaseMarkdownImages();
+                }
+            }
+        }
+
+        TrimChangesMarkdownImages(MaxChangesMarkdownImages, _changesMarkdownImageFile);
+    }
+
+    private void TrimChangesMarkdownImages(int maxEntries, ChangesDocFile? keep)
+    {
+        var limit = Math.Max(0, maxEntries);
+        var protectedFiles = new HashSet<ChangesDocFile>(ReferenceEqualityComparer.Instance);
+        if (_changesMarkdownImageFile is { } rendering)
+        {
+            protectedFiles.Add(rendering);
+        }
+
+        if (keep is not null)
+        {
+            protectedFiles.Add(keep);
+        }
+
+        var visibleState = _previewPaneActive ? ActivePreviewTab?.Changes : null;
+        if (visibleState is not null
+            && _changesDocVisibleFirstRow >= 0
+            && _changesDocVisibleEndRow >= _changesDocVisibleFirstRow)
+        {
+            var end = Math.Min(_changesDocVisibleEndRow, visibleState.RowList.Count - 1);
+            for (var row = Math.Max(0, _changesDocVisibleFirstRow); row <= end; row++)
+            {
+                var fileIndex = visibleState.RowList[row].FileIndex;
+                if ((uint)fileIndex < (uint)visibleState.Files.Count)
+                {
+                    protectedFiles.Add(visibleState.Files[fileIndex]);
+                }
+            }
+        }
+
+        while (true)
+        {
+            var total = 0;
+            ChangesDocFile? oldestFile = null;
+            string? oldestKey = null;
+            var oldestStamp = long.MaxValue;
+            for (var tabIndex = 0; tabIndex < _previewTabs.Count; tabIndex++)
+            {
+                if (_previewTabs[tabIndex].Changes is not { } state)
+                {
+                    continue;
+                }
+
+                for (var fileIndex = 0; fileIndex < state.Files.Count; fileIndex++)
+                {
+                    var file = state.Files[fileIndex];
+                    if (file.MarkdownImages is not { Count: > 0 } images)
+                    {
+                        continue;
+                    }
+
+                    var isProtected = protectedFiles.Contains(file);
+                    foreach (var pair in images)
+                    {
+                        total++;
+                        if (isProtected)
+                        {
+                            continue;
+                        }
+
+                        if (pair.Value.LastUsed < oldestStamp)
+                        {
+                            oldestStamp = pair.Value.LastUsed;
+                            oldestFile = file;
+                            oldestKey = pair.Key;
+                        }
+                    }
+                }
+            }
+
+            if (total <= limit || oldestFile is null || oldestKey is null)
+            {
+                return;
+            }
+
+            var evicted = oldestFile.MarkdownImages![oldestKey].Image;
+            oldestFile.MarkdownImages.Remove(oldestKey);
+            // The evicted bitmap may still be referenced by the frame currently being built; dispose it on the UI queue
+            // after this render pass instead of pulling it out under the renderer.
+            EnqueueUiUpdate(evicted.Dispose);
         }
     }
 

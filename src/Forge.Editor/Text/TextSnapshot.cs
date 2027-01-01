@@ -8,7 +8,7 @@ public sealed class TextSnapshot
 {
     private readonly Rope _rope;
     private LineIndex? _lines;
-    private string? _text;
+    private WeakReference<string>? _text;
     private ulong? _hash;
 
     public TextSnapshot(Rope rope, int version = 0, PositionEncoding positionEncoding = PositionEncoding.Utf16)
@@ -39,8 +39,21 @@ public sealed class TextSnapshot
 
     public char this[int index] => _rope[index];
 
-    /// <summary>The whole text; materialised once per snapshot and cached.</summary>
-    public string GetText() => _text ??= _rope.GetText();
+    /// <summary>
+    /// The whole text, materialised on demand and held weakly so repeated reads of the active snapshot do not reallocate it
+    /// while snapshots kept by undo history can still release their text under memory pressure.
+    /// </summary>
+    public string GetText()
+    {
+        if (Volatile.Read(ref _text) is { } cached && cached.TryGetTarget(out var text))
+        {
+            return text;
+        }
+
+        var materialized = _rope.GetText();
+        Volatile.Write(ref _text, new WeakReference<string>(materialized));
+        return materialized;
+    }
 
     public string GetText(int offset, int length) => _rope.SliceToString(offset, length);
 

@@ -175,6 +175,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         if (_parkedSwapBuffer is { } resident)
         {
             ApplySessionSnapshot(resident);
+            ReleaseSessionSnapshotReferences(resident);
             _usageSeedLoadInProgress = _parkedSwapSeedLoadInProgress;
             _loadedMaxMetricLastSeq = _parkedSwapMaxMetricLastSeq;
             _liveTurnsDuringSeedLoad.Clear();
@@ -514,8 +515,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         _promptHistoryLabels.Clear();
         _promptHistoryLabels.AddRange(state.PromptHistoryLabels);
         // The floating-transcript swap installs the resident composer state after restoring this snapshot;
-        // refreshing here would price the resident readout with the target session's model selection.
-        if (!ReferenceEquals(state, _floatingSwapSavedResident))
+        // refreshing here would price the resident readout with the target session's model selection. A parked-view
+        // event swap is equally transient: refreshing on every background event is pure UI work for a view nobody sees.
+        if (!ReferenceEquals(state, _floatingSwapSavedResident)
+            && !ReferenceEquals(state, _parkedSwapBuffer)
+            && _parkedSwapTarget.Length == 0)
         {
             RefreshComposerInstrumentReadout();
             RefreshComposerQuota();
@@ -571,6 +575,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         item.CachedBarLabels = null;
         item.CachedBarVersion = -1;
         item.ReleaseClosedDrawerDetails();
+        item.ReleaseUnboundThinkingDetails();
         ReleaseRowImages(item);
     }
 
@@ -599,10 +604,17 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
     }
 
-    private static void TrimSubAgentsForCache(IReadOnlyList<ForgeLiveSubAgent> subAgents)
+    private static void TrimSubAgentsForCache(
+        IReadOnlyList<ForgeLiveSubAgent> subAgents,
+        Func<ForgeLiveSubAgent, bool>? skip = null)
     {
         for (var i = 0; i < subAgents.Count; i++)
         {
+            if (skip is not null && skip(subAgents[i]))
+            {
+                continue;
+            }
+
             TrimSubAgentItemsForCache(subAgents[i]);
         }
     }
@@ -707,7 +719,15 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         if (!string.Equals(_activeLiveSession?.Id, sessionId, StringComparison.Ordinal)
             && !(_backend?.HasLiveWork(sessionId) ?? false))
         {
-            _liveBackgroundJobsBySession.Remove(sessionId);
+            if (_liveBackgroundJobsBySession.Remove(sessionId, out var jobs))
+            {
+                for (var i = 0; i < jobs.Count; i++)
+                {
+                    jobs[i].Body = null;
+                    jobs[i].Tail = null;
+                }
+            }
+
             _selectedBackgroundJobBySession.Remove(sessionId);
             _bottomMinimizedBySession.Remove(sessionId);
             _sidebarAgentStates.Remove(sessionId);
@@ -739,6 +759,18 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return true;
         }
 
+        if (_backend is not null)
+        {
+            if (_backgroundTurnsRunning.ContainsKey(state.SessionId) || _backend.HasLiveWork(state.SessionId))
+            {
+                return true;
+            }
+        }
+        else if (state.IsRunning || state.LiveTurn is { Finalized: false })
+        {
+            return true;
+        }
+
         if (state.PendingRevert is not null)
         {
             return true;
@@ -765,24 +797,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             {
                 return true;
             }
-        }
-
-        if (_backend is not null)
-        {
-            // A parked session's UI fields (IsRunning, LiveTurn, QuestionBindings, ApprovalRecords, SubAgents) stay frozen
-            // until the user returns to it. Ask the live backend/turn table instead so a finished background session is
-            // evicted promptly instead of staying pinned in memory for good.
-            if (_backgroundTurnsRunning.ContainsKey(state.SessionId) || _backend.HasLiveWork(state.SessionId))
-            {
-                return true;
-            }
-
-            return false;
-        }
-
-        if (state.IsRunning || state.LiveTurn is { Finalized: false })
-        {
-            return true;
         }
 
         for (var i = 0; i < state.QuestionBindings.Count; i++)
@@ -895,6 +909,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         RestoreComposerSelectionForSession(session, state.LiveSessionMetrics);
 
         ApplySessionSnapshot(state);
+        FlushDeferredLiveResponse();
         _liveSessionLoading = false;
         if (_transcriptItems.Count > 0 && !state.WasAtEnd)
         {
@@ -1016,6 +1031,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         _composerSessionStates.Clear();
         _composerSessionStateOrder.Clear();
         _floatingSwapSavedResidentBuffer = null;
+        _parkedSwapBuffer = null;
+        _parkedSwapResidentSession = null;
+        _parkedSwapTarget = string.Empty;
+        _parkedSwapSeedTurns = [];
     }
 
     private void RestoreQueuedApprovalsForActiveSession()

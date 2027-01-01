@@ -182,6 +182,52 @@ public sealed class ForgeCodeDocument : DocumentState
         TextChanged();
     }
 
+    /// <summary>Drops the text buffer, undo arena and per-file scan caches while a read-only tab is off screen.</summary>
+    public void UnloadText()
+    {
+        _text = new char[16];
+        _length = 0;
+        _value = null;
+        _valueVersion = -1;
+        _edits = [];
+        _editCount = _undone = _undoTop = 0;
+        _undoChars = [];
+        _coalesce = false;
+        _highlights = null;
+        _highlightCurrent = -1;
+        _highlightVersion = 0;
+        _linkRanges = null;
+        _linkRangesVersion = -1;
+        _bracketPairVersion = -1;
+        _bracketPairCount = 0;
+        _bracketPairOpens = [];
+        _bracketPairCloses = [];
+        _bracketPairParents = [];
+        _bracketScanCount = 0;
+        _bracketScanOpens = new int[16];
+        _bracketScanCloses = new int[16];
+        _bracketScanParents = new int[16];
+        _bracketScanStack = new int[16];
+        _bracketScanMap = [];
+        _foldStarts = [];
+        _foldEnds = [];
+        _foldCollapsed = [];
+        _foldCount = 0;
+        _foldingEnabled = false;
+        _hiddenLines = [];
+        _foldAtLine = [];
+        _anyCollapsed = false;
+        RebuildBlocks();
+        Caret = Anchor = 0;
+        if (!Preedit.IsEmpty)
+        {
+            SetPreedit(default, 0);
+        }
+
+        OnMoved();
+        TextChanged();
+    }
+
     /// <summary>
     /// Puts <paramref name="insert"/> in place of <paramref name="removeLength"/> characters from
     /// <paramref name="start"/> and selects from <paramref name="selectionStart"/> to <paramref name="selectionEnd"/>.

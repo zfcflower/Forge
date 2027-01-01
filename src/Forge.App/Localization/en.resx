@@ -67,7 +67,7 @@
     <value>Agents running at once</value>
   </data>
   <data name="agents.maxParallelHint" feature="agentSettings" xml:space="preserve">
-    <value>Counted over the spawn tree: a sub-agent occupies a slot while it streams a turn or runs tools, not while it waits for its own children. A change reaches a running session at its next turn.</value>
+    <value>Concurrent agents across all sessions (1–16): a root or sub-agent occupies a slot while it streams a turn or runs tools, not while it waits for its own children. A change reaches a running session at its next turn.</value>
   </data>
   <data name="idleArchive.section" feature="agentSettings" xml:space="preserve">
     <value>Idle session archiving</value>
@@ -7842,7 +7842,7 @@ This folder is not a git repository. Run git init here?</value>
     <value>Scrollback lines</value>
   </data>
   <data name="terminal.settings.hint" feature="terminal" xml:space="preserve">
-    <value>An empty shell means the platform default; arguments are split on spaces and double quotes group (for example "-l -i"). Scrollback takes 1000–100000 lines (1000 by default), capped at 32 MB per terminal, so a wide terminal keeps fewer lines.</value>
+    <value>An empty shell means the platform default; arguments are split on spaces and double quotes group (for example "-l -i"). Scrollback takes 1000–100000 lines (1000 by default), capped at 32 MB per terminal and 64 MB across all open terminals, so a wide terminal keeps fewer lines.</value>
   </data>
   <data name="timeline.name.user" feature="timeline" xml:space="preserve">
     <value>User message</value>

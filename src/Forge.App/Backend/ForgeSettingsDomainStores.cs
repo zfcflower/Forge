@@ -460,6 +460,21 @@ internal static partial class ForgeSettingsStore
         }
     }
 
+    private static readonly Lock PreferencesCacheLock = new();
+    private static (string Path, FileStampInfo Stamp, ForgePreferencesSnapshot Snapshot)? _preferencesCache;
+    private static long _preferencesCacheGeneration;
+
+    internal static void InvalidateSettingsCaches()
+    {
+        lock (PreferencesCacheLock)
+        {
+            _preferencesCacheGeneration++;
+            _preferencesCache = null;
+        }
+
+        ForgeProviderConfigReader.InvalidateCache();
+    }
+
     public static ForgePreferencesSnapshot LoadPreferencesSnapshot(string settingsPath)
     {
         var def = CreateDefaultPreferencesSnapshot();
@@ -468,6 +483,22 @@ internal static partial class ForgeSettingsStore
             return def;
         }
 
+        var stamp = FileStamp(settingsPath);
+        long generation;
+        lock (PreferencesCacheLock)
+        {
+            generation = _preferencesCacheGeneration;
+            if (stamp.Valid
+                && _preferencesCache is { } cached
+                && string.Equals(cached.Path, settingsPath, StringComparison.Ordinal)
+                && cached.Stamp == stamp)
+            {
+                return cached.Snapshot;
+            }
+        }
+
+        var loaded = def;
+        var cacheable = false;
         try
         {
             using var stream = File.OpenRead(settingsPath);
@@ -478,6 +509,8 @@ internal static partial class ForgeSettingsStore
                 return def;
             }
 
+            cacheable = true;
+
             if (!root.TryGetProperty("preferences", out var p) || p.ValueKind != JsonValueKind.Object)
             {
                 // Fallback for legacy appearance.theme only
@@ -486,98 +519,135 @@ internal static partial class ForgeSettingsStore
                     var legacyTheme = ReadString(app, "theme");
                     if (!string.IsNullOrWhiteSpace(legacyTheme))
                     {
-                        return def with { Theme = legacyTheme };
+                        loaded = def with { Theme = legacyTheme };
                     }
                 }
-
-                return def;
             }
-
-            double? termSize = null;
-            if (p.TryGetProperty("terminalFontSize", out var tfEl) && tfEl.ValueKind == JsonValueKind.Number && tfEl.TryGetDouble(out var tfVal) && tfVal > 0 && double.IsFinite(tfVal))
+            else
             {
-                termSize = Math.Clamp(tfVal, 8, 32);
+                double? termSize = null;
+                if (p.TryGetProperty("terminalFontSize", out var tfEl) && tfEl.ValueKind == JsonValueKind.Number && tfEl.TryGetDouble(out var tfVal) && tfVal > 0 && double.IsFinite(tfVal))
+                {
+                    termSize = Math.Clamp(tfVal, 8, 32);
+                }
+
+                var cloneTimeoutLoaded = ReadInt(p, "projectsCloneTimeoutSeconds", def.ProjectsCloneTimeoutSeconds);
+                var cloneTimeout = cloneTimeoutLoaded > 0 ? Math.Clamp(cloneTimeoutLoaded, 10, 3600) : def.ProjectsCloneTimeoutSeconds;
+
+                loaded = new ForgePreferencesSnapshot(
+                    Language: NormalizeLanguage(ReadString(p, "language")),
+                    Theme: NormalizeTheme(ReadString(p, "theme")),
+                    UiFontFamily: ForgeFontChain.Normalize(ReadStringAllowEmpty(p, "uiFontFamily", def.UiFontFamily), DefaultUiFontFamily),
+                    UiFontSize: Math.Clamp(ReadDouble(p, "uiFontSize", def.UiFontSize), 9, 28),
+                    CodeFontFamily: ForgeFontChain.Normalize(ReadStringAllowEmpty(p, "codeFontFamily", def.CodeFontFamily), DefaultCodeFontFamily),
+                    CodeFontSize: Math.Clamp(ReadDouble(p, "codeFontSize", def.CodeFontSize), 9, 28),
+                    EditorIndentationSize: Math.Clamp(ReadInt(p, "editorIndentationSize", def.EditorIndentationSize), 1, 8),
+                    EditorColumnRulers: ReadStringAllowEmpty(p, "editorColumnRulers", def.EditorColumnRulers),
+                    EditorShowLineNumbers: ReadBool(p, "editorShowLineNumbers", def.EditorShowLineNumbers),
+                    EditorWordWrap: ReadBool(p, "editorWordWrap", def.EditorWordWrap),
+                    EditorTabsToSpaces: ReadBool(p, "editorTabsToSpaces", def.EditorTabsToSpaces),
+                    EditorHighlightCurrentLine: ReadBool(p, "editorHighlightCurrentLine", def.EditorHighlightCurrentLine),
+                    EditorScrollBelowDocument: ReadBool(p, "editorScrollBelowDocument", def.EditorScrollBelowDocument),
+                    EditorHyperlinks: ReadBool(p, "editorHyperlinks", def.EditorHyperlinks),
+                    EditorAutoFolding: ReadBool(p, "editorAutoFolding", def.EditorAutoFolding),
+                    EditorShowInlayHints: ReadBool(p, "editorShowInlayHints", def.EditorShowInlayHints),
+                    EditorShowSpaces: ReadBool(p, "editorShowSpaces", def.EditorShowSpaces),
+                    EditorShowTabs: ReadBool(p, "editorShowTabs", def.EditorShowTabs),
+                    EditorShowEndOfLine: ReadBool(p, "editorShowEndOfLine", def.EditorShowEndOfLine),
+                    EditorShowControlCharacters: ReadBool(p, "editorShowControlCharacters", def.EditorShowControlCharacters),
+                    FilesCsvMaxRows: Math.Clamp(ReadInt(p, "filesCsvMaxRows", def.FilesCsvMaxRows), 100, 100000),
+                    FilesNotebookOutputKilobytes: Math.Clamp(ReadInt(p, "filesNotebookOutputKilobytes", def.FilesNotebookOutputKilobytes), 1, 1024),
+                    FilesImagePreviewMaxMegabytes: Math.Clamp(ReadInt(p, "filesImagePreviewMaxMegabytes", def.FilesImagePreviewMaxMegabytes), 1, 256),
+                    PalettePerSourceLimit: Math.Clamp(ReadInt(p, "palettePerSourceLimit", def.PalettePerSourceLimit), 10, 500),
+                    TerminalFontFamily: ReadStringAllowEmpty(p, "terminalFontFamily", def.TerminalFontFamily),
+                    TerminalFontSize: termSize,
+                    TerminalShell: ReadStringAllowEmpty(p, "terminalShell", def.TerminalShell),
+                    TerminalArguments: ReadStringRaw(p, "terminalArguments", def.TerminalArguments),
+                    TerminalScrollbackLines: Math.Clamp(ReadInt(p, "terminalScrollbackLines", def.TerminalScrollbackLines), 1000, 100000),
+                    KeymapOverrides: NormalizeKeymapOverrides(ReadStringArrayOrNull(p, "keymapOverrides")),
+                    AgentsMaxParallelSubAgents: Math.Clamp(ReadInt(p, "agentsMaxParallelSubAgents", def.AgentsMaxParallelSubAgents), 1, 16),
+                    ChatToolImagesToModel: ReadBool(p, "chatToolImagesToModel", def.ChatToolImagesToModel),
+                    ChatArtifactSpillBytes: Math.Clamp(ReadInt(p, "chatArtifactSpillBytes", def.ChatArtifactSpillBytes), 4000, 256000),
+                    AgentReviewEnabled: ReadBool(p, "agentReviewEnabled", def.AgentReviewEnabled),
+                    ReviewAutoFix: ReadBool(p, "reviewAutoFix", def.ReviewAutoFix),
+                    ReviewAutoFixRounds: Math.Clamp(ReadInt(p, "reviewAutoFixRounds", def.ReviewAutoFixRounds), 1, 10),
+                    ToolsPermission: NormalizePermission(ReadString(p, "toolsPermission")),
+                    ToolsIgnoredDirectories: ReadStringRaw(p, "toolsIgnoredDirectories", def.ToolsIgnoredDirectories),
+                    ToolsShellPath: ReadStringAllowEmpty(p, "toolsShellPath", def.ToolsShellPath),
+                    ToolsRipgrepPath: ReadStringAllowEmpty(p, "toolsRipgrepPath", def.ToolsRipgrepPath),
+                    ToolsBashTimeoutSeconds: Math.Clamp(ReadInt(p, "toolsBashTimeoutSeconds", def.ToolsBashTimeoutSeconds), 1, 600),
+                    CodeScriptMaxConcurrentCalls: Math.Clamp(ReadInt(p, "codeScriptMaxConcurrentCalls", def.CodeScriptMaxConcurrentCalls), 1, 32),
+                    CodeScriptInnerResultBytes: Math.Clamp(ReadInt(p, "codeScriptInnerResultBytes", def.CodeScriptInnerResultBytes), 500, 400000),
+                    CodeScriptTools: ReadStringAllowEmpty(p, "codeScriptTools", def.CodeScriptTools),
+                    ToolsDisabled: ReadStringArrayOrNull(p, "toolsDisabled") is { } toolsDisabled
+                        ? NormalizeNames(toolsDisabled, migrateLegacyExtensionTools: true)
+                        : ["extension"],
+                    SkillImports: NormalizeImports(ReadStringArrayOrNull(p, "skillImports")),
+                    SkillsDisabled: NormalizeNames(ReadStringArrayOrNull(p, "skillsDisabled")),
+                    SkillSets: NormalizeSkillSets(ReadStringArrayOrNull(p, "skillSets")),
+                    McpRequestTimeoutSeconds: Math.Clamp(ReadInt(p, "mcpRequestTimeoutSeconds", def.McpRequestTimeoutSeconds), 5, 600),
+                    McpReconnectInitialDelaySeconds: Math.Clamp(ReadInt(p, "mcpReconnectInitialDelaySeconds", def.McpReconnectInitialDelaySeconds), 1, 60),
+                    McpToolSearchLimit: Math.Clamp(ReadInt(p, "mcpToolSearchLimit", def.McpToolSearchLimit), 0, 1000),
+                    McpStderrTailLines: Math.Clamp(ReadInt(p, "mcpStderrTailLines", def.McpStderrTailLines), 20, 2000),
+                    ExtensionRepositoryUrl: ReadStringAllowEmpty(p, "extensionRepositoryUrl", def.ExtensionRepositoryUrl),
+                    GitPullStrategy: NormalizePullStrategy(ReadString(p, "gitPullStrategy")),
+                    GitNetworkTimeoutSeconds: Math.Clamp(ReadInt(p, "gitNetworkTimeoutSeconds", def.GitNetworkTimeoutSeconds), 10, 600),
+                    GitStepCommits: ReadBool(p, "gitStepCommits", def.GitStepCommits),
+                    GitGhPath: ReadStringAllowEmpty(p, "gitGhPath", def.GitGhPath),
+                    ProjectsCloneDirectory: ReadStringAllowEmpty(p, "projectsCloneDirectory", def.ProjectsCloneDirectory),
+                    ProjectsCloneTimeoutSeconds: cloneTimeout,
+                    IdleArchiveEnabled: ReadBool(p, "idleArchiveEnabled", def.IdleArchiveEnabled),
+                    IdleArchiveDays: Math.Clamp(ReadInt(p, "idleArchiveDays", def.IdleArchiveDays), 1, 365),
+                    IdleArchiveScope: NormalizeToken(ReadString(p, "idleArchiveScope"), ["automation", "all"], "automation"),
+                    Notifications: ReadBool(p, "notifications", def.Notifications),
+                    NotificationPermissionReprompt: ReadBool(p, "notificationPermissionReprompt", def.NotificationPermissionReprompt),
+                    UpdatesManifestUrl: ReadStringAllowEmpty(p, "updatesManifestUrl", def.UpdatesManifestUrl),
+                    UpdatesCheckFrequency: NormalizeToken(ReadString(p, "updatesCheckFrequency"), ["daily", "weekly", "never"], "daily"),
+                    UpdatesChannel: NormalizeToken(ReadString(p, "updatesChannel"), ["stable", "beta"], "stable"),
+                    InspectorLogTailLines: Math.Clamp(ReadInt(p, "inspectorLogTailLines", def.InspectorLogTailLines), 20, 1000),
+                    ModelsHidden: ReadHiddenModels(p));
             }
-
-            var cloneTimeoutLoaded = ReadInt(p, "projectsCloneTimeoutSeconds", def.ProjectsCloneTimeoutSeconds);
-            var cloneTimeout = cloneTimeoutLoaded > 0 ? Math.Clamp(cloneTimeoutLoaded, 10, 3600) : def.ProjectsCloneTimeoutSeconds;
-
-            return new ForgePreferencesSnapshot(
-                Language: NormalizeLanguage(ReadString(p, "language")),
-                Theme: NormalizeTheme(ReadString(p, "theme")),
-                UiFontFamily: ForgeFontChain.Normalize(ReadStringAllowEmpty(p, "uiFontFamily", def.UiFontFamily), DefaultUiFontFamily),
-                UiFontSize: Math.Clamp(ReadDouble(p, "uiFontSize", def.UiFontSize), 9, 28),
-                CodeFontFamily: ForgeFontChain.Normalize(ReadStringAllowEmpty(p, "codeFontFamily", def.CodeFontFamily), DefaultCodeFontFamily),
-                CodeFontSize: Math.Clamp(ReadDouble(p, "codeFontSize", def.CodeFontSize), 9, 28),
-                EditorIndentationSize: Math.Clamp(ReadInt(p, "editorIndentationSize", def.EditorIndentationSize), 1, 8),
-                EditorColumnRulers: ReadStringAllowEmpty(p, "editorColumnRulers", def.EditorColumnRulers),
-                EditorShowLineNumbers: ReadBool(p, "editorShowLineNumbers", def.EditorShowLineNumbers),
-                EditorWordWrap: ReadBool(p, "editorWordWrap", def.EditorWordWrap),
-                EditorTabsToSpaces: ReadBool(p, "editorTabsToSpaces", def.EditorTabsToSpaces),
-                EditorHighlightCurrentLine: ReadBool(p, "editorHighlightCurrentLine", def.EditorHighlightCurrentLine),
-                EditorScrollBelowDocument: ReadBool(p, "editorScrollBelowDocument", def.EditorScrollBelowDocument),
-                EditorHyperlinks: ReadBool(p, "editorHyperlinks", def.EditorHyperlinks),
-                EditorAutoFolding: ReadBool(p, "editorAutoFolding", def.EditorAutoFolding),
-                EditorShowInlayHints: ReadBool(p, "editorShowInlayHints", def.EditorShowInlayHints),
-                EditorShowSpaces: ReadBool(p, "editorShowSpaces", def.EditorShowSpaces),
-                EditorShowTabs: ReadBool(p, "editorShowTabs", def.EditorShowTabs),
-                EditorShowEndOfLine: ReadBool(p, "editorShowEndOfLine", def.EditorShowEndOfLine),
-                EditorShowControlCharacters: ReadBool(p, "editorShowControlCharacters", def.EditorShowControlCharacters),
-                FilesCsvMaxRows: Math.Clamp(ReadInt(p, "filesCsvMaxRows", def.FilesCsvMaxRows), 100, 100000),
-                FilesNotebookOutputKilobytes: Math.Clamp(ReadInt(p, "filesNotebookOutputKilobytes", def.FilesNotebookOutputKilobytes), 1, 1024),
-                FilesImagePreviewMaxMegabytes: Math.Clamp(ReadInt(p, "filesImagePreviewMaxMegabytes", def.FilesImagePreviewMaxMegabytes), 1, 256),
-                PalettePerSourceLimit: Math.Clamp(ReadInt(p, "palettePerSourceLimit", def.PalettePerSourceLimit), 10, 500),
-                TerminalFontFamily: ReadStringAllowEmpty(p, "terminalFontFamily", def.TerminalFontFamily),
-                TerminalFontSize: termSize,
-                TerminalShell: ReadStringAllowEmpty(p, "terminalShell", def.TerminalShell),
-                TerminalArguments: ReadStringRaw(p, "terminalArguments", def.TerminalArguments),
-                TerminalScrollbackLines: Math.Clamp(ReadInt(p, "terminalScrollbackLines", def.TerminalScrollbackLines), 1000, 100000),
-                KeymapOverrides: NormalizeKeymapOverrides(ReadStringArrayOrNull(p, "keymapOverrides")),
-                AgentsMaxParallelSubAgents: Math.Clamp(ReadInt(p, "agentsMaxParallelSubAgents", def.AgentsMaxParallelSubAgents), 1, 16),
-                ChatToolImagesToModel: ReadBool(p, "chatToolImagesToModel", def.ChatToolImagesToModel),
-                ChatArtifactSpillBytes: Math.Clamp(ReadInt(p, "chatArtifactSpillBytes", def.ChatArtifactSpillBytes), 4000, 256000),
-                AgentReviewEnabled: ReadBool(p, "agentReviewEnabled", def.AgentReviewEnabled),
-                ReviewAutoFix: ReadBool(p, "reviewAutoFix", def.ReviewAutoFix),
-                ReviewAutoFixRounds: Math.Clamp(ReadInt(p, "reviewAutoFixRounds", def.ReviewAutoFixRounds), 1, 10),
-                ToolsPermission: NormalizePermission(ReadString(p, "toolsPermission")),
-                ToolsIgnoredDirectories: ReadStringRaw(p, "toolsIgnoredDirectories", def.ToolsIgnoredDirectories),
-                ToolsShellPath: ReadStringAllowEmpty(p, "toolsShellPath", def.ToolsShellPath),
-                ToolsRipgrepPath: ReadStringAllowEmpty(p, "toolsRipgrepPath", def.ToolsRipgrepPath),
-                ToolsBashTimeoutSeconds: Math.Clamp(ReadInt(p, "toolsBashTimeoutSeconds", def.ToolsBashTimeoutSeconds), 1, 600),
-                CodeScriptMaxConcurrentCalls: Math.Clamp(ReadInt(p, "codeScriptMaxConcurrentCalls", def.CodeScriptMaxConcurrentCalls), 1, 32),
-                CodeScriptInnerResultBytes: Math.Clamp(ReadInt(p, "codeScriptInnerResultBytes", def.CodeScriptInnerResultBytes), 500, 400000),
-                CodeScriptTools: ReadStringAllowEmpty(p, "codeScriptTools", def.CodeScriptTools),
-                ToolsDisabled: ReadStringArrayOrNull(p, "toolsDisabled") is { } toolsDisabled
-                    ? NormalizeNames(toolsDisabled, migrateLegacyExtensionTools: true)
-                    : ["extension"],
-                SkillImports: NormalizeImports(ReadStringArrayOrNull(p, "skillImports")),
-                SkillsDisabled: NormalizeNames(ReadStringArrayOrNull(p, "skillsDisabled")),
-                SkillSets: NormalizeSkillSets(ReadStringArrayOrNull(p, "skillSets")),
-                McpRequestTimeoutSeconds: Math.Clamp(ReadInt(p, "mcpRequestTimeoutSeconds", def.McpRequestTimeoutSeconds), 5, 600),
-                McpReconnectInitialDelaySeconds: Math.Clamp(ReadInt(p, "mcpReconnectInitialDelaySeconds", def.McpReconnectInitialDelaySeconds), 1, 60),
-                McpToolSearchLimit: Math.Clamp(ReadInt(p, "mcpToolSearchLimit", def.McpToolSearchLimit), 0, 1000),
-                McpStderrTailLines: Math.Clamp(ReadInt(p, "mcpStderrTailLines", def.McpStderrTailLines), 20, 2000),
-                ExtensionRepositoryUrl: ReadStringAllowEmpty(p, "extensionRepositoryUrl", def.ExtensionRepositoryUrl),
-                GitPullStrategy: NormalizePullStrategy(ReadString(p, "gitPullStrategy")),
-                GitNetworkTimeoutSeconds: Math.Clamp(ReadInt(p, "gitNetworkTimeoutSeconds", def.GitNetworkTimeoutSeconds), 10, 600),
-                GitStepCommits: ReadBool(p, "gitStepCommits", def.GitStepCommits),
-                GitGhPath: ReadStringAllowEmpty(p, "gitGhPath", def.GitGhPath),
-                ProjectsCloneDirectory: ReadStringAllowEmpty(p, "projectsCloneDirectory", def.ProjectsCloneDirectory),
-                ProjectsCloneTimeoutSeconds: cloneTimeout,
-                IdleArchiveEnabled: ReadBool(p, "idleArchiveEnabled", def.IdleArchiveEnabled),
-                IdleArchiveDays: Math.Clamp(ReadInt(p, "idleArchiveDays", def.IdleArchiveDays), 1, 365),
-                IdleArchiveScope: NormalizeToken(ReadString(p, "idleArchiveScope"), ["automation", "all"], "automation"),
-                Notifications: ReadBool(p, "notifications", def.Notifications),
-                NotificationPermissionReprompt: ReadBool(p, "notificationPermissionReprompt", def.NotificationPermissionReprompt),
-                UpdatesManifestUrl: ReadStringAllowEmpty(p, "updatesManifestUrl", def.UpdatesManifestUrl),
-                UpdatesCheckFrequency: NormalizeToken(ReadString(p, "updatesCheckFrequency"), ["daily", "weekly", "never"], "daily"),
-                UpdatesChannel: NormalizeToken(ReadString(p, "updatesChannel"), ["stable", "beta"], "stable"),
-                InspectorLogTailLines: Math.Clamp(ReadInt(p, "inspectorLogTailLines", def.InspectorLogTailLines), 20, 1000),
-                ModelsHidden: ReadHiddenModels(p));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            return def;
+            ForgeLog.Warn("settings", $"reading preferences failed: {ex.Message}");
+            cacheable = false;
+            loaded = def;
+        }
+
+        if (cacheable && stamp.Valid)
+        {
+            var after = FileStamp(settingsPath);
+            if (after == stamp)
+            {
+                lock (PreferencesCacheLock)
+                {
+                    if (_preferencesCacheGeneration == generation)
+                    {
+                        _preferencesCache = (settingsPath, stamp, loaded);
+                    }
+                }
+            }
+        }
+
+        return loaded;
+    }
+
+    private readonly record struct FileStampInfo(bool Valid, long Ticks, long Length);
+
+    private static FileStampInfo FileStamp(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            return info.Exists
+                ? new FileStampInfo(true, info.LastWriteTimeUtc.Ticks, info.Length)
+                : new FileStampInfo(false, 0, 0);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
+        {
+            ForgeLog.Warn("settings", $"reading the settings timestamp failed: {ex.Message}");
+            return new FileStampInfo(false, 0, 0);
         }
     }
 

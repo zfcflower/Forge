@@ -26,7 +26,7 @@ public static class BuiltInCommands
         - step ids from `todo_list` → `review: {"steps": ["<id>"]}` (their changes; no step ledger)
         - paths or focus named → add `review: {"paths": [...]}` / `review: {"focus": "..."}` alongside the scope
 
-        Do not review the diff yourself in prose: the Reviewer returns a structured verdict and findings in the review panel. When its `<background-result>` arrives, present the verdict, the findings and the next action it states to the user in substance. Do not edit files.
+        Do not review the diff yourself in prose: the Reviewer returns a structured verdict and findings in the review panel. When its `<background-result>` arrives, verify each finding's claimed code path and failure scenario against the code before presenting it; report the verdict, each finding with whether your check confirms or disproves it (with concrete evidence), and the next action it states, to the user in substance. This command is read-only: do not edit files or call review_comment_resolve yourself; the user decides what to act on.
         """,
         [],
         ArgumentHint: "[<commit> | <from>..<to> | base=<ref> | steps=<ids> | uncommitted | paths or focus]");

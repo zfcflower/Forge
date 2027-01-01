@@ -233,6 +233,9 @@ public sealed record AgentHostOptions
 /// </summary>
 public sealed class AgentHost : IDisposable
 {
+    /// <summary>Raised after the scheduler drops an idle or non-reusable sub-agent instance from memory.</summary>
+    public event Action<AgentInstance>? SubAgentEvicted;
+
     private readonly AgentOptions options;
     private AgentCatalog catalog;
     private readonly PromptLayers layers;
@@ -243,6 +246,7 @@ public sealed class AgentHost : IDisposable
     private readonly ToolSurface toolSurface;
     private readonly AgentLoop loop;
     private readonly ISessionStore? store;
+    private readonly IMediaStore? mediaStore;
     private readonly ISessionMessageOutbox? messageOutbox;
     private readonly SessionMessenger messenger;
     private readonly BackgroundJobTracker backgroundJobs;
@@ -308,6 +312,7 @@ public sealed class AgentHost : IDisposable
         composer = options.Composer;
         stableContext = options.StableContext;
         store = options.Store;
+        mediaStore = options.Store as IMediaStore;
         messageOutbox = options.Store as ISessionMessageOutbox;
 
         var builtIns = new List<ITool>();
@@ -448,6 +453,11 @@ public sealed class AgentHost : IDisposable
             options.InstanceProviders));
         scheduler.Runner = loop.RunAsync;
         scheduler.PersistedRunner = loop.RunPersistedAsync;
+        scheduler.InstanceEvicted = instance =>
+        {
+            loop.CancelHeldCompactionForSession(instance.SessionId);
+            SubAgentEvicted?.Invoke(instance);
+        };
         scheduler.HasOutstandingBackgroundWork = backgroundJobs.HasOutstanding;
         loop.HasOutstandingBackground = sessionId =>
             scheduler.HasOutstandingBackground(sessionId) || backgroundJobs.HasOutstanding(sessionId);
@@ -553,6 +563,13 @@ public sealed class AgentHost : IDisposable
     /// host, before the first turn.
     /// </summary>
     public Task RestoreSubAgentsAsync(string rootSessionId, CancellationToken ct) => scheduler.RestoreAsync(rootSessionId, ct);
+
+    /// <summary>
+    /// Loads only the stored sub-agent bookkeeping (id counters and finished markers) without rebuilding idle child
+    /// histories: a restart keeps ids collision-free and control answers intact while a child is rebuilt from the store
+    /// only when a spawn or resume actually picks it.
+    /// </summary>
+    public Task RestoreSubAgentIndexAsync(string rootSessionId, CancellationToken ct) => scheduler.RestoreIndexAsync(rootSessionId, ct);
 
     /// <summary>Control surface over the live sub-agents of this host; the UI stop button uses the same path as the tools.</summary>
     public ISubAgentControl SubAgentControl => scheduler;
@@ -857,6 +874,11 @@ public sealed class AgentHost : IDisposable
             var instance = root is not null && string.Equals(root.SessionId, sessionId, StringComparison.Ordinal)
                 ? Volatile.Read(ref rootInstance)
                 : null;
+            if (mediaStore is not null)
+            {
+                message = await MessageMedia.ExternalizeAsync(mediaStore, message, ct).ConfigureAwait(false);
+            }
+
             if (instance is not null && Volatile.Read(ref rootRunning) > 0)
             {
                 instance.Interject(message);
@@ -1054,6 +1076,11 @@ public sealed class AgentHost : IDisposable
         }
 
         // Idle, or an instance this host no longer holds: the next turn - and a reopened session - reads it from history.
+        if (mediaStore is not null)
+        {
+            message = await MessageMedia.ExternalizeAsync(mediaStore, message, CancellationToken.None).ConfigureAwait(false);
+        }
+
         var seq = store is null
             ? 0
             : await store.AppendAsync(report.ParentSessionId, message, null, CancellationToken.None).ConfigureAwait(false);
@@ -1681,6 +1708,11 @@ public sealed class AgentHost : IDisposable
     {
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(userMessage);
+        if (mediaStore is not null && MessageMedia.HasInlineMedia(userMessage.Content))
+        {
+            userMessage = await MessageMedia.ExternalizeAsync(mediaStore, userMessage, ct).ConfigureAwait(false);
+        }
+
         await foreach (var value in StreamAsync(
                            root.Id,
                            root.Definition.Model,

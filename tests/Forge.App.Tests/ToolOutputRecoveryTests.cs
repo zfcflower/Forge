@@ -296,6 +296,33 @@ public sealed class ToolOutputRecoveryTests
     }
 
     [Fact]
+    public async Task A_multi_megabyte_result_is_saved_whole_and_previewed_with_bounded_buffers()
+    {
+        var directory = TempDirectories.Create("forge-spill-megabyte");
+        try
+        {
+            var outputs = new FileToolOutputStore(OutputDirectory(directory));
+            var lines = Enumerable.Range(1, 30_000).Select(index => $"line {index:D5} " + new string('x', 80)).ToArray();
+            var text = string.Join('\n', lines);
+
+            var result = await SpillNote.SpillTextAsync(
+                text, OutputBudget.Create(400, 200), outputs, TestContext.Current.CancellationToken);
+
+            Assert.True(SpillNote.TryParse(result, out var path, out var storedBytes), result);
+            Assert.Equal(OutputText.ByteCount(text), storedBytes);
+            Assert.Equal(text, await File.ReadAllTextAsync(path, Encoding.UTF8, TestContext.Current.CancellationToken));
+            Assert.StartsWith(lines[0] + "\n" + lines[1] + "\n", result, StringComparison.Ordinal);
+            Assert.Contains(" of 30000 cut (", result, StringComparison.Ordinal);
+            Assert.EndsWith(lines[^2] + "\n" + lines[^1], result, StringComparison.Ordinal);
+            Assert.True(OutputText.ByteCount(result) < 2_000, $"preview took {OutputText.ByteCount(result)} bytes");
+        }
+        finally
+        {
+            TempDirectories.Delete(directory);
+        }
+    }
+
+    [Fact]
     public async Task The_preview_never_cuts_an_emoji_in_half()
     {
         var directory = TempDirectories.Create("forge-spill-surrogate");

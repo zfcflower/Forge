@@ -63,6 +63,23 @@ internal static class ForgeProviderConfigReader
     private const int NonceLength = 12;
     private const int TagLength = 16;
 
+    private readonly record struct FileStampInfo(bool Valid, long Ticks, long Length);
+
+    private static readonly Lock ProviderLoadCacheLock = new();
+    private static (string SettingsPath, string DataDirectory, FileStampInfo SettingsStamp,
+        FileStampInfo SecretsStamp, FileStampInfo KeyStamp, FileStampInfo ModelsStamp,
+        ForgeProviderLoadResult Result)? _providerLoadCache;
+    private static long _providerLoadCacheGeneration;
+
+    internal static void InvalidateCache()
+    {
+        lock (ProviderLoadCacheLock)
+        {
+            _providerLoadCacheGeneration++;
+            _providerLoadCache = null;
+        }
+    }
+
     public static ForgeProviderLoadResult Load(string settingsPath, string? dataDirectory = null)
     {
         if (string.IsNullOrWhiteSpace(settingsPath) || !File.Exists(settingsPath))
@@ -76,8 +93,76 @@ internal static class ForgeProviderConfigReader
         var dir = !string.IsNullOrWhiteSpace(dataDirectory)
             ? dataDirectory
             : Path.GetDirectoryName(settingsPath) ?? string.Empty;
+        var settingsStamp = FileStamp(settingsPath);
+        var secretsStamp = FileStamp(Path.Combine(dir, SecretsFileName));
+        var keyStamp = FileStamp(Path.Combine(dir, KeyFileName));
+        var modelsStamp = FileStamp(Path.Combine(dir, ModelsCacheFileName));
+        long generation;
+        lock (ProviderLoadCacheLock)
+        {
+            generation = _providerLoadCacheGeneration;
+            if (settingsStamp.Valid
+                && _providerLoadCache is { } cached
+                && string.Equals(cached.SettingsPath, settingsPath, StringComparison.Ordinal)
+                && string.Equals(cached.DataDirectory, dir, StringComparison.Ordinal)
+                && cached.SettingsStamp == settingsStamp
+                && cached.SecretsStamp == secretsStamp
+                && cached.KeyStamp == keyStamp
+                && cached.ModelsStamp == modelsStamp)
+            {
+                return cached.Result;
+            }
+        }
 
-        var secrets = ReadEncryptedSecrets(dir);
+        var (result, cacheable) = LoadCore(settingsPath, dir);
+        if (cacheable && settingsStamp.Valid)
+        {
+            var settingsAfter = FileStamp(settingsPath);
+            var secretsAfter = FileStamp(Path.Combine(dir, SecretsFileName));
+            var keyAfter = FileStamp(Path.Combine(dir, KeyFileName));
+            var modelsAfter = FileStamp(Path.Combine(dir, ModelsCacheFileName));
+            if (settingsAfter == settingsStamp
+                && secretsAfter == secretsStamp
+                && keyAfter == keyStamp
+                && modelsAfter == modelsStamp)
+            {
+                lock (ProviderLoadCacheLock)
+                {
+                    if (_providerLoadCacheGeneration == generation)
+                    {
+                        _providerLoadCache = (settingsPath, dir, settingsStamp, secretsStamp, keyStamp, modelsStamp, result);
+                    }
+                }
+            }
+        }
+
+        return result;
+    }
+
+    private static FileStampInfo FileStamp(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return new FileStampInfo(true, 0, 0);
+            }
+
+            var info = new FileInfo(path);
+            return info.Exists
+                ? new FileStampInfo(true, info.LastWriteTimeUtc.Ticks, info.Length)
+                : new FileStampInfo(true, 0, 0);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
+        {
+            ForgeLog.Warn("providers", $"reading a provider config timestamp failed: {ex.Message}");
+            return new FileStampInfo(false, 0, 0);
+        }
+    }
+
+    private static (ForgeProviderLoadResult Result, bool Cacheable) LoadCore(string settingsPath, string dir)
+    {
+        var secrets = ReadEncryptedSecrets(dir, out var secretsFailed);
         var cachedModelsByProvider = ReadCachedModelLists(dir);
 
         try
@@ -92,7 +177,7 @@ internal static class ForgeProviderConfigReader
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
             {
-                return new ForgeProviderLoadResult([], 0, Loc.Instance["backend.providerConfig.rootNotObject"]);
+                return (new ForgeProviderLoadResult([], 0, Loc.Instance["backend.providerConfig.rootNotObject"]), false);
             }
 
             var models = new List<ForgeConfiguredModel>();
@@ -137,7 +222,7 @@ internal static class ForgeProviderConfigReader
 
             if (models.Count == 0)
             {
-                return new ForgeProviderLoadResult([], 0, Loc.Instance["backend.providerConfig.noModels"]);
+                return (new ForgeProviderLoadResult([], 0, Loc.Instance["backend.providerConfig.noModels"]), !secretsFailed);
             }
 
             var readyCount = 0;
@@ -165,14 +250,16 @@ internal static class ForgeProviderConfigReader
                 defaultIndex = firstReadyIndex >= 0 ? firstReadyIndex : 0;
             }
 
-            return new ForgeProviderLoadResult(
-                models,
-                defaultIndex,
-                Loc.Instance.Format("backend.providerConfig.loaded", models.Count, readyCount));
+            return (
+                new ForgeProviderLoadResult(
+                    models,
+                    defaultIndex,
+                    Loc.Instance.Format("backend.providerConfig.loaded", models.Count, readyCount)),
+                !secretsFailed);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            return new ForgeProviderLoadResult([], 0, Loc.Instance.Format("backend.providerConfig.readFailed", ex.Message));
+            return (new ForgeProviderLoadResult([], 0, Loc.Instance.Format("backend.providerConfig.readFailed", ex.Message)), false);
         }
     }
 
@@ -496,8 +583,12 @@ internal static class ForgeProviderConfigReader
         }
     }
 
-    internal static Dictionary<string, string> ReadEncryptedSecrets(string dataDirectory)
+    internal static Dictionary<string, string> ReadEncryptedSecrets(string dataDirectory) =>
+        ReadEncryptedSecrets(dataDirectory, out _);
+
+    private static Dictionary<string, string> ReadEncryptedSecrets(string dataDirectory, out bool readFailed)
     {
+        readFailed = false;
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
         if (string.IsNullOrWhiteSpace(dataDirectory))
         {
@@ -578,7 +669,8 @@ internal static class ForgeProviderConfigReader
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or CryptographicException)
         {
-            // Never crash startup on unreadable sidecar secrets; fall back to env vars.
+            // Never crash startup on unreadable sidecar secrets; fall back to env vars and do not cache the degraded view.
+            readFailed = true;
             ForgeLog.Warn("providers", "reading provider-secrets.json failed; falling back to environment variables: " + ex.Message, ex);
         }
         finally

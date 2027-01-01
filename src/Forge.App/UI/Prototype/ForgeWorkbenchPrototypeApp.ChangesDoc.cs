@@ -45,6 +45,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         int RightOldLineNo,
         int RightNewLineNo);
 
+    private sealed class ChangesDocMarkdownImage(ImageSource image)
+    {
+        public ImageSource Image { get; } = image;
+        public long LastUsed { get; set; }
+    }
+
     private sealed class ChangesDocFile
     {
         public required string Path { get; init; }
@@ -76,7 +82,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         public int ImageLoadVersion { get; set; }
         public ImageSource? ImageBefore { get; set; }
         public ImageSource? ImageAfter { get; set; }
-        public Dictionary<string, ImageSource>? MarkdownImages { get; set; }
+        public Dictionary<string, ChangesDocMarkdownImage>? MarkdownImages { get; set; }
         public string ImageBeforeCaption { get; set; } = string.Empty;
         public string ImageAfterCaption { get; set; } = string.Empty;
         public List<ReviewComment> Comments { get; } = [];
@@ -100,11 +106,16 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             ImageLoaded = false;
             MarkdownPlan = null;
             MarkdownLoaded = false;
-            if (MarkdownImages is { } images)
+            ReleaseMarkdownImages();
+        }
+
+        public void ReleaseMarkdownImages()
+        {
+            if (MarkdownImages is { Count: > 0 } images)
             {
-                foreach (var img in images.Values)
+                foreach (var entry in images.Values)
                 {
-                    img.Dispose();
+                    entry.Image.Dispose();
                 }
 
                 images.Clear();
@@ -178,6 +189,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             for (var i = 0; i < Files.Count; i++)
             {
                 Files[i].ReleaseMediaAndPlan();
+            }
+        }
+
+        public void ReleaseMarkdownImages()
+        {
+            for (var i = 0; i < Files.Count; i++)
+            {
+                Files[i].ReleaseMarkdownImages();
             }
         }
 

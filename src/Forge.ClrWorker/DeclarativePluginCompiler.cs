@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Forge.Plugin.Sdk;
+using Forge.Scripting;
 using Forge.Worker.Contracts;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -222,37 +223,41 @@ internal static class DeclarativePluginCompiler
 
     private static IReadOnlyList<MetadataReference> CreateReferences()
     {
-        var paths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") is string trusted)
-        {
-            foreach (var path in trusted.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
-            {
-                if (path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
-                {
-                    paths.TryAdd(Path.GetFileNameWithoutExtension(path), path);
-                }
-            }
-        }
-
+        // Share Roslyn's metadata references with the script compiler living in the same worker process: a reference
+        // keeps the assembly's metadata loaded, so two private copies would double the worker's reference footprint.
+        var platform = ReferenceResolver.PlatformAssemblies;
         var references = new List<MetadataReference>(ReferenceNames.Length + 2);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var name in ReferenceNames)
         {
-            if (paths.TryGetValue(name, out var path) && File.Exists(path) && seen.Add(path))
+            if (!platform.TryGetValue(name, out var path) || !File.Exists(path))
             {
-                references.Add(MetadataReference.CreateFromFile(path));
+                continue;
+            }
+
+            var fullPath = Path.GetFullPath(path);
+            if (seen.Add(fullPath))
+            {
+                references.Add(ReferenceResolver.Get(fullPath));
             }
         }
 
-        AddContractAssembly(typeof(PluginAttribute).Assembly.Location);
-        AddContractAssembly(typeof(ToolSideEffect).Assembly.Location);
+        AddContractAssembly(typeof(PluginAttribute).Assembly);
+        AddContractAssembly(typeof(ToolSideEffect).Assembly);
         return references;
 
-        void AddContractAssembly(string path)
+        void AddContractAssembly(System.Reflection.Assembly assembly)
         {
-            if (!string.IsNullOrEmpty(path) && File.Exists(path) && seen.Add(path))
+            var location = assembly.Location;
+            if (string.IsNullOrEmpty(location) || !File.Exists(location))
             {
-                references.Add(MetadataReference.CreateFromFile(path));
+                return;
+            }
+
+            var fullPath = Path.GetFullPath(location);
+            if (seen.Add(fullPath) && ReferenceResolver.ForAssembly(assembly) is { } reference)
+            {
+                references.Add(reference);
             }
         }
     }

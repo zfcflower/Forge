@@ -1,4 +1,5 @@
 using Forge.Worker.Contracts;
+using Forge.WorkerHost;
 
 namespace Forge.PluginRuntime;
 
@@ -19,6 +20,9 @@ public sealed record PluginRuntimeOptions
 
     /// <summary>Idle lifetime of a plugin worker process; the supervisor default applies when null.</summary>
     public TimeSpan? WorkerIdleTimeout { get; init; }
+
+    /// <summary>Optional compile worker pool shared with the app's script runtime, so one Roslyn process serves both.</summary>
+    public CompileWorkerPool? CompileWorkers { get; init; }
 }
 
 /// <summary>One declared dependency of a plugin package.</summary>

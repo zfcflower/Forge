@@ -50,7 +50,8 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
     private readonly List<RetiringWorker> retiringWorkers = [];
     private readonly HostCompileCache compileCache = new();
     private readonly HostToolRelay hostTools = new("script", "tool call", "worker.script.tool_call");
-    private readonly CompileWorkerSlot compileSlot;
+    private readonly ICompileWorkerSlot compileSlot;
+    private readonly bool ownsCompileSlot;
     private readonly CancellationTokenSource lifetime = new();
     private readonly Timer idleTimer;
     private int used;
@@ -65,7 +66,8 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
         long? gcHeapHardLimitBytes = null,
         int maxConcurrent = 4,
         int prewarmTarget = 1,
-        TimeSpan? prewarmIdleTimeout = null)
+        TimeSpan? prewarmIdleTimeout = null,
+        CompileWorkerPool? sharedCompileWorkers = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(executable);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxConcurrent, 1);
@@ -75,24 +77,41 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
             throw new ArgumentOutOfRangeException(nameof(prewarmTarget), "prewarmTarget must not exceed maxConcurrent.");
         }
 
+        if (gcHeapHardLimitBytes is <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(gcHeapHardLimitBytes), "gcHeapHardLimitBytes must be positive or null.");
+        }
+
+        if (prewarmIdleTimeout is { } prewarmIdle && prewarmIdle <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(prewarmIdleTimeout), "prewarmIdleTimeout must be positive or null.");
+        }
+
         this.executable = executable;
         this.dataDirectory = dataDirectory;
         this.gcHeapHardLimitBytes = gcHeapHardLimitBytes;
         this.maxConcurrent = maxConcurrent;
         this.prewarmTarget = prewarmTarget;
-        this.prewarmIdleTimeout = prewarmIdleTimeout is { } idle && idle > TimeSpan.Zero
-            ? idle
-            : TimeSpan.FromMinutes(3);
+        this.prewarmIdleTimeout = prewarmIdleTimeout ?? TimeSpan.FromMinutes(3);
         slots = new SemaphoreSlim(maxConcurrent, maxConcurrent);
         idleTimer = new Timer(static state => ((ScriptWorkerSupervisor)state!).OnIdleTick(), this, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-        compileSlot = new CompileWorkerSlot(
-            gate,
-            this,
-            () => Volatile.Read(ref disposed) != 0,
-            executable,
-            dataDirectory,
-            gcHeapHardLimitBytes,
-            ArmIdleTimerLocked);
+        if (sharedCompileWorkers is not null)
+        {
+            compileSlot = sharedCompileWorkers;
+            ownsCompileSlot = false;
+        }
+        else
+        {
+            compileSlot = new CompileWorkerSlot(
+                gate,
+                this,
+                () => Volatile.Read(ref disposed) != 0,
+                executable,
+                dataDirectory,
+                CompileWorkerPool.DefaultGcHeapHardLimitBytes,
+                ArmIdleTimerLocked);
+            ownsCompileSlot = true;
+        }
     }
 
     public async Task<ScriptRunResult> ExecuteAsync(
@@ -464,7 +483,7 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
             Mode = WorkerProtocol.ModeScript,
             ExecutablePath = executable,
             DataDirectory = dataDirectory,
-            ScriptGcHeapHardLimitBytes = gcHeapHardLimitBytes,
+            GcHeapHardLimitBytes = gcHeapHardLimitBytes,
         };
         return await WorkerHandle.StartAsync(options, hostTools.HandleRequest, ct).ConfigureAwait(false);
     }
@@ -579,7 +598,10 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
                 ready.Clear();
             }
 
-            staleCompile = compileSlot.TryTakeIdleLocked(prewarmIdleTimeout);
+            if (ownsCompileSlot)
+            {
+                staleCompile = compileSlot.TryTakeIdle(prewarmIdleTimeout);
+            }
 
             if (Volatile.Read(ref disposed) == 0)
             {
@@ -593,7 +615,7 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
                     }
                 }
 
-                if (compileSlot.TryGetIdleRemainingLocked(prewarmIdleTimeout, out var compileRemaining) && compileRemaining < next)
+                if (ownsCompileSlot && compileSlot.TryGetIdleRemaining(prewarmIdleTimeout, out var compileRemaining) && compileRemaining < next)
                 {
                     next = compileRemaining;
                 }
@@ -738,7 +760,7 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
         {
             toDispose = [.. ready, .. activeHandles];
             ready.Clear();
-            compile = compileSlot.TakeForDisposeLocked();
+            compile = ownsCompileSlot ? compileSlot.TakeForDispose() : null;
         }
 
         if (compile is not null)
@@ -777,7 +799,11 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
             await drained.ConfigureAwait(false);
         }
 
-        await compileSlot.DisposeAsync().ConfigureAwait(false);
+        if (ownsCompileSlot)
+        {
+            await compileSlot.DisposeAsync().ConfigureAwait(false);
+        }
+
         slots.Dispose();
         lifetime.Dispose();
     }

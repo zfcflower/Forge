@@ -388,14 +388,14 @@ internal static class PromptCacheProbe
             case ImageBlock image:
                 hash.Add(5);
                 hash.Add(image.MediaType);
-                hash.Add(image.Data.Length);
+                hash.Add(image.EncodedLength);
                 hash.Add(image.Name ?? string.Empty);
                 media++;
                 break;
             case FileBlock file:
                 hash.Add(6);
                 hash.Add(file.MediaType);
-                hash.Add(file.Data.Length);
+                hash.Add(file.EncodedLength);
                 hash.Add(file.Name ?? string.Empty);
                 media++;
                 break;

@@ -59,7 +59,9 @@ internal sealed class CompileWorkerSession : IWorkerSession
             return CompileFailure($"The script is {scriptBytes} bytes; the limit is {options.MaxScriptBytes}.");
         }
 
-        var sdkOptions = ScriptProtocol.ToOptions(options);
+        // The host already keeps the bounded compiled-image LRU (HostCompileCache); letting the worker also retain every
+        // compiled PE bytes array would double the cache for no benefit.
+        var sdkOptions = ScriptProtocol.ToOptions(options) with { CompilationCacheCapacity = 0 };
         try
         {
             ScriptHarness.Validate(new ScriptRunSettings([], sdkOptions, 1));

@@ -1806,6 +1806,34 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private readonly Dictionary<string, TerminalTabState> _terminalTabs = new(StringComparer.Ordinal);
     private TerminalViewCommands? _terminalViewCommands;
     private int _nextTerminalDisplayIndex = 1;
+    private const long GlobalTerminalScrollbackBudgetBytes = 64L * 1024 * 1024;
+
+    private void RebalanceTerminalScrollbackBudgets()
+    {
+        var count = _terminalTabs.Count;
+        if (count == 0)
+        {
+            return;
+        }
+
+        var share = GlobalTerminalScrollbackBudgetBytes / count;
+        foreach (var state in _terminalTabs.Values)
+        {
+            var scrollbackBefore = state.Emulator.ScrollbackCount;
+            var droppedBefore = state.Emulator.ScrollbackDropped;
+            state.Emulator.ScrollbackByteBudget = share;
+            var droppedDelta = state.Emulator.ScrollbackDropped - droppedBefore;
+            if (droppedDelta > 0)
+            {
+                AnchorTerminalAfterScrollbackDrop(state, scrollbackBefore, droppedDelta);
+                state.PruneSelectionAfterScrollbackDrop();
+                if (state.IsSearchVisible)
+                {
+                    state.SearchDirty = true;
+                }
+            }
+        }
+    }
 
     [Command]
     private void OpenNewTerminalTab()
@@ -1829,6 +1857,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         var state = CreateTerminalTabState(tabId, sessionId, title, displayIdx, workDir, dragKey);
         _terminalTabs[tabId] = state;
+        RebalanceTerminalScrollbackBudgets();
 
         _bottomTabs.Add(new WorkbenchTab
         {
@@ -1933,6 +1962,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         var displayIdx = _nextTerminalDisplayIndex++;
         var state = CreateTerminalTabState(tab.Id, GetCurrentTerminalSessionId(), tab.Title, displayIdx, GetActiveWorkspaceRootForPalette(), tab.DragKey);
         _terminalTabs[tab.Id] = state;
+        RebalanceTerminalScrollbackBudgets();
         StartTerminalTabProcess(state);
         return state;
     }
@@ -1958,6 +1988,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         var dragKey = _nextBottomDragKey++;
         var state = CreateTerminalTabState(tabId, sessionId, title, displayIdx, workDir, dragKey);
         _terminalTabs[tabId] = state;
+        RebalanceTerminalScrollbackBudgets();
         _bottomTabs.Add(new WorkbenchTab
         {
             Id = tabId,
@@ -2096,6 +2127,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         NormalizeBottomGroupState();
+        RebalanceTerminalScrollbackBudgets();
 
         if (stopTasks.Count > 0)
         {
@@ -2267,7 +2299,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private void ForceCloseTerminalTabById(string tabId)
     {
-        if (_terminalTabs.Remove(tabId, out var state) &&
+        var removed = _terminalTabs.Remove(tabId, out var state);
+        if (removed)
+        {
+            RebalanceTerminalScrollbackBudgets();
+        }
+
+        if (removed &&
+            state is not null &&
             !string.IsNullOrEmpty(state.HostTerminalId) &&
             _backend is not null)
         {
@@ -2423,12 +2462,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 if (droppedDelta > 0)
                 {
                     AnchorTerminalAfterScrollbackDrop(state, scrollbackBefore, droppedDelta);
-                }
-
-                state.PruneSelectionAfterScrollbackDrop();
-                if (state.IsSearchVisible)
-                {
-                    state.SearchDirty = true;
+                    state.PruneSelectionAfterScrollbackDrop();
+                    if (state.IsSearchVisible)
+                    {
+                        state.SearchDirty = true;
+                    }
                 }
             }
 

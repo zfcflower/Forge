@@ -53,7 +53,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         public List<NotebookCellPreview>? NotebookCells { get; set; }
         public int NotebookTotalCells { get; set; }
         public string PlaceholderBody { get; set; } = string.Empty;
-        public ForgeReviewComposerState RegionComposer { get; } = new();
+        /// <summary>The parsed table rows or notebook cells were dropped while the tab was off screen.</summary>
+        public bool Unloaded { get; set; }
+        public ForgeReviewComposerState RegionComposer { get; set; } = new();
         public ReviewRegionAnchor? PendingRegion { get; set; }
         public bool RegionMode { get; set; }
     }
@@ -73,6 +75,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         public CodeTabState? Code { get; set; }
         public RichPreviewState? Rich { get; set; }
         public ChangesDocumentState? Changes { get; set; }
+        public ForgeReviewComposerState? SavedCodeReviewComposer { get; set; }
+        public HashSet<long>? SavedLostReviewComments { get; set; }
+        public ForgeReviewComposerState? SavedRichRegionComposer { get; set; }
+        public ReviewRegionAnchor? SavedRichPendingRegion { get; set; }
+        public bool SavedRichRegionMode { get; set; }
     }
 
     private const string PreviewTabStripId = "preview_tab_strip";
@@ -86,6 +93,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private const int PreviewTableMaxColumns = 40;
     private const int PreviewNotebookMaxCells = 120;
     private const int PreviewMaxTextBytes = 8 * 1024 * 1024;
+    private const int PreviewUnloadTextMinChars = 512 * 1024;
 
     private readonly List<PreviewTabState> _previewTabs = [];
     private readonly List<ForgeChromeTabSpec<Command>> _previewTabSpecs = [];
@@ -200,6 +208,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             _previewCoveringMain = false;
             _previewMinimized = false;
             _previewPaneActive = false;
+            return;
+        }
+
+        if (!_previewTabs[chosen].IsFloating)
+        {
+            EnsurePreviewTabLoaded(_previewTabs[chosen]);
         }
     }
 
@@ -238,7 +252,13 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private bool IsPreviewColumnVisible => EffectivePreviewWidth() > 0f;
 
-    private void SelectPreviewTabIndex(int index, bool userActivated = true)
+    private void SelectPreviewTabIndex(
+        int index,
+        bool userActivated = true,
+        int revealStartLine = 0,
+        int revealEndLine = 0,
+        long revealCommentId = 0,
+        bool? requestedMarkdownPreview = null)
     {
         if (index < 0 || index >= _previewTabs.Count || _previewTabs[index].IsFloating)
         {
@@ -258,13 +278,72 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         var selectedTab = _previewTabs[index];
-        if (selectedTab.Rich is { Kind: RichPreviewKind.Image, Image: null, Loading: false, Error: null })
+        EnsurePreviewTabLoaded(selectedTab, revealStartLine, revealEndLine, revealCommentId, requestedMarkdownPreview);
+        FocusCodeEditorIfReady(selectedTab);
+    }
+
+    private void EnsurePreviewTabLoaded(
+        PreviewTabState tab,
+        int revealStartLine = 0,
+        int revealEndLine = 0,
+        long revealCommentId = 0,
+        bool? requestedMarkdownPreview = null)
+    {
+        if (tab.IsChangesTab || tab.Changes is not null)
         {
-            var ws = _activeLiveSession?.WorkspacePath ?? _backend?.Paths.WorkspaceDirectory ?? string.Empty;
-            StartLoadRichPreviewImage(selectedTab, ws, ++selectedTab.LoadVersion);
+            return;
         }
 
-        FocusCodeEditorIfReady(selectedTab);
+        if (tab.Code is { UnloadedText: true } || tab.Rich is { Unloaded: true })
+        {
+            ReloadPreviewTab(tab, revealStartLine, revealEndLine, revealCommentId, requestedMarkdownPreview);
+            return;
+        }
+
+        if (tab.Rich is { Kind: RichPreviewKind.Image, Image: null, Loading: false, Error: null })
+        {
+            var ws = _activeLiveSession?.WorkspacePath ?? _backend?.Paths.WorkspaceDirectory ?? string.Empty;
+            StartLoadRichPreviewImage(tab, ws, ++tab.LoadVersion);
+        }
+    }
+
+    /// <summary>Reloads a preview tab whose content was unloaded while it sat inactive.</summary>
+    private void ReloadPreviewTab(
+        PreviewTabState tab,
+        int revealStartLine = 0,
+        int revealEndLine = 0,
+        long revealCommentId = 0,
+        bool? requestedMarkdownPreview = null)
+    {
+        if (tab.IsChangesTab)
+        {
+            return;
+        }
+
+        var startMarkdownPreview = requestedMarkdownPreview ?? tab.Code is { IsMarkdownPreview: true };
+        if (tab.Code is { } oldCode)
+        {
+            tab.SavedCodeReviewComposer = oldCode.ReviewComposer;
+            tab.SavedLostReviewComments = oldCode.LostReviewComments;
+        }
+
+        if (tab.Rich is { } oldRich)
+        {
+            tab.SavedRichRegionComposer = oldRich.RegionComposer;
+            tab.SavedRichPendingRegion = oldRich.PendingRegion;
+            tab.SavedRichRegionMode = oldRich.RegionMode;
+        }
+
+        DisposePreviewContent(tab, discardReviewState: false);
+        tab.LoadVersion++;
+        tab.Code = null;
+        tab.Rich = null;
+        LoadPreviewTabContent(
+            tab,
+            revealStartLine: revealStartLine,
+            revealEndLine: revealEndLine,
+            revealCommentId: revealCommentId,
+            startMarkdownPreview: startMarkdownPreview);
     }
 
     private void FocusCodeEditorIfReady(PreviewTabState tab)
@@ -353,7 +432,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 existing.Id = PinnedPreviewId(normalizedFull);
             }
 
-            SelectPreviewTabIndex(existingIndex);
+            SelectPreviewTabIndex(
+                existingIndex,
+                revealStartLine: revealStartLine,
+                revealEndLine: revealEndLine,
+                revealCommentId: revealCommentId,
+                requestedMarkdownPreview: startMarkdownPreview ? true : null);
             RevealOpenPreview(existing, revealStartLine, revealEndLine, revealCommentId, startMarkdownPreview);
             RevealPreviewTab(existing);
             _statusMessage = normalizedRel;
@@ -643,15 +727,37 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 if (isRich && rich is not null)
                 {
                     FinishRichPreviewState(rich);
+                    if (liveTab.SavedRichRegionComposer is { } savedComposer)
+                    {
+                        rich.RegionComposer = savedComposer;
+                        rich.PendingRegion = liveTab.SavedRichPendingRegion;
+                        rich.RegionMode = liveTab.SavedRichRegionMode;
+                    }
+
+                    liveTab.SavedRichRegionComposer = null;
+                    liveTab.SavedRichPendingRegion = null;
+                    liveTab.SavedRichRegionMode = false;
                     liveTab.Rich = rich;
                     liveTab.Code = null;
                 }
                 else if (code is not null)
                 {
+                    if (liveTab.SavedCodeReviewComposer is { } savedComposer)
+                    {
+                        code.ReviewComposer = savedComposer;
+                        if (liveTab.SavedLostReviewComments is { } lost)
+                        {
+                            code.LostReviewComments.Clear();
+                            code.LostReviewComments.UnionWith(lost);
+                        }
+                    }
+
+                    liveTab.SavedCodeReviewComposer = null;
+                    liveTab.SavedLostReviewComments = null;
                     liveTab.Code = code;
                     liveTab.Rich = null;
                     EnsureCodeTabTokenized(code);
-            EnsureCodeLspForState(code);
+                    EnsureCodeLspForState(code);
                     if (startMarkdownPreview && code.IsMarkdownFile)
                     {
                         EnableMarkdownPreview(code);
@@ -1157,7 +1263,23 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 code.UseDisplayRuns = false;
                 code.MarkdownDoc = null;
                 code.MarkdownDocVersion = -1;
+                if (code.IsImageFile)
+                {
+                    code.ImagePreview?.Dispose();
+                    code.ImagePreview = null;
+                }
+
                 DisposeCodeLspForState(code);
+                if (code.IsReadOnly && code.Editor.Length > PreviewUnloadTextMinChars)
+                {
+                    // A read-only file preview outside the workspace can be many megabytes of editor text and runs;
+                    // even its empty Markdown/undo state kept the full char buffer and token runs alive. Drop the text
+                    // and reload it from disk when the tab is selected again.
+                    code.Editor.UnloadText();
+                    code.FindMatches = [];
+                    code.CurrentMatchIndex = 0;
+                    code.UnloadedText = true;
+                }
             }
             else if (tab.Changes is { } changes)
             {
@@ -1170,29 +1292,44 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     changes.ReleaseCachedMediaAndPlans();
                 }
             }
-            else if (tab.Rich is { Image: not null } rich)
+            else if (tab.Rich is { } rich)
             {
-                tab.LoadVersion++;
-                rich.Image.Dispose();
-                rich.Image = null;
-                rich.Loading = false;
-                rich.Error = null;
+                if (rich.Image is not null)
+                {
+                    tab.LoadVersion++;
+                    rich.Image.Dispose();
+                    rich.Image = null;
+                    rich.Loading = false;
+                    rich.Error = null;
+                }
+
+                if (rich.Kind is RichPreviewKind.Table or RichPreviewKind.Notebook &&
+                    (rich.TableRows is not null || rich.NotebookCells is not null))
+                {
+                    rich.TableRows = null;
+                    rich.NotebookCells = null;
+                    rich.Unloaded = true;
+                }
             }
         }
     }
 
-    private void DisposePreviewContent(PreviewTabState tab)
+    private void DisposePreviewContent(PreviewTabState tab, bool discardReviewState = true)
     {
         tab.LoadVersion++;
         if (tab.Rich is { } rich)
         {
-            if (ReferenceEquals(_focusedReviewComposer, rich.RegionComposer))
+            if (discardReviewState)
             {
-                _focusedReviewComposer = null;
+                if (ReferenceEquals(_focusedReviewComposer, rich.RegionComposer))
+                {
+                    _focusedReviewComposer = null;
+                }
+
+                rich.PendingRegion = null;
+                rich.RegionComposer.Close();
             }
 
-            rich.PendingRegion = null;
-            rich.RegionComposer.Close();
             rich.Image?.Dispose();
             rich.Image = null;
             rich.NotebookCells?.Clear();
@@ -1830,6 +1967,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return;
         }
 
+        EnsurePreviewTabLoaded(tab);
         if (tab.Rich is { } rich)
         {
             RenderRichFilePreview(ui, p, rich);

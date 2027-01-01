@@ -1,5 +1,22 @@
 namespace Forge.Core.Agents;
 
+/// <summary>A process-wide concurrency budget that several hosts can share on top of each host's own limit.</summary>
+public sealed class AgentConcurrencyBudget
+{
+    internal AgentSlotPool Pool { get; }
+
+    public AgentConcurrencyBudget(int limit)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
+        Pool = new AgentSlotPool(limit);
+    }
+
+    public int Limit => Pool.Limit;
+
+    /// <inheritdoc cref="AgentSlotPool.SetLimit"/>
+    public bool SetLimit(int limit) => Pool.SetLimit(limit);
+}
+
 /// <summary>
 /// Bounds how many agents of one host are doing their own work at the same time, counted over the whole
 /// spawn tree rather than per depth. A permit is held only while the agent streams a model turn or runs
@@ -16,6 +33,7 @@ internal sealed class AgentSlotPool
 {
     private readonly Lock gate = new();
     private readonly Queue<Waiter> waiters = new();
+    private readonly AgentSlotPool? shared;
     private int limit;
 
     /// <summary>Cancelled waiters still sitting in <see cref="waiters"/>; compacted away once they outnumber the live ones.</summary>
@@ -30,7 +48,11 @@ internal sealed class AgentSlotPool
     /// </summary>
     private int outstanding;
 
-    internal AgentSlotPool(int limit) => this.limit = Math.Max(1, limit);
+    internal AgentSlotPool(int limit, AgentSlotPool? shared = null)
+    {
+        this.limit = Math.Max(1, limit);
+        this.shared = shared;
+    }
 
     /// <summary>
     /// Takes a permit, waiting while <see cref="limit"/> agents already hold one. Cancelling while queued
@@ -40,7 +62,7 @@ internal sealed class AgentSlotPool
     {
         ct.ThrowIfCancellationRequested();
         return TryTakePermit()
-            ? new ValueTask<AgentSlot>(new AgentSlot(this))
+            ? new ValueTask<AgentSlot>(new AgentSlot(this, shared))
             : AcquireSlotSlowAsync(ct);
     }
 
@@ -52,7 +74,7 @@ internal sealed class AgentSlotPool
             return null;
         }
 
-        return new AgentSlot(this);
+        return new AgentSlot(this, shared);
     }
 
     /// <summary>
@@ -195,6 +217,22 @@ internal sealed class AgentSlotPool
 
     private bool TryTakePermit()
     {
+        if (!TryTakeLocalPermit())
+        {
+            return false;
+        }
+
+        if (shared is null || shared.TryTakePermit())
+        {
+            return true;
+        }
+
+        Release();
+        return false;
+    }
+
+    private bool TryTakeLocalPermit()
+    {
         lock (gate)
         {
             if (outstanding >= limit)
@@ -231,13 +269,35 @@ internal sealed class AgentSlotPool
 
     private async ValueTask<AgentSlot> AcquireSlotSlowAsync(CancellationToken ct)
     {
-        await WaitAsync(ct).ConfigureAwait(false);
-        return new AgentSlot(this);
+        await WaitForPermitsAsync(ct).ConfigureAwait(false);
+        return new AgentSlot(this, shared);
     }
 
     private async ValueTask AcquirePermitSlowAsync(CancellationToken ct)
     {
+        await WaitForPermitsAsync(ct).ConfigureAwait(false);
+    }
+
+    private async ValueTask WaitForPermitsAsync(CancellationToken ct)
+    {
+        // Take the host-local permit first: a waiter queued on the shared budget must not hold a shared permit while it
+        // waits for its own host's limit, or one busy session could reserve global capacity it cannot use and starve
+        // other sessions.
         await WaitAsync(ct).ConfigureAwait(false);
+        if (shared is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await shared.WaitAsync(ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            Release();
+            throw;
+        }
     }
 
     private async ValueTask WaitAsync(CancellationToken ct)
@@ -325,11 +385,22 @@ internal sealed class AgentSlotPool
 internal sealed class AgentSlot : IDisposable
 {
     private readonly AgentSlotPool pool;
+    private readonly AgentSlotPool? shared;
     private readonly Lock gate = new();
     private int waits;
     private bool owned = true;
 
-    internal AgentSlot(AgentSlotPool pool) => this.pool = pool;
+    internal AgentSlot(AgentSlotPool pool, AgentSlotPool? shared)
+    {
+        this.pool = pool;
+        this.shared = shared;
+    }
+
+    private void ReleasePermits()
+    {
+        pool.Release();
+        shared?.Release();
+    }
 
     public Detachment Detach(CancellationToken ct)
     {
@@ -346,7 +417,7 @@ internal sealed class AgentSlot : IDisposable
 
         if (release)
         {
-            pool.Release();
+            ReleasePermits();
         }
 
         return new Detachment(this, ct);
@@ -364,7 +435,7 @@ internal sealed class AgentSlot : IDisposable
             owned = false;
         }
 
-        pool.Release();
+        ReleasePermits();
     }
 
     /// <summary>
@@ -395,7 +466,7 @@ internal sealed class AgentSlot : IDisposable
 
         // Another detachment started while this one was re-acquiring: it owns the wait now, so the permit
         // goes back to the pool instead of being held by a slot that no one is waiting for.
-        pool.Release();
+        ReleasePermits();
     }
 
     internal readonly struct Detachment(AgentSlot slot, CancellationToken ct) : IAsyncDisposable

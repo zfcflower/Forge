@@ -248,7 +248,7 @@ public sealed class AnthropicProvider : HttpChatProvider
                 var block = message.Blocks[i];
                 var nextSource = i + 1 < message.Blocks.Count ? message.Blocks[i + 1].Source : -1;
                 var breakpoint = block.Source == cacheIndex && nextSource != block.Source;
-                WriteBlock(writer, block.Block, cacheControl: breakpoint, messageTtl, request.IncludeToolImages);
+                WriteBlock(writer, block.Block, cacheControl: breakpoint, messageTtl, request.IncludeToolImages, request.MediaStore);
             }
 
             writer.WriteEndArray();
@@ -548,7 +548,13 @@ public sealed class AnthropicProvider : HttpChatProvider
         return false;
     }
 
-    private static void WriteBlock(Utf8JsonWriter writer, ContentBlock block, bool cacheControl, string? ttl, bool includeToolImages)
+    private static void WriteBlock(
+        Utf8JsonWriter writer,
+        ContentBlock block,
+        bool cacheControl,
+        string? ttl,
+        bool includeToolImages,
+        IMediaStore? mediaStore)
     {
         writer.WriteStartObject();
         switch (block)
@@ -567,7 +573,7 @@ public sealed class AnthropicProvider : HttpChatProvider
             case ToolResultBlock result:
                 writer.WriteString("type"u8, "tool_result"u8);
                 writer.WriteString("tool_use_id"u8, result.CallId);
-                WriteToolResultContent(writer, result, includeToolImages);
+                WriteToolResultContent(writer, result, includeToolImages, mediaStore);
                 if (result.IsError)
                 {
                     writer.WriteBoolean("is_error"u8, true);
@@ -588,14 +594,14 @@ public sealed class AnthropicProvider : HttpChatProvider
                 writer.WriteString("text"u8, ProviderJson.RenderArtifact(artifact));
                 break;
             case ImageBlock image:
-                WriteImageProperties(writer, image);
+                WriteImageProperties(writer, image, mediaStore);
                 break;
             case FileBlock file when ProviderAttachments.IsPdf(file.MediaType):
                 writer.WriteString("type"u8, "document"u8);
                 writer.WriteStartObject("source"u8);
                 writer.WriteString("type"u8, "base64"u8);
                 writer.WriteString("media_type"u8, ProviderAttachments.Pdf);
-                ProviderJson.WriteLongString(writer, "data"u8, file.Data);
+                ProviderJson.WriteMediaString(writer, "data"u8, file.Data, file.Media, mediaStore);
                 writer.WriteEndObject();
                 WriteDocumentTitle(writer, file);
                 break;
@@ -619,7 +625,11 @@ public sealed class AnthropicProvider : HttpChatProvider
     /// text first and then each image. The images go here rather than in a following user turn because a <c>tool_result</c> is
     /// itself the user-turn content that answers the call.
     /// </summary>
-    private static void WriteToolResultContent(Utf8JsonWriter writer, ToolResultBlock result, bool includeToolImages)
+    private static void WriteToolResultContent(
+        Utf8JsonWriter writer,
+        ToolResultBlock result,
+        bool includeToolImages,
+        IMediaStore? mediaStore)
     {
         var hasMedia = false;
         foreach (var block in result.Blocks)
@@ -652,7 +662,7 @@ public sealed class AnthropicProvider : HttpChatProvider
             {
                 case ImageBlock image:
                     writer.WriteStartObject();
-                    WriteImageProperties(writer, image);
+                    WriteImageProperties(writer, image, mediaStore);
                     writer.WriteEndObject();
                     break;
                 case FileBlock file when ProviderAttachments.IsPdf(file.MediaType):
@@ -661,7 +671,7 @@ public sealed class AnthropicProvider : HttpChatProvider
                     writer.WriteStartObject("source"u8);
                     writer.WriteString("type"u8, "base64"u8);
                     writer.WriteString("media_type"u8, ProviderAttachments.Pdf);
-                    ProviderJson.WriteLongString(writer, "data"u8, file.Data);
+                    ProviderJson.WriteMediaString(writer, "data"u8, file.Data, file.Media, mediaStore);
                     writer.WriteEndObject();
                     WriteDocumentTitle(writer, file);
                     writer.WriteEndObject();
@@ -678,13 +688,13 @@ public sealed class AnthropicProvider : HttpChatProvider
     /// The fields of one <c>image</c> block, written into the object the caller already opened: both the user-turn block and the
     /// element of a <c>tool_result</c> content array have this shape, so only the surrounding object differs.
     /// </summary>
-    private static void WriteImageProperties(Utf8JsonWriter writer, ImageBlock image)
+    private static void WriteImageProperties(Utf8JsonWriter writer, ImageBlock image, IMediaStore? mediaStore)
     {
         writer.WriteString("type"u8, "image"u8);
         writer.WriteStartObject("source"u8);
         writer.WriteString("type"u8, "base64"u8);
         writer.WriteString("media_type"u8, image.MediaType);
-        ProviderJson.WriteLongString(writer, "data"u8, image.Data);
+        ProviderJson.WriteMediaString(writer, "data"u8, image.Data, image.Media, mediaStore);
         writer.WriteEndObject();
     }
 

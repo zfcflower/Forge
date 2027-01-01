@@ -21,10 +21,12 @@ internal sealed partial class TerminalEmulator
     internal const int MaxScrollback = 100000;
 
     /// <summary>
-    /// Memory one terminal may spend on scrollback, whatever line count the preference asks for. A retained line costs a cell
-    /// per column, so a wide terminal at a high line count is what this bounds (240 columns × 100 000 lines is ~480 MB).
+    /// Default memory one terminal may spend on scrollback, whatever line count the preference asks for. A retained line
+    /// costs a cell per column, so a wide terminal at a high line count is what this bounds (240 columns × 100 000 lines
+    /// is ~480 MB). The app may lower it per terminal to share one global budget across all open terminals.
     /// </summary>
     internal const long ScrollbackBudgetBytes = 32L * 1024 * 1024;
+    private long scrollbackBudgetBytes = ScrollbackBudgetBytes;
 
     private static readonly int CellBytes = Unsafe.SizeOf<TerminalCell>();
 
@@ -108,7 +110,7 @@ internal sealed partial class TerminalEmulator
     private void ApplyScrollbackLimit()
     {
         long lineBytes = (long)Math.Max(1, columns) * CellBytes;
-        int budgetLines = (int)Math.Min(MaxScrollback, ScrollbackBudgetBytes / lineBytes);
+        int budgetLines = (int)Math.Min(MaxScrollback, scrollbackBudgetBytes / lineBytes);
         int limit = Math.Min(configuredScrollbackLimit, budgetLines);
         if (limit == scrollback.Capacity)
         {
@@ -119,6 +121,23 @@ internal sealed partial class TerminalEmulator
         scrollback.SetLimit(limit);
         scrollbackDropped += kept - scrollback.Count;
         version++;
+    }
+
+    /// <summary>Per-terminal share of the app's total scrollback budget, in bytes.</summary>
+    public long ScrollbackByteBudget
+    {
+        get => scrollbackBudgetBytes;
+        set
+        {
+            var clamped = Math.Clamp(value, 0, ScrollbackBudgetBytes);
+            if (clamped == scrollbackBudgetBytes)
+            {
+                return;
+            }
+
+            scrollbackBudgetBytes = clamped;
+            ApplyScrollbackLimit();
+        }
     }
 
     /// <summary>

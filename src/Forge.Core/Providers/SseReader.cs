@@ -17,11 +17,12 @@ public sealed class SseReader
 {
     private const int DefaultBufferSize = 8192;
     private const int BomLength = 3;
+    private const int MaxRetainedEventBytes = 64 * 1024;
 
     private readonly Stream _stream;
     private readonly byte[] _buffer;
-    private readonly ArrayBufferWriter<byte> _line;
-    private readonly ArrayBufferWriter<byte> _data;
+    private ArrayBufferWriter<byte> _line;
+    private ArrayBufferWriter<byte> _data;
 
     private int _offset;
     private int _available;
@@ -49,7 +50,14 @@ public sealed class SseReader
         // Previous event's payload slice is only valid until the next read starts.
         if (_data.WrittenCount > 0)
         {
-            _data.ResetWrittenCount();
+            if (_data.Capacity > MaxRetainedEventBytes)
+            {
+                _data = new ArrayBufferWriter<byte>(512);
+            }
+            else
+            {
+                _data.ResetWrittenCount();
+            }
         }
 
         while (!_finished)
@@ -86,7 +94,7 @@ public sealed class SseReader
                     if (_line.WrittenCount > 0)
                     {
                         flushed = AcceptLine(_line.WrittenSpan);
-                        _line.ResetWrittenCount();
+                        ResetLine();
                     }
 
                     return flushed ?? Dispatch();
@@ -136,7 +144,7 @@ public sealed class SseReader
             var dispatched = AcceptLine(line);
             if (_line.WrittenCount > 0)
             {
-                _line.ResetWrittenCount();
+                ResetLine();
             }
 
             if (dispatched is { } sse)
@@ -146,6 +154,18 @@ public sealed class SseReader
         }
 
         return null;
+    }
+
+    private void ResetLine()
+    {
+        if (_line.Capacity > MaxRetainedEventBytes)
+        {
+            _line = new ArrayBufferWriter<byte>(256);
+        }
+        else
+        {
+            _line.ResetWrittenCount();
+        }
     }
 
     private async ValueTask FillAsync(CancellationToken ct)

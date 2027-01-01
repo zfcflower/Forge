@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using Forge.Abstractions;
 using Forge.Logging;
 using Forge.Core.Providers;
+using Forge.Core.Storage;
 
 namespace Forge.Core.Agents;
 
@@ -248,11 +249,32 @@ public sealed partial class AgentLoop
             ReleaseHeld(item, cancel: true);
         }
 
-        // Timer tasks dispose their own sources in their finally blocks.
+        // Timer tasks dispose their own sources in their finally blocks. manualDrainCancellation stays alive because a
+        // queued drain task may read its token after the loop is disposed; the source has no timer or wait handle.
         foreach (var timer in timers)
         {
             CancelTimer(timer.Cancellation);
         }
+    }
+
+    /// <summary>Cancels and forgets the background summary held for one evicted child session.</summary>
+    internal void CancelHeldCompactionForSession(string sessionId)
+    {
+        if (string.IsNullOrEmpty(sessionId))
+        {
+            return;
+        }
+
+        HeldCompaction? held;
+        lock (compactionGate)
+        {
+            if (!heldCompactions.Remove(sessionId, out held))
+            {
+                return;
+            }
+        }
+
+        ReleaseHeld(held, cancel: true);
     }
 
     private static void SettlePending(
@@ -665,6 +687,13 @@ public sealed partial class AgentLoop
             return (conversation, null);
         }
 
+        var originalMessages = conversation.Messages;
+        var hookMessages = originalMessages;
+        if (services.Store is IMediaStore mediaStore)
+        {
+            hookMessages = [.. ProviderRequestShaper.MaterializeMedia(hookMessages, mediaStore)];
+        }
+
         var request = new CompactionHookRequest(
             instance.SessionId,
             instance.Id,
@@ -674,7 +703,7 @@ public sealed partial class AgentLoop
             keep,
             conversation.System,
             conversation.Tools,
-            conversation.Messages,
+            hookMessages,
             conversation.MaxTokens,
             prompt);
         var result = hook(request);
@@ -684,8 +713,9 @@ public sealed partial class AgentLoop
                        ?? throw new CompactionFailedException("Compaction hook returned a null tool list", errorType: "compaction.failed");
         var messages = request.Messages
                        ?? throw new CompactionFailedException("Compaction hook returned a null message list", errorType: "compaction.failed");
+        var shapedMessages = ReferenceEquals(messages, hookMessages) ? originalMessages : messages.ToList();
         return (
-            conversation with { System = system, Tools = toolList, Messages = messages.ToList(), MaxTokens = request.MaxTokens },
+            conversation with { System = system, Tools = toolList, Messages = shapedMessages, MaxTokens = request.MaxTokens },
             result);
     }
 
@@ -1367,7 +1397,13 @@ public sealed partial class AgentLoop
                     IncludeToolImages = includeToolImages,
                     NativeRetainedMessages = retained,
                     CallerHandlesRetries = true,
+                    MediaStore = services.Store as IMediaStore,
                 };
+                if (!ProviderMediaHandling.IsMaterializing(nativeProvider) && services.Store is IMediaStore mediaStore)
+                {
+                    chat = ProviderRequestShaper.MaterializeRequest(chat, ct);
+                }
+
                 var result = await nativeProvider.CompactNativelyAsync(chat, useTrigger, waitEvent, ct).ConfigureAwait(false);
                 spend.Record(result.Usage);
                 return new CompactionPayload(string.Empty, null, result.Usage, result.WindowJson);
@@ -1783,12 +1819,10 @@ public sealed partial class AgentLoop
         }
 
         var recent = previousNative ? string.Empty : previous?.RecentText ?? string.Empty;
-        var exchanges = new List<string[]>();
+        var exchanges = new List<TranscriptExchange>();
         if (recent.Length > 0)
         {
-            exchanges.Add(CompactionTokens.Transcript.Levels
-                .Select(level => level == CompactionTokens.Transcript.Omitted ? string.Empty : recent)
-                .ToArray());
+            exchanges.Add(new TranscriptExchange(recent, null, recent));
         }
 
         var groups = new List<List<ChatMessage>>();
@@ -1806,15 +1840,10 @@ public sealed partial class AgentLoop
 
         foreach (var group in groups)
         {
-            var renders = CompactionTokens.Transcript.Levels
-                .Select(level => string.Join(
-                    "\n",
-                    group.Select(message => CompactionTokens.FlattenMessage(message, level))
-                        .Where(static text => text.Length > 0)))
-                .ToArray();
-            if (renders[0].Length > 0)
+            var whole = RenderTranscriptGroup(group, CompactionTokens.Transcript.Whole);
+            if (whole.Length > 0)
             {
-                exchanges.Add(renders);
+                exchanges.Add(new TranscriptExchange(null, group, whole));
             }
         }
 
@@ -1830,21 +1859,31 @@ public sealed partial class AgentLoop
         long room = (long)target
                     - CompactionTokens.EstimateRequest(request.System, [], lead)
                     - CompactionTokens.Count(Note(exchanges.Count));
-        var levels = new int[exchanges.Count];
-        long total = exchanges.Sum(renders => (long)Size(renders[0]));
+        long total = 0;
+        for (var index = 0; index < exchanges.Count; index++)
+        {
+            total += Size(exchanges[index].Current);
+        }
+
         var newest = exchanges.Count - 1;
+
+        // Move exchanges through the degradation levels one level at a time, rendering each exchange at the level it
+        // reaches and replacing its previous rendering: keeping every exchange rendered at all five levels at once
+        // multiplied a large conversation's text several times over on the LOH.
         for (var levelIndex = 1; levelIndex < CompactionTokens.Transcript.Levels.Length; levelIndex++)
         {
             var level = CompactionTokens.Transcript.Levels[levelIndex];
             for (var index = 0; index < exchanges.Count && total > room; index++)
             {
-                if (index == newest && exchanges[index][level].Length == 0)
+                var exchange = exchanges[index];
+                var candidate = RenderTranscriptExchange(exchange, level);
+                if (index == newest && candidate.Length == 0)
                 {
                     continue;
                 }
 
-                total += Size(exchanges[index][level]) - Size(exchanges[index][levels[index]]);
-                levels[index] = level;
+                total += Size(candidate) - Size(exchange.Current);
+                exchange.Current = candidate;
             }
         }
 
@@ -1856,7 +1895,7 @@ public sealed partial class AgentLoop
         var omitted = 0;
         for (var index = 0; index < exchanges.Count; index++)
         {
-            if (exchanges[index][levels[index]].Length == 0)
+            if (exchanges[index].Current.Length == 0)
             {
                 omitted++;
             }
@@ -1864,11 +1903,36 @@ public sealed partial class AgentLoop
 
         var text = string.Join(
             "\n\n",
-            exchanges.Select((renders, index) => renders[levels[index]]).Where(static value => value.Length > 0));
+            exchanges.Select(static exchange => exchange.Current).Where(static value => value.Length > 0));
         var messages = new List<ChatMessage>(lead.Count + 1);
         messages.AddRange(lead);
         messages.Add(ChatMessage.User(string.Concat(Note(omitted), text)));
         return request with { Tools = [], Messages = messages };
+    }
+
+    private static string RenderTranscriptExchange(TranscriptExchange exchange, int level)
+    {
+        if (exchange.Recent is not null)
+        {
+            return level == CompactionTokens.Transcript.Omitted ? string.Empty : exchange.Recent;
+        }
+
+        return RenderTranscriptGroup(exchange.Messages!, level);
+    }
+
+    private static string RenderTranscriptGroup(List<ChatMessage> group, int level) =>
+        string.Join(
+            "\n",
+            group.Select(message => CompactionTokens.FlattenMessage(message, level))
+                .Where(static text => text.Length > 0));
+
+    private sealed class TranscriptExchange(string? recent, List<ChatMessage>? messages, string current)
+    {
+        public string? Recent { get; } = recent;
+
+        public List<ChatMessage>? Messages { get; } = messages;
+
+        public string Current { get; set; } = current;
     }
 
     private async Task<string> SendCompactionAsync(
@@ -1982,9 +2046,14 @@ public sealed partial class AgentLoop
             SessionId = instance.SessionId,
             IncludeToolImages = SendsToolImages(summaryModel),
             CallerHandlesRetries = true,
+            MediaStore = services.Store as IMediaStore,
         };
 
         var provider = services.Providers(summaryModel);
+        if (!ProviderMediaHandling.IsMaterializing(provider) && services.Store is IMediaStore mediaStore)
+        {
+            request = ProviderRequestShaper.MaterializeRequest(request, ct);
+        }
         var streamed = new StringBuilder();
         string? completedText = null;
         StopReason stop = StopReason.Other;

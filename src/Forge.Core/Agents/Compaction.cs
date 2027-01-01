@@ -963,7 +963,7 @@ internal static class CompactionTokens
         ThinkingBlock thinking => Count(thinking.Text),
         ToolCallBlock call => CountLength((long)call.Name.Length + call.ArgumentsJson.Length),
         ToolResultBlock result => EstimateToolResult(result),
-        ImageBlock image => EstimateMedia(image.MediaType, image.Data.Length),
+        ImageBlock image => EstimateMedia(image.MediaType, image.EncodedLength),
         FileBlock file => EstimateFile(file),
         NativeCompactionBlock native => EstimateNativeWindow(native),
         ArtifactRefBlock artifact => Count(artifact.Description) + 32,
@@ -978,7 +978,7 @@ internal static class CompactionTokens
             total += result.Blocks[index] switch
             {
                 TextBlock text => Count(text.Text),
-                ImageBlock image => EstimateMedia(image.MediaType, image.Data.Length),
+                ImageBlock image => EstimateMedia(image.MediaType, image.EncodedLength),
                 FileBlock file => EstimateFile(file),
                 _ => 0,
             };
@@ -1130,9 +1130,9 @@ internal static class CompactionTokens
         return 0;
     }
 
-    public static int EstimateFile(FileBlock file) => EstimateMedia(file.MediaType, file.Data.Length);
+    public static int EstimateFile(FileBlock file) => EstimateMedia(file.MediaType, file.EncodedLength);
 
-    public static int EstimateMedia(string mime, int base64Length)
+    public static int EstimateMedia(string mime, long base64Length)
     {
         if (mime.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
         {

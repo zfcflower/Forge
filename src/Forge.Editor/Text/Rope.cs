@@ -20,13 +20,18 @@ public abstract class Rope
 
     internal abstract int Height { get; }
 
+    /// <summary>Every leaf owns its memory, so slicing or editing cannot pin a larger original string.</summary>
+    internal abstract bool Detached { get; }
+
     public bool IsEmpty => Length == 0;
 
-    public static Rope Empty { get; } = new LeafRope(ReadOnlyMemory<char>.Empty);
+    public static Rope Empty { get; } = new LeafRope(ReadOnlyMemory<char>.Empty, detached: true);
 
-    public static Rope From(string? text) => string.IsNullOrEmpty(text) ? Empty : BuildBalanced(text.AsMemory());
+    public static Rope From(string? text) =>
+        string.IsNullOrEmpty(text) ? Empty : BuildBalanced(text.AsMemory());
 
-    public static Rope From(ReadOnlySpan<char> text) => text.IsEmpty ? Empty : BuildBalanced(text.ToString().AsMemory());
+    public static Rope From(ReadOnlySpan<char> text) =>
+        text.IsEmpty ? Empty : BuildBalancedFromSpan(text);
 
     public char this[int index]
     {
@@ -61,13 +66,34 @@ public abstract class Rope
             return this;
         }
 
-        var head = Slice(0, offset);
-        var tail = Slice(offset + length, Length - offset - length);
+        var head = SliceRaw(0, offset);
+        var tail = SliceRaw(offset + length, Length - offset - length);
+        if (Length >= 4096 && length >= Length / 4)
+        {
+            // A large deletion is the point where keeping the surviving slices tied to the original string would pin
+            // memory far larger than the document that remains; compact them then instead of copying on every first edit.
+            if (!head.Detached)
+            {
+                head = Detach(head);
+            }
+
+            if (!tail.Detached)
+            {
+                tail = Detach(tail);
+            }
+        }
+
         var middle = text.IsEmpty ? Empty : From(text);
         return Join(Join(head, middle), tail);
     }
 
     public Rope Slice(int offset, int length)
+    {
+        var raw = SliceRaw(offset, length);
+        return raw.Detached ? raw : Detach(raw);
+    }
+
+    private Rope SliceRaw(int offset, int length)
     {
         ValidateRange(offset, length);
         if (length == 0)
@@ -261,7 +287,7 @@ public abstract class Rope
 
         if (left is LeafRope a && right is LeafRope b && a.Length + b.Length <= MaxLeafLength)
         {
-            return new LeafRope(string.Concat(a.Text.Span, b.Text.Span).AsMemory());
+            return new LeafRope(string.Concat(a.Text.Span, b.Text.Span).AsMemory(), detached: true);
         }
 
         if (left.Height > right.Height + 1)
@@ -310,6 +336,33 @@ public abstract class Rope
         return node;
     }
 
+    private static Rope Detach(Rope rope)
+    {
+        if (rope.Detached)
+        {
+            return rope;
+        }
+
+        switch (rope)
+        {
+            case LeafRope leaf:
+                return leaf.Length == 0
+                    ? Empty
+                    : new LeafRope(leaf.Text.ToString().AsMemory(), detached: true);
+            case BranchRope branch:
+            {
+                var left = Detach(branch.Left);
+                var right = Detach(branch.Right);
+                return ReferenceEquals(left, branch.Left) && ReferenceEquals(right, branch.Right)
+                    ? branch
+                    : new BranchRope(left, right);
+            }
+
+            default:
+                throw new InvalidOperationException("Unknown rope node.");
+        }
+    }
+
     private static Rope SliceCore(Rope rope, int offset, int length)
     {
         if (offset == 0 && length == rope.Length)
@@ -320,7 +373,9 @@ public abstract class Rope
         switch (rope)
         {
             case LeafRope leaf:
-                return new LeafRope(leaf.Text.Slice(offset, length));
+                return new LeafRope(
+                    leaf.Detached ? leaf.Text.Slice(offset, length) : leaf.Text.Slice(offset, length).ToString().AsMemory(),
+                    detached: true);
             case BranchRope branch:
             {
                 var leftLength = branch.Left.Length;
@@ -410,6 +465,8 @@ public abstract class Rope
     {
         if (text.Length <= MaxLeafLength)
         {
+            // Leaves share the caller's string; slicing detaches what callers keep and a large deletion compacts the
+            // surviving leaves, so ordinary edits do not copy the whole document.
             return new LeafRope(text);
         }
 
@@ -420,6 +477,22 @@ public abstract class Rope
         }
 
         return new BranchRope(BuildBalanced(text[..split]), BuildBalanced(text[split..]));
+    }
+
+    private static Rope BuildBalancedFromSpan(ReadOnlySpan<char> text)
+    {
+        if (text.Length <= MaxLeafLength)
+        {
+            return text.IsEmpty ? Empty : new LeafRope(text.ToString().AsMemory(), detached: true);
+        }
+
+        var split = text.Length / 2 / MaxLeafLength * MaxLeafLength;
+        if (split <= 0)
+        {
+            split = text.Length / 2;
+        }
+
+        return new BranchRope(BuildBalancedFromSpan(text[..split]), BuildBalancedFromSpan(text[split..]));
     }
 
     private static int CountMatchingSuffix(ReadOnlySpan<char> left, ReadOnlySpan<char> right)

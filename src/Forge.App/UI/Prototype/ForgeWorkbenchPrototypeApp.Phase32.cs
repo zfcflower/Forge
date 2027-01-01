@@ -65,10 +65,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         public int MarkdownDocVersion { get; set; } = -1;
         public bool ShowLineNumbers { get; set; } = true;
         public bool IsImageFile { get; init; }
+        /// <summary>The read-only text buffer was dropped while the tab was off screen and reloads when selected.</summary>
+        public bool UnloadedText { get; set; }
         public ImageSource? ImagePreview { get; set; }
         public string? ImagePreviewError { get; set; }
         public bool ImagePreviewLoading { get; set; }
-        public ForgeReviewComposerState ReviewComposer { get; } = new();
+        public ForgeReviewComposerState ReviewComposer { get; set; } = new();
         public ForgeCodeEditorMenuMode ContextMenuMode { get; set; }
         public int ContextSubmenu { get; set; } = -1;
         public PointerState[] ContextSubmenuPointers { get; } = [new(), new(), new(), new()];

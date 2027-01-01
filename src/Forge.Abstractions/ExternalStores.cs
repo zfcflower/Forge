@@ -90,3 +90,16 @@ public interface IToolOutputStore
     /// </summary>
     string CreatePath();
 }
+
+/// <summary>The retained path and the line count counted while the text was encoded.</summary>
+public readonly record struct SavedToolOutput(string Path, int LineCount);
+
+/// <summary>
+/// Optional companion for an <see cref="IToolOutputStore"/> that can persist text without first materialising the complete
+/// UTF-8 byte array in memory. Callers use <see cref="IToolOutputStore.CreatePath"/> when another store has to stream.
+/// </summary>
+public interface IToolOutputTextStore
+{
+    /// <summary>Writes <paramref name="text"/> as UTF-8 without BOM and returns the retained file and its line count.</summary>
+    SavedToolOutput SaveText(string text, CancellationToken ct);
+}

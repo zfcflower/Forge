@@ -14,6 +14,7 @@ namespace Forge.App.UI.Controls;
 public sealed class ForgeComposerDocument : DocumentState
 {
     private const int MaxUndo = 500;
+    private const long MaxUndoBytes = 16L * 1024 * 1024;
 
     private char[] _text;
     private int _length;
@@ -25,6 +26,7 @@ public sealed class ForgeComposerDocument : DocumentState
 
     private readonly List<UndoSnapshot> _undo = new();
     private readonly List<UndoSnapshot> _redo = new();
+    private long _undoBytes;
     private EditCoalesce _coalesce;
     private bool _undoing;
 
@@ -41,16 +43,17 @@ public sealed class ForgeComposerDocument : DocumentState
     }
 
     private readonly record struct UndoSnapshot(
-        string Before,
-        string After,
+        string Removed,
+        string Inserted,
         int CaretBefore,
         int AnchorBefore,
         int CaretAfter,
         int AnchorAfter,
         EditCoalesce Kind,
-        int Pos,
-        int RemovedLength,
-        int InsertedLength);
+        int Pos)
+    {
+        public long Bytes => ((long)Removed.Length + Inserted.Length) * sizeof(char) + 64;
+    }
 
     public ForgeComposerDocument(int capacity = 256)
     {
@@ -99,6 +102,7 @@ public sealed class ForgeComposerDocument : DocumentState
         RebuildBlocks();
         _undo.Clear();
         _redo.Clear();
+        _undoBytes = 0;
         _coalesce = EditCoalesce.None;
         Caret = Anchor = _length;
         if (!Preedit.IsEmpty)
@@ -139,11 +143,12 @@ public sealed class ForgeComposerDocument : DocumentState
             return false;
         }
 
-        var before = Value;
         var caretBefore = Caret;
         var anchorBefore = Anchor;
-        var after = ApplySplice(start, removeLength, normalizedSpan, selectionStart, selectionEnd);
-        RecordUndo(before, after, caretBefore, anchorBefore, EditCoalesce.None, start, removeLength, insertedLength);
+        var removed = removeLength > 0 ? new string(_text.AsSpan(start, removeLength)) : string.Empty;
+        var inserted = insertedLength > 0 ? new string(normalizedSpan) : string.Empty;
+        ApplySplice(start, removeLength, normalizedSpan, selectionStart, selectionEnd);
+        RecordUndo(removed, inserted, caretBefore, anchorBefore, EditCoalesce.None, start);
         return true;
     }
 
@@ -166,7 +171,6 @@ public sealed class ForgeComposerDocument : DocumentState
             return;
         }
 
-        var before = Value;
         var caretBefore = Caret;
         var anchorBefore = Anchor;
         bool startsWord = normalizedSpan.Length > 0
@@ -174,16 +178,16 @@ public sealed class ForgeComposerDocument : DocumentState
             && start > 0
             && start <= _length
             && char.IsWhiteSpace(_text[start - 1]);
-        var after = ApplySplice(start, removed, normalizedSpan, start + insertedLength, start + insertedLength);
+        var removedText = removed > 0 ? new string(_text.AsSpan(start, removed)) : string.Empty;
+        var insertedText = insertedLength > 0 ? new string(normalizedSpan) : string.Empty;
+        ApplySplice(start, removed, normalizedSpan, start + insertedLength, start + insertedLength);
         RecordUndo(
-            before,
-            after,
+            removedText,
+            insertedText,
             caretBefore,
             anchorBefore,
             startsWord ? EditCoalesce.None : EditCoalesce.Typing,
-            start,
-            removed,
-            insertedLength);
+            start);
     }
 
     public override void Paste(ReadOnlySpan<char> text)
@@ -199,11 +203,12 @@ public sealed class ForgeComposerDocument : DocumentState
             return;
         }
 
-        var before = Value;
         var caretBefore = Caret;
         var anchorBefore = Anchor;
-        var after = ApplySplice(start, removed, normalizedSpan, start + insertedLength, start + insertedLength);
-        RecordUndo(before, after, caretBefore, anchorBefore, EditCoalesce.None, start, removed, insertedLength);
+        var removedText = removed > 0 ? new string(_text.AsSpan(start, removed)) : string.Empty;
+        var insertedText = insertedLength > 0 ? new string(normalizedSpan) : string.Empty;
+        ApplySplice(start, removed, normalizedSpan, start + insertedLength, start + insertedLength);
+        RecordUndo(removedText, insertedText, caretBefore, anchorBefore, EditCoalesce.None, start);
     }
 
     public override void DeleteBackward(bool word = false)
@@ -247,14 +252,14 @@ public sealed class ForgeComposerDocument : DocumentState
             return;
         }
 
-        var before = Value;
         var caretBefore = Caret;
         var anchorBefore = Anchor;
-        var after = ApplySplice(start, removeLength, default, start, start);
-        RecordUndo(before, after, caretBefore, anchorBefore, kind, start, removeLength, 0);
+        var removedText = new string(_text.AsSpan(start, removeLength));
+        ApplySplice(start, removeLength, default, start, start);
+        RecordUndo(removedText, string.Empty, caretBefore, anchorBefore, kind, start);
     }
 
-    private string ApplySplice(int start, int removeLength, ReadOnlySpan<char> insert, int selectionStart, int selectionEnd)
+    private void ApplySplice(int start, int removeLength, ReadOnlySpan<char> insert, int selectionStart, int selectionEnd)
     {
         Splice(start, removeLength, insert);
         Anchor = Math.Clamp(selectionStart, 0, _length);
@@ -262,18 +267,15 @@ public sealed class ForgeComposerDocument : DocumentState
         _coalesce = EditCoalesce.None;
         _value = null;
         TextChanged();
-        return Value;
     }
 
     private void RecordUndo(
-        string before,
-        string after,
+        string removed,
+        string inserted,
         int caretBefore,
         int anchorBefore,
         EditCoalesce kind,
-        int pos,
-        int removedLength,
-        int insertedLength)
+        int pos)
     {
         if (_undoing)
         {
@@ -285,52 +287,71 @@ public sealed class ForgeComposerDocument : DocumentState
         {
             var top = _undo[^1];
             if (top.Kind == kind
-                && string.Equals(top.After, before, StringComparison.Ordinal)
                 && top.Kind switch
                 {
-                    EditCoalesce.Typing => removedLength == 0
-                        && top.Pos + top.InsertedLength == pos
-                        && insertedLength > 0,
-                    EditCoalesce.Backward => insertedLength == 0
-                        && removedLength > 0
-                        && pos + removedLength == top.Pos,
-                    EditCoalesce.Forward => insertedLength == 0
-                        && removedLength > 0
+                    EditCoalesce.Typing => removed.Length == 0
+                        && top.Pos + top.Inserted.Length == pos
+                        && inserted.Length > 0,
+                    EditCoalesce.Backward => inserted.Length == 0
+                        && removed.Length > 0
+                        && pos + removed.Length == top.Pos,
+                    EditCoalesce.Forward => inserted.Length == 0
+                        && removed.Length > 0
                         && pos == top.Pos,
                     _ => false,
                 })
             {
-                _undo[^1] = top with
+                var mergedRemoved = kind switch
                 {
-                    After = after,
+                    EditCoalesce.Backward => string.Concat(removed, top.Removed),
+                    EditCoalesce.Forward => string.Concat(top.Removed, removed),
+                    _ => top.Removed,
+                };
+                var mergedInserted = kind == EditCoalesce.Typing ? string.Concat(top.Inserted, inserted) : top.Inserted;
+                var merged = top with
+                {
+                    Removed = mergedRemoved,
+                    Inserted = mergedInserted,
                     CaretAfter = Caret,
                     AnchorAfter = Anchor,
                     Pos = kind == EditCoalesce.Backward ? pos : top.Pos,
-                    RemovedLength = top.RemovedLength + removedLength,
-                    InsertedLength = top.InsertedLength + insertedLength,
                 };
+                _undo[^1] = merged;
+                _undoBytes += merged.Bytes - top.Bytes;
+                TrimUndoBudget();
                 _coalesce = kind;
                 return;
             }
         }
 
-        if (_undo.Count == MaxUndo)
-        {
-            _undo.RemoveAt(0);
-        }
-
-        _undo.Add(new UndoSnapshot(
-            before,
-            after,
+        var entry = new UndoSnapshot(
+            removed,
+            inserted,
             caretBefore,
             anchorBefore,
             Caret,
             Anchor,
             kind,
-            pos,
-            removedLength,
-            insertedLength));
+            pos);
+        _undo.Add(entry);
+        _undoBytes += entry.Bytes;
+        TrimUndoBudget();
         _coalesce = kind;
+    }
+
+    private void TrimUndoBudget()
+    {
+        while (_undo.Count > 1 && (_undo.Count > MaxUndo || _undoBytes > MaxUndoBytes))
+        {
+            _undoBytes -= _undo[0].Bytes;
+            _undo.RemoveAt(0);
+        }
+
+        if (_undo.Count == 1 && (_undo.Count > MaxUndo || _undoBytes > MaxUndoBytes))
+        {
+            _undoBytes -= _undo[0].Bytes;
+            _undo.Clear();
+        }
     }
 
     private void Undo()
@@ -343,7 +364,8 @@ public sealed class ForgeComposerDocument : DocumentState
         var index = _undo.Count - 1;
         var entry = _undo[index];
         _undo.RemoveAt(index);
-        RestoreSnapshot(entry.Before, entry.CaretBefore, entry.AnchorBefore);
+        _undoBytes -= entry.Bytes;
+        RestoreDelta(entry.Pos, entry.Inserted.Length, entry.Removed.AsSpan(), entry.CaretBefore, entry.AnchorBefore);
         _redo.Add(entry);
     }
 
@@ -357,18 +379,17 @@ public sealed class ForgeComposerDocument : DocumentState
         var index = _redo.Count - 1;
         var entry = _redo[index];
         _redo.RemoveAt(index);
-        RestoreSnapshot(entry.After, entry.CaretAfter, entry.AnchorAfter);
+        RestoreDelta(entry.Pos, entry.Removed.Length, entry.Inserted.AsSpan(), entry.CaretAfter, entry.AnchorAfter);
         _undo.Add(entry);
+        _undoBytes += entry.Bytes;
     }
 
-    private void RestoreSnapshot(string text, int caret, int anchor)
+    private void RestoreDelta(int pos, int removeLength, ReadOnlySpan<char> insert, int caret, int anchor)
     {
         _undoing = true;
         try
         {
-            EnsureCapacity(text.Length);
-            text.AsSpan().CopyTo(_text);
-            _length = text.Length;
+            Splice(pos, removeLength, insert);
             RebuildBlocks();
             _value = null;
             _coalesce = EditCoalesce.None;

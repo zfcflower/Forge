@@ -13,6 +13,12 @@ public sealed record FileMentionBlock(string Name, string Mime, string DataBase6
     public string? Description { get; init; }
 
     public PromptMention? Mention { get; init; }
+
+    /// <summary>When set, the bytes live in the media store and <see cref="DataBase64"/> is empty; history keeps only this reference.</summary>
+    public MediaRef? Media { get; init; }
+
+    /// <summary>The base64 length of the payload, from the inline data or the external reference's decoded size.</summary>
+    public long EncodedLength => Media is { } media ? media.EncodedLength : DataBase64.Length;
 }
 
 /// <summary>An agent mentioned with <c>@</c>; the <c>@name</c> text in the user's <see cref="TextBlock"/> is what reaches the model.</summary>
@@ -204,11 +210,11 @@ public static class PromptMentions
         content.Add(new TextBlock("Attached file: " + file.Name));
         if (file.Mime.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
         {
-            content.Add(new ImageBlock(file.Mime, file.DataBase64) { Name = file.Name });
+            content.Add(new ImageBlock(file.Mime, file.DataBase64) { Name = file.Name, Media = file.Media });
         }
         else
         {
-            content.Add(new FileBlock(file.Mime, file.DataBase64, file.Name));
+            content.Add(new FileBlock(file.Mime, file.DataBase64, file.Name) { Media = file.Media });
         }
     }
 }

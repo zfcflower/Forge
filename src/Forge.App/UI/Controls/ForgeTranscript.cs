@@ -147,6 +147,9 @@ public sealed class ForgeStepItem
     /// <summary>True while the owning app's background store read for this step is in flight.</summary>
     internal bool IsStoreLoading { get; set; }
 
+    /// <summary>The streamed reasoning never found a stored block to reload from, so once its drawer closes its text is dropped.</summary>
+    internal bool ReleaseUnboundThinkingDetail { get; set; }
+
     /// <summary>Background job attached to this call when the tool started one.</summary>
     public ForgeBackgroundJobItem? BackgroundJob { get; set; }
 
@@ -172,6 +175,11 @@ public sealed class ForgeStepItem
         {
             DetailText = null;
             NeedsStoreLoad = true;
+        }
+        else if (ReleaseUnboundThinkingDetail)
+        {
+            DetailText = null;
+            ReleaseUnboundThinkingDetail = false;
         }
 
         if (ArgumentsSeq > 0)
@@ -408,6 +416,32 @@ public sealed class ForgeTranscriptItem
     }
 
     internal void RefreshLocalizedText() => ForgeTranscriptLocalization.RefreshRow(this);
+
+    internal void ReleaseUnboundThinkingDetails()
+    {
+        if (_turnProcess?.Steps is not { } steps)
+        {
+            return;
+        }
+
+        var openSegment = _turnProcess.IsStepsExpanded && steps.Count > 0
+            ? Math.Clamp(_turnProcess.ActiveSegmentIndex, 0, steps.Count - 1)
+            : -1;
+        for (var i = 0; i < steps.Count; i++)
+        {
+            if (i == openSegment)
+            {
+                continue;
+            }
+
+            var step = steps[i];
+            if (step.ReleaseUnboundThinkingDetail && (!_turnProcess.IsStepsExpanded || !step.IsExpanded))
+            {
+                step.DetailText = null;
+                step.ReleaseUnboundThinkingDetail = false;
+            }
+        }
+    }
 
     internal void ReleaseClosedDrawerDetails()
     {

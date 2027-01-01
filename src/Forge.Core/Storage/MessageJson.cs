@@ -32,6 +32,19 @@ public static class MessageJson
         return Encoding.UTF8.GetString(buffer.WrittenSpan);
     }
 
+    /// <summary>Serializes to UTF-8 bytes directly, for SQLite text binding without a UTF-16 detour.</summary>
+    public static byte[] SerializeUtf8(ChatMessage message)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        var buffer = new ArrayBufferWriter<byte>(256);
+        using (var writer = new Utf8JsonWriter(buffer, WriterOptions))
+        {
+            WriteMessage(writer, message);
+        }
+
+        return buffer.WrittenSpan.ToArray();
+    }
+
     public static void WriteMessage(Utf8JsonWriter writer, ChatMessage message)
     {
         ArgumentNullException.ThrowIfNull(message);
@@ -368,7 +381,7 @@ public static class MessageJson
             case ImageBlock image:
                 writer.WriteString(TypeKey, "image");
                 writer.WriteString("media_type", image.MediaType);
-                writer.WriteString("data", image.Data);
+                WriteMediaPayload(writer, image.Data, image.Media);
                 if (!string.IsNullOrEmpty(image.Name))
                 {
                     writer.WriteString("name", image.Name);
@@ -378,7 +391,7 @@ public static class MessageJson
             case FileBlock file:
                 writer.WriteString(TypeKey, "file");
                 writer.WriteString("media_type", file.MediaType);
-                writer.WriteString("data", file.Data);
+                WriteMediaPayload(writer, file.Data, file.Media);
                 if (file.Name is not null)
                 {
                     writer.WriteString("name", file.Name);
@@ -389,7 +402,7 @@ public static class MessageJson
                 writer.WriteString(TypeKey, "file_mention");
                 writer.WriteString("name", fileMention.Name);
                 writer.WriteString("mime", fileMention.Mime);
-                writer.WriteString("data", fileMention.DataBase64);
+                WriteMediaPayload(writer, fileMention.DataBase64, fileMention.Media);
                 if (fileMention.SourcePath is not null)
                 {
                     writer.WriteString("source_path", fileMention.SourcePath);
@@ -479,25 +492,39 @@ public static class MessageJson
                 RequiredString(block, "description"u8),
                 OptionalLong(block, "size_bytes"u8));
         if (type.ValueEquals("image"u8))
-            return new ImageBlock(RequiredString(block, "media_type"u8), RequiredString(block, "data"u8))
+        {
+            var (data, media) = ReadMediaPayload(block);
+            return new ImageBlock(RequiredString(block, "media_type"u8), data)
             {
                 Name = OptionalString(block, "name"u8),
+                Media = media,
             };
+        }
         if (type.ValueEquals("file"u8))
+        {
+            var (data, media) = ReadMediaPayload(block);
             return new FileBlock(
                 RequiredString(block, "media_type"u8),
-                RequiredString(block, "data"u8),
-                OptionalString(block, "name"u8));
+                data,
+                OptionalString(block, "name"u8))
+            {
+                Media = media,
+            };
+        }
         if (type.ValueEquals("file_mention"u8))
+        {
+            var (data, media) = ReadMediaPayload(block);
             return new FileMentionBlock(
                 RequiredString(block, "name"u8),
                 RequiredString(block, "mime"u8),
-                RequiredString(block, "data"u8),
+                data,
                 OptionalString(block, "source_path"u8))
             {
                 Description = OptionalString(block, "description"u8),
                 Mention = ReadMention(block),
+                Media = media,
             };
+        }
         if (type.ValueEquals("agent_mention"u8))
             return new AgentMentionBlock(RequiredString(block, "name"u8))
             {
@@ -536,6 +563,29 @@ public static class MessageJson
         }
 
         return new SessionMentionBlock(refs);
+    }
+
+    private static void WriteMediaPayload(Utf8JsonWriter writer, string data, MediaRef? media)
+    {
+        if (media is null)
+        {
+            writer.WriteString("data", data);
+            return;
+        }
+
+        writer.WriteString("media_id", media.Id);
+        writer.WriteNumber("media_size", media.SizeBytes);
+    }
+
+    private static (string Data, MediaRef? Media) ReadMediaPayload(JsonElement block)
+    {
+        var id = OptionalNonEmpty(block, "media_id"u8);
+        if (id is not null)
+        {
+            return (string.Empty, new MediaRef(id, OptionalLong(block, "media_size"u8)));
+        }
+
+        return (RequiredString(block, "data"u8), null);
     }
 
     private static void WriteMention(Utf8JsonWriter writer, PromptMention? mention)

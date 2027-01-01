@@ -205,6 +205,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         tab.IsFloating = true;
+        EnsurePreviewTabLoaded(tab);
         var item = new ForgeFloatingItem(ForgeFloatingItemKind.PreviewTab, -1, tab.Id);
         NormalizeActivePreviewTab();
         if (!OpenFloatingItemWindow(item, 900f, 640f))

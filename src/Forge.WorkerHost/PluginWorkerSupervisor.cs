@@ -12,9 +12,11 @@ namespace Forge.WorkerHost;
 public sealed class PluginWorkerSupervisor : IAsyncDisposable
 {
     private static readonly TimeSpan CancellationGrace = TimeSpan.FromSeconds(4);
+    private const long DefaultPluginGcHeapHardLimitBytes = 256L * 1024 * 1024;
 
     private readonly string executable;
     private readonly string? dataDirectory;
+    private readonly long gcHeapHardLimitBytes;
     private readonly int maxLive;
     private readonly int maxConcurrentPerPlugin;
     private readonly TimeSpan idleTimeout;
@@ -22,7 +24,8 @@ public sealed class PluginWorkerSupervisor : IAsyncDisposable
     private readonly Dictionary<string, Entry> entries = new(StringComparer.Ordinal);
     private readonly HostToolRelay hostTools = new("plugin", "plugin call", "worker.plugin.tool_call");
     private readonly SemaphoreSlim compileGate = new(1, 1);
-    private readonly CompileWorkerSlot compileSlot;
+    private readonly ICompileWorkerSlot compileSlot;
+    private readonly bool ownsCompileSlot;
     private readonly CancellationTokenSource lifetime = new();
     private readonly Timer idleTimer;
     private int disposed;
@@ -32,17 +35,46 @@ public sealed class PluginWorkerSupervisor : IAsyncDisposable
         string? dataDirectory = null,
         int maxLive = 4,
         TimeSpan? idleTimeout = null,
-        int maxConcurrentPerPlugin = 4)
+        int maxConcurrentPerPlugin = 4,
+        long? gcHeapHardLimitBytes = null,
+        CompileWorkerPool? sharedCompileWorkers = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(executable);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxLive, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxConcurrentPerPlugin, 1);
+        if (gcHeapHardLimitBytes is <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(gcHeapHardLimitBytes), "gcHeapHardLimitBytes must be positive or null.");
+        }
+
+        if (idleTimeout is { } timeout && timeout <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(idleTimeout), "idleTimeout must be positive or null.");
+        }
+
         this.executable = executable;
         this.dataDirectory = dataDirectory;
+        this.gcHeapHardLimitBytes = gcHeapHardLimitBytes ?? DefaultPluginGcHeapHardLimitBytes;
         this.maxLive = maxLive;
         this.maxConcurrentPerPlugin = maxConcurrentPerPlugin;
-        this.idleTimeout = idleTimeout is { } timeout && timeout > TimeSpan.Zero ? timeout : TimeSpan.FromMinutes(5);
-        compileSlot = new CompileWorkerSlot(sync, this, () => Volatile.Read(ref disposed) != 0, executable, dataDirectory);
+        this.idleTimeout = idleTimeout ?? TimeSpan.FromMinutes(5);
+        if (sharedCompileWorkers is not null)
+        {
+            compileSlot = sharedCompileWorkers;
+            ownsCompileSlot = false;
+        }
+        else
+        {
+            compileSlot = new CompileWorkerSlot(
+                sync,
+                this,
+                () => Volatile.Read(ref disposed) != 0,
+                executable,
+                dataDirectory,
+                CompileWorkerPool.DefaultGcHeapHardLimitBytes);
+            ownsCompileSlot = true;
+        }
+
         idleTimer = new Timer(static state => ((PluginWorkerSupervisor)state!).OnIdleTick(), this, this.idleTimeout, this.idleTimeout);
     }
 
@@ -693,6 +725,7 @@ public sealed class PluginWorkerSupervisor : IAsyncDisposable
                 Mode = WorkerProtocol.ModePlugin,
                 ExecutablePath = executable,
                 DataDirectory = dataDirectory,
+                GcHeapHardLimitBytes = gcHeapHardLimitBytes,
             },
             hostTools.HandleRequest,
             ct).ConfigureAwait(false);
@@ -770,7 +803,7 @@ public sealed class PluginWorkerSupervisor : IAsyncDisposable
                 return;
             }
 
-            staleCompile = compileSlot.TryTakeIdleLocked(idleTimeout);
+            staleCompile = ownsCompileSlot ? compileSlot.TryTakeIdle(idleTimeout) : null;
             foreach (var entry in entries.Values)
             {
                 if (entry.InFlight != 0 || entry.Removed ||
@@ -831,7 +864,7 @@ public sealed class PluginWorkerSupervisor : IAsyncDisposable
                 entry.Removed = true;
             }
 
-            compile = compileSlot.TakeForDisposeLocked();
+            compile = ownsCompileSlot ? compileSlot.TakeForDispose() : null;
         }
 
         if (compile is not null)
@@ -859,7 +892,11 @@ public sealed class PluginWorkerSupervisor : IAsyncDisposable
         await compileGate.WaitAsync().ConfigureAwait(false);
         compileGate.Release();
         compileGate.Dispose();
-        await compileSlot.DisposeAsync().ConfigureAwait(false);
+        if (ownsCompileSlot)
+        {
+            await compileSlot.DisposeAsync().ConfigureAwait(false);
+        }
+
         lifetime.Dispose();
     }
 

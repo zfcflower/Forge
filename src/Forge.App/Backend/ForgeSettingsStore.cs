@@ -1619,6 +1619,7 @@ internal static partial class ForgeSettingsStore
 
         AtomicFile.WriteAllBytes(secretsPath, ms.ToArray());
         RestrictToOwner(secretsPath);
+        InvalidateSettingsCaches();
     }
 
     private static void RestrictToOwner(string path)
@@ -1744,6 +1745,7 @@ internal static partial class ForgeSettingsStore
 
         ms.WriteByte((byte)'\n');
         AtomicFile.WriteAllBytes(settingsPath, ms.ToArray());
+        InvalidateSettingsCaches();
     }
 
     private static string? ReadString(JsonElement obj, string propName)

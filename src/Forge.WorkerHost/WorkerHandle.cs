@@ -17,8 +17,8 @@ public sealed record WorkerHostOptions
     /// <summary>State directory passed as <c>--data</c>; the worker writes its log there.</summary>
     public string? DataDirectory { get; init; }
 
-    /// <summary>Optional GC heap hard limit for script workers; injected as <c>DOTNET_GCHeapHardLimit</c> at start.</summary>
-    public long? ScriptGcHeapHardLimitBytes { get; init; }
+    /// <summary>Optional GC heap hard limit for the worker process; injected as <c>DOTNET_GCHeapHardLimit</c> at start.</summary>
+    public long? GcHeapHardLimitBytes { get; init; }
 
     public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(10);
 
@@ -254,14 +254,16 @@ public sealed class WorkerHandle : IAsyncDisposable
         }
 
         environment["DOTNET_EnableDiagnostics"] = "0";
+        environment["DOTNET_GCConserveMemory"] = "5";
         if (string.Equals(options.Mode, WorkerProtocol.ModeScript, StringComparison.Ordinal))
         {
             // Single-use script workers run one script and exit; disabling Dynamic PGO avoids Tier-0 instrumentation overhead.
             environment["DOTNET_TieredPGO"] = "0";
-            if (options.ScriptGcHeapHardLimitBytes is { } limit and > 0)
-            {
-                environment["DOTNET_GCHeapHardLimit"] = "0x" + limit.ToString("X", CultureInfo.InvariantCulture);
-            }
+        }
+
+        if (options.GcHeapHardLimitBytes is { } limit and > 0)
+        {
+            environment["DOTNET_GCHeapHardLimit"] = "0x" + limit.ToString("X", CultureInfo.InvariantCulture);
         }
 
         foreach (var pair in options.Environment)

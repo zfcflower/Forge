@@ -174,7 +174,7 @@ internal sealed class ReviewCommentsTool(
             }
         }
 
-        text.Append("\nNext: judge each open non-stale comment first (apply, push_back, or clarify when you cannot judge it), then change code, then review_comment_resolve with your verdict. apply resolves, push_back disputes it until the user decides, clarify asks the user and keeps it open. The reviewer reads the verdict and note in the review panel. A push_back's note must explain in clear, concise plain words why the comment is wrong or out of scope — the user reads it and decides.\n");
+        text.Append("\nNext: judge each open non-stale comment first (apply, push_back, or clarify when you cannot judge it), then change code, then review_comment_resolve with your verdict. apply resolves, push_back disputes it until the user decides, clarify asks the user and keeps it open. The reviewer reads the verdict and note in the review panel. A push_back's note must explain in clear, concise plain words why the comment is wrong or out of scope, citing the concrete evidence (path:line, a run's output, or a rule quote) — the user reads it and decides. For a draft reviewer finding, report your evidence or question to the user instead; the user sends or dismisses drafts.\n");
         return new ToolResult(text.ToString());
     }
 

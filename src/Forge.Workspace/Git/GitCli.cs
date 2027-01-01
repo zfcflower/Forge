@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Forge.Abstractions;
+using Forge.Logging;
 
 namespace Forge.Workspace;
 
@@ -14,7 +15,7 @@ namespace Forge.Workspace;
 /// UTF-8 bytes decoded as they arrive, so CRLF, a missing trailing newline and control characters inside a
 /// line survive unchanged.
 /// </summary>
-public sealed partial class GitCli
+public sealed partial class GitCli : IDisposable
 {
     private const string FallbackExecutable = "git";
     private const int ErrorCaptureCharacters = 64 * 1024;
@@ -44,12 +45,18 @@ public sealed partial class GitCli
 
     private static readonly TimeSpan InfiniteTimeout = Timeout.InfiniteTimeSpan;
 
+    private const int DefaultMaxConcurrentProcesses = 4;
+    private readonly SemaphoreSlim processGate = new(DefaultMaxConcurrentProcesses, DefaultMaxConcurrentProcesses);
+
     public GitCli(string? executablePath = null)
     {
         ExecutablePath = string.IsNullOrWhiteSpace(executablePath) ? FallbackExecutable : executablePath;
     }
 
     public string ExecutablePath { get; }
+
+    /// <summary>Releases the process concurrency gate; a GitCli is normally app-scoped and disposed with its owner.</summary>
+    public void Dispose() => processGate.Dispose();
 
     public TimeSpan DefaultTimeout { get; init; } = TimeSpan.FromMinutes(2);
 
@@ -84,6 +91,28 @@ public sealed partial class GitCli
     /// git still throws, and so does a timeout.
     /// </param>
     private async Task<GitCommandResult> RunCoreAsync(
+        string workingDirectory,
+        IReadOnlyList<string> arguments,
+        GitRunOptions options,
+        IReadOnlyDictionary<string, string>? environment,
+        CancellationToken ct,
+        string? standardInput = null,
+        bool keepCompletedResult = false)
+    {
+        ct.ThrowIfCancellationRequested();
+        await processGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await RunCoreGatedAsync(workingDirectory, arguments, options, environment, ct, standardInput, keepCompletedResult)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            processGate.Release();
+        }
+    }
+
+    private async Task<GitCommandResult> RunCoreGatedAsync(
         string workingDirectory,
         IReadOnlyList<string> arguments,
         GitRunOptions options,
@@ -198,27 +227,35 @@ public sealed partial class GitCli
         ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
         ArgumentNullException.ThrowIfNull(arguments);
         options ??= new GitRunOptions();
-
-        var timeout = options.Timeout ?? DefaultTimeout;
-        using var process = Start(workingDirectory, arguments);
-        using var stdoutPipe = process.StandardOutput;
-        using var stderrPipe = process.StandardError;
-        using var timeoutSource = CreateTimeoutSource(timeout, ct);
-        using var killOnCancel = timeoutSource.Token.Register(static state => TryKill((Process)state!), process);
-        var stderrTask = PumpAsync(process.StandardError.BaseStream, options.OnStandardErrorLine, ErrorCaptureCharacters, keepTail: true, carriageReturnEndsLine: false, timeoutSource.Token);
-
+        ct.ThrowIfCancellationRequested();
+        await processGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await foreach (var line in ReadLinesAsync(process.StandardOutput.BaseStream, timeoutSource.Token).ConfigureAwait(false))
-            {
-                yield return line;
-            }
+            var timeout = options.Timeout ?? DefaultTimeout;
+            using var process = Start(workingDirectory, arguments);
+            using var stdoutPipe = process.StandardOutput;
+            using var stderrPipe = process.StandardError;
+            using var timeoutSource = CreateTimeoutSource(timeout, ct);
+            using var killOnCancel = timeoutSource.Token.Register(static state => TryKill((Process)state!), process);
+            var stderrTask = PumpAsync(process.StandardError.BaseStream, options.OnStandardErrorLine, ErrorCaptureCharacters, keepTail: true, carriageReturnEndsLine: false, timeoutSource.Token);
 
-            await FinishStreamAsync(process, arguments, timeout, stderrTask, ct, timeoutSource.Token).ConfigureAwait(false);
+            try
+            {
+                await foreach (var line in ReadLinesAsync(process.StandardOutput.BaseStream, timeoutSource.Token).ConfigureAwait(false))
+                {
+                    yield return line;
+                }
+
+                await FinishStreamAsync(process, arguments, timeout, stderrTask, ct, timeoutSource.Token).ConfigureAwait(false);
+            }
+            finally
+            {
+                TryKill(process);
+            }
         }
         finally
         {
-            TryKill(process);
+            processGate.Release();
         }
     }
 
@@ -237,27 +274,35 @@ public sealed partial class GitCli
         ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
         ArgumentNullException.ThrowIfNull(arguments);
         options ??= new GitRunOptions();
-
-        var timeout = options.Timeout ?? DefaultTimeout;
-        using var process = Start(workingDirectory, arguments);
-        using var stdoutPipe = process.StandardOutput;
-        using var stderrPipe = process.StandardError;
-        using var timeoutSource = CreateTimeoutSource(timeout, ct);
-        using var killOnCancel = timeoutSource.Token.Register(static state => TryKill((Process)state!), process);
-        var stderrTask = PumpAsync(process.StandardError.BaseStream, options.OnStandardErrorLine, ErrorCaptureCharacters, keepTail: true, carriageReturnEndsLine: false, timeoutSource.Token);
-
+        ct.ThrowIfCancellationRequested();
+        await processGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await foreach (var record in ReadRecordsAsync(process.StandardOutput.BaseStream, separator, timeoutSource.Token).ConfigureAwait(false))
-            {
-                yield return record;
-            }
+            var timeout = options.Timeout ?? DefaultTimeout;
+            using var process = Start(workingDirectory, arguments);
+            using var stdoutPipe = process.StandardOutput;
+            using var stderrPipe = process.StandardError;
+            using var timeoutSource = CreateTimeoutSource(timeout, ct);
+            using var killOnCancel = timeoutSource.Token.Register(static state => TryKill((Process)state!), process);
+            var stderrTask = PumpAsync(process.StandardError.BaseStream, options.OnStandardErrorLine, ErrorCaptureCharacters, keepTail: true, carriageReturnEndsLine: false, timeoutSource.Token);
 
-            await FinishStreamAsync(process, arguments, timeout, stderrTask, ct, timeoutSource.Token).ConfigureAwait(false);
+            try
+            {
+                await foreach (var record in ReadRecordsAsync(process.StandardOutput.BaseStream, separator, timeoutSource.Token).ConfigureAwait(false))
+                {
+                    yield return record;
+                }
+
+                await FinishStreamAsync(process, arguments, timeout, stderrTask, ct, timeoutSource.Token).ConfigureAwait(false);
+            }
+            finally
+            {
+                TryKill(process);
+            }
         }
         finally
         {
-            TryKill(process);
+            processGate.Release();
         }
     }
 
@@ -690,14 +735,86 @@ public sealed partial class GitCli
     public async Task<IReadOnlyList<FileDiff>> GetDiffAsync(string workingDirectory, GitDiffOptions? options = null, CancellationToken ct = default)
     {
         options ??= new GitDiffOptions();
-        var text = await GetDiffTextAsync(workingDirectory, options, ct).ConfigureAwait(false);
-        var files = new List<FileDiff>(UnifiedDiffParser.Parse(text));
+        var arguments = BuildDiffArguments(options);
+        var files = new List<FileDiff>(await ParseDiffStreamAsync(workingDirectory, arguments, ct).ConfigureAwait(false));
         if (options.IncludeUntracked)
         {
             files.AddRange(await GetUntrackedFilesAsync(workingDirectory, options, ct).ConfigureAwait(false));
         }
 
         return files;
+    }
+
+    /// <summary>Streams git's unified diff straight through the line parser instead of materializing the whole diff string.</summary>
+    private async Task<IReadOnlyList<FileDiff>> ParseDiffStreamAsync(
+        string workingDirectory,
+        IReadOnlyList<string> arguments,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        await processGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var timeout = DefaultTimeout;
+            using var process = Start(workingDirectory, arguments);
+            using var stdoutPipe = process.StandardOutput;
+            using var stderrPipe = process.StandardError;
+            using var timeoutSource = CreateTimeoutSource(timeout, ct);
+            using var killOnCancel = timeoutSource.Token.Register(static state => TryKill((Process)state!), process);
+            var stderrTask = PumpAsync(process.StandardError.BaseStream, null, ErrorCaptureCharacters, keepTail: true, carriageReturnEndsLine: false, timeoutSource.Token);
+            var timedOut = false;
+            IReadOnlyList<FileDiff> files;
+            try
+            {
+                using var reader = new StreamReader(
+                    process.StandardOutput.BaseStream,
+                    new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false),
+                    detectEncodingFromByteOrderMarks: false,
+                    bufferSize: 16 * 1024,
+                    leaveOpen: true);
+                using var limited = new BoundedLineReader(reader, MaxCapturedCharacters, arguments);
+                files = await UnifiedDiffParser.ParseAsync(limited, timeoutSource.Token).ConfigureAwait(false);
+                await process.WaitForExitAsync(timeoutSource.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                TryKill(process);
+                timedOut = !ct.IsCancellationRequested;
+                files = [];
+            }
+            catch
+            {
+                TryKill(process);
+                throw;
+            }
+
+            var stderr = (await AwaitPumpAsync(stderrTask).ConfigureAwait(false)).Text;
+            ct.ThrowIfCancellationRequested();
+            if (timedOut)
+            {
+                throw new GitException(
+                    $"git {Describe(arguments)} timed out after {timeout.TotalSeconds:0.#}s.",
+                    arguments,
+                    -1,
+                    stderr);
+            }
+
+            var exitCode = ExitCodeOf(process);
+            if (exitCode != 0)
+            {
+                throw new GitException(
+                    $"git {Describe(arguments)} failed with exit code {exitCode}: {Trim(stderr)}",
+                    arguments,
+                    exitCode,
+                    stderr);
+            }
+
+            return files;
+        }
+        finally
+        {
+            processGate.Release();
+        }
     }
 
     /// <summary>
@@ -752,14 +869,32 @@ public sealed partial class GitCli
         // subdirectory got cwd-relative names for its new files only, and two files could share one name.
         var root = await GetRepositoryRootAsync(workingDirectory, ct).ConfigureAwait(false) ?? workingDirectory;
         var files = new List<FileDiff>();
+        var maxFiles = Math.Max(0, options.MaxUntrackedFiles);
+        if (maxFiles == 0)
+        {
+            return files;
+        }
+
+        var truncated = false;
         foreach (var record in await ListUntrackedPathsAsync(workingDirectory, options, ct).ConfigureAwait(false))
         {
             ct.ThrowIfCancellationRequested();
+            if (files.Count >= maxFiles)
+            {
+                truncated = true;
+                break;
+            }
+
             var diff = await FileDiffFactory.FromUntrackedFileAsync(root, record, options.MaxUntrackedBytes, ct).ConfigureAwait(false);
             if (diff is not null)
             {
                 files.Add(diff);
             }
+        }
+
+        if (truncated)
+        {
+            ForgeLog.Warn("git", $"the workspace has more than {maxFiles} untracked files; the diff omits the rest.");
         }
 
         return files;
@@ -1781,6 +1916,97 @@ public sealed partial class GitCli
         {
             yield return record.ToString();
         }
+    }
+
+    /// <summary>
+    /// Reads lines split on LF only (dropping a trailing CR), matching <see cref="UnifiedDiffParser.Parse(string)"/>,
+    /// and fails the parse as soon as the buffered line would exceed the capture limit.
+    /// </summary>
+    private sealed class BoundedLineReader(TextReader inner, int limit, IReadOnlyList<string> arguments) : TextReader
+    {
+        private readonly char[] buffer = new char[16 * 1024];
+        private readonly StringBuilder line = new();
+        private int position;
+        private int length;
+        private int used;
+        private bool eof;
+
+        private void Append(ReadOnlySpan<char> chunk)
+        {
+            if (chunk.IsEmpty)
+            {
+                return;
+            }
+
+            if (limit > 0 && used + line.Length + chunk.Length > limit + 1)
+            {
+                ThrowTruncated();
+            }
+
+            line.Append(chunk);
+        }
+
+        private string? TakeLine()
+        {
+            var text = line.ToString();
+            line.Clear();
+            if (text.Length > 0 && text[^1] == '\r')
+            {
+                text = text[..^1];
+            }
+
+            used += text.Length + 1;
+            if (limit > 0 && used > limit)
+            {
+                ThrowTruncated();
+            }
+
+            return text;
+        }
+
+        private void ThrowTruncated() =>
+            throw new GitOutputTruncatedException(
+                $"git {Describe(arguments)} produced more output than the capture limit, so the result is incomplete.",
+                arguments,
+                0,
+                string.Empty);
+
+        public override string? ReadLine() => ReadLineAsync(CancellationToken.None).AsTask().GetAwaiter().GetResult();
+
+        public override async ValueTask<string?> ReadLineAsync(CancellationToken cancellationToken)
+        {
+            while (true)
+            {
+                if (position < length)
+                {
+                    var pending = buffer.AsSpan(position, length - position);
+                    var newline = pending.IndexOf('\n');
+                    if (newline >= 0)
+                    {
+                        Append(pending[..newline]);
+                        position += newline + 1;
+                        return TakeLine();
+                    }
+
+                    Append(pending);
+                    position = length;
+                }
+
+                if (eof)
+                {
+                    return line.Length == 0 ? null : TakeLine();
+                }
+
+                length = await inner.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
+                position = 0;
+                if (length == 0)
+                {
+                    eof = true;
+                }
+            }
+        }
+
+        public override Task<string?> ReadLineAsync() => ReadLineAsync(CancellationToken.None).AsTask();
     }
 
     private static void AppendBounded(StringBuilder builder, ReadOnlySpan<char> span, int maxLength)

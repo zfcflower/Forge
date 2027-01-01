@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using Forge.Abstractions;
 using Forge.Acp;
 using Forge.Acp.Protocol;
@@ -207,6 +208,76 @@ public sealed class AcpProviderLoopTests : IDisposable
         Assert.Contains(segment.Content.OfType<TextBlock>(), static block => block.Text == "delegated work done");
         channel.EndPrompt();
         Assert.False(channel.HasActivePrompt);
+    }
+
+    [Fact]
+    public async Task An_unbounded_agent_update_burst_fails_the_turn_instead_of_growing_the_delivery_queue()
+    {
+        Directory.CreateDirectory(directory);
+        var ct = TestContext.Current.CancellationToken;
+        await using var agent = new FakeAcpAgent();
+        var allowBurst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        agent.PromptHandler = async prompt =>
+        {
+            await allowBurst.Task.WaitAsync(ct);
+            for (var i = 0; i < 520; i++)
+            {
+                await prompt.ToolCallAsync($"c{i}", "burst", "execute", "pending", args: new { i });
+            }
+
+            await agent.SendUpdateAsync(prompt.SessionId, new
+            {
+                sessionUpdate = "config_option_update",
+                configOptions = new[]
+                {
+                    new
+                    {
+                        id = "model",
+                        name = "Model",
+                        category = "model",
+                        type = "select",
+                        currentValue = "gemini-4-neon",
+                        options = new[] { new { value = "gemini-4-neon", name = "gemini-4-neon" } },
+                    },
+                },
+            });
+            await prompt.FinishAsync();
+        };
+        var (acpHost, channel) = CreateSession(store: null, "acp-queue-bound-" + Guid.NewGuid().ToString("N"), agent, directory);
+        await using var _host = acpHost;
+        await using var _handle = channel;
+
+        await channel.StartPromptAsync(new ModelSettings("gemini-4-neon", ProviderId: "acp-test"), "burst", ct);
+        var burstProcessed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        channel.ConfigChanged += _ => burstProcessed.TrySetResult();
+        allowBurst.SetResult();
+        await burstProcessed.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        var error = await Assert.ThrowsAsync<AcpRefusalException>(async () => await channel.NextSegmentAsync(ct));
+        Assert.Contains("more queued updates than the client can hold", error.Message, StringComparison.Ordinal);
+        await Assert.ThrowsAsync<ChannelClosedException>(async () => await channel.NextSegmentAsync(ct));
+        channel.EndPrompt();
+    }
+
+    [Fact]
+    public async Task Disposing_an_acp_session_handle_closes_the_remote_session()
+    {
+        Directory.CreateDirectory(directory);
+        var ct = TestContext.Current.CancellationToken;
+        await using var agent = new FakeAcpAgent();
+        agent.PromptHandler = async prompt =>
+        {
+            await prompt.ChunkAsync("done");
+            await prompt.FinishAsync();
+        };
+        var (acpHost, channel) = CreateSession(store: null, "acp-close-" + Guid.NewGuid().ToString("N"), agent, directory);
+        await using var _host = acpHost;
+        await channel.StartPromptAsync(new ModelSettings("gemini-4-neon", ProviderId: "acp-test"), "hello", ct);
+        var segment = await channel.NextSegmentAsync(ct);
+        Assert.Contains(segment.Content.OfType<TextBlock>(), static block => block.Text == "done");
+        channel.EndPrompt();
+        await channel.DisposeAsync();
+
+        Assert.Contains(agent.Received, static message => message.Method == "session/close");
     }
 
     [Fact]

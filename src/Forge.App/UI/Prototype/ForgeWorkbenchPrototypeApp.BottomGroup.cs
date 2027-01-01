@@ -151,6 +151,23 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private bool IsBottomTabFloating(WorkbenchTab tab) => _floatingBottomTabIds.Contains(tab.Id);
 
+    private bool IsSubAgentDisplayed(ForgeLiveSubAgent sub)
+    {
+        if (_floatingBottomTabIds.Contains(sub.BottomTabId))
+        {
+            return true;
+        }
+
+        if (!_showBottomDock || _bottomDockMinimized)
+        {
+            return false;
+        }
+
+        return _activeBottomTabIndex >= 0
+            && _activeBottomTabIndex < _bottomTabs.Count
+            && string.Equals(_bottomTabs[_activeBottomTabIndex].Id, sub.BottomTabId, StringComparison.Ordinal);
+    }
+
     private bool HasDockedBottomTab()
     {
         for (var i = 0; i < _bottomTabs.Count; i++)
@@ -315,11 +332,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         _bottomTabs.RemoveAt(index);
         if (removed.Kind == WorkbenchTabKind.Conversation &&
-            FindBottomSubAgent(removed.Id) is { IsReadOnly: true, IsInFlight: false } closedSub)
+            FindBottomSubAgent(removed.Id) is { IsInFlight: false } closedSub)
         {
-            // A closed read-only history tab drops its replayed transcript; reopening replays it again. Bumping the
-            // generation discards an in-flight load that belongs to the closed tab instead of filling it behind the
+            // A closed finished tab drops its transcript (reopening replays it from the store; its row keeps the
+            // identity, status and source-session metadata the roster needs). Live children finish with IsReadOnly still
+            // false, so gating this on IsReadOnly used to keep every finished child's whole transcript forever. Bumping
+            // the generation discards an in-flight load that belongs to the closed tab instead of filling it behind the
             // scenes.
+            TrimSubAgentItemsForCache(closedSub);
             closedSub.HistoryGeneration++;
             closedSub.HistoryLoading = false;
             closedSub.HistoryLoaded = false;
@@ -1177,6 +1197,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
     }
 
+    private const int MaxRetainedFinishedBackgroundJobs = 20;
+
+    private const int MaxRetainedBackgroundJobOutputChars = 256 * 1024;
+
     private void TrimRetainedLiveBackgroundJobs(List<ForgeBackgroundJobItem> jobs)
     {
         var finishedCount = 0;
@@ -1188,23 +1212,155 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             }
         }
 
-        for (var i = 0; i < jobs.Count && finishedCount > 20;)
+        var protectedJobs = SelectedBackgroundJobs();
+        for (var i = 0; i < jobs.Count && finishedCount > MaxRetainedFinishedBackgroundJobs;)
         {
-            if (!jobs[i].IsFinished)
+            if (!jobs[i].IsFinished || protectedJobs.Contains(jobs[i]))
             {
                 i++;
                 continue;
             }
 
-            if (ReferenceEquals(jobs, _liveBackgroundJobs) &&
-                string.Equals(jobs[i].JobId, _selectedBackgroundJobId, StringComparison.Ordinal))
-            {
-                _selectedBackgroundJobId = null;
-            }
-
+            // A row still referenced by a transcript strip keeps the object, so drop its output before removing it.
+            jobs[i].Body = null;
+            jobs[i].Tail = null;
             jobs.RemoveAt(i);
             finishedCount--;
         }
+    }
+
+    /// <summary>Every session's selected background job is still on screen in that session's jobs panel and must keep its output.</summary>
+    private HashSet<ForgeBackgroundJobItem> SelectedBackgroundJobs()
+    {
+        var selected = new HashSet<ForgeBackgroundJobItem>(ReferenceEqualityComparer.Instance);
+        var activeStored = false;
+        foreach (var (sessionId, list) in _liveBackgroundJobsBySession)
+        {
+            if (ReferenceEquals(list, _liveBackgroundJobs))
+            {
+                activeStored = true;
+            }
+
+            var selectedId = ReferenceEquals(list, _liveBackgroundJobs) && !string.IsNullOrEmpty(_selectedBackgroundJobId)
+                ? _selectedBackgroundJobId
+                : _selectedBackgroundJobBySession.TryGetValue(sessionId, out var saved) ? saved : null;
+            if (!string.IsNullOrEmpty(selectedId) && FindBackgroundJob(list, selectedId) is { } job)
+            {
+                selected.Add(job);
+            }
+        }
+
+        if (!activeStored && !string.IsNullOrEmpty(_selectedBackgroundJobId)
+            && FindBackgroundJob(_liveBackgroundJobs, _selectedBackgroundJobId) is { } activeJob)
+        {
+            selected.Add(activeJob);
+        }
+
+        return selected;
+    }
+
+    private static int BackgroundJobOutputChars(ForgeBackgroundJobItem job) =>
+        (job.Body?.Length ?? 0) + (job.Tail?.Length ?? 0);
+
+    /// <summary>
+    /// Bounds all retained background-job output across sessions, not just row metadata: the newest/selected bodies stay,
+    /// while older finished bodies and then unpinned live tails are released first.
+    /// </summary>
+    private void TrimRetainedLiveBackgroundJobOutput()
+    {
+        var total = 0;
+        var activeStored = false;
+        foreach (var list in _liveBackgroundJobsBySession.Values)
+        {
+            if (ReferenceEquals(list, _liveBackgroundJobs))
+            {
+                activeStored = true;
+            }
+
+            for (var i = 0; i < list.Count; i++)
+            {
+                total += BackgroundJobOutputChars(list[i]);
+            }
+        }
+
+        if (!activeStored)
+        {
+            for (var i = 0; i < _liveBackgroundJobs.Count; i++)
+            {
+                total += BackgroundJobOutputChars(_liveBackgroundJobs[i]);
+            }
+        }
+
+        if (total <= MaxRetainedBackgroundJobOutputChars)
+        {
+            return;
+        }
+
+        var protectedJobs = SelectedBackgroundJobs();
+        while (total > MaxRetainedBackgroundJobOutputChars)
+        {
+            var victim = FindOldestBackgroundJobOutput(protectedJobs, finishedOnly: true, activeStored);
+            if (victim is null)
+            {
+                victim = FindOldestBackgroundJobOutput(protectedJobs, finishedOnly: false, activeStored);
+            }
+
+            if (victim is null)
+            {
+                break;
+            }
+
+            total -= BackgroundJobOutputChars(victim);
+            victim.Body = null;
+            victim.Tail = null;
+        }
+    }
+
+    private ForgeBackgroundJobItem? FindOldestBackgroundJobOutput(
+        HashSet<ForgeBackgroundJobItem> protectedJobs,
+        bool finishedOnly,
+        bool activeStored)
+    {
+        ForgeBackgroundJobItem? oldest = null;
+        foreach (var list in _liveBackgroundJobsBySession.Values)
+        {
+            oldest = InspectBackgroundJobOutput(list, protectedJobs, finishedOnly, oldest);
+        }
+
+        if (!activeStored)
+        {
+            oldest = InspectBackgroundJobOutput(_liveBackgroundJobs, protectedJobs, finishedOnly, oldest);
+        }
+
+        return oldest;
+    }
+
+    private static ForgeBackgroundJobItem? InspectBackgroundJobOutput(
+        List<ForgeBackgroundJobItem> list,
+        HashSet<ForgeBackgroundJobItem> protectedJobs,
+        bool finishedOnly,
+        ForgeBackgroundJobItem? oldest)
+    {
+        for (var i = 0; i < list.Count; i++)
+        {
+            var job = list[i];
+            if (protectedJobs.Contains(job) || BackgroundJobOutputChars(job) == 0)
+            {
+                continue;
+            }
+
+            if (finishedOnly ? !job.IsFinished : job.IsFinished)
+            {
+                continue;
+            }
+
+            if (oldest is null || job.Sequence < oldest.Sequence)
+            {
+                oldest = job;
+            }
+        }
+
+        return oldest;
     }
 
     /// <summary>Re-orders a changed job list, caps its finished rows and re-syncs the panel when it is the list on screen.</summary>
@@ -1212,6 +1368,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     {
         OrderLiveBackgroundJobs(jobs);
         TrimRetainedLiveBackgroundJobs(jobs);
+        TrimRetainedLiveBackgroundJobOutput();
         JobsChanged(jobs, notifyUi);
     }
 
@@ -1273,6 +1430,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         job.Tail = progress.Tail;
+        TrimRetainedLiveBackgroundJobOutput();
         JobsChanged(jobs);
         return job;
     }
@@ -1361,6 +1519,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return;
         }
 
+        TrimRetainedLiveBackgroundJobOutput();
         JobsChanged(_liveBackgroundJobs);
     }
 

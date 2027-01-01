@@ -21,14 +21,16 @@ brief under `.forge/context/review-<n>/` for the user to review and post.
 - **Read before judging, judge before writing.** No finding is written before the code it is about has been read in its
   context - the caller, the test, the spec rule it implements.
 - **Every finding needs a failure scenario**: the input or state that triggers it and the wrong result that follows. A
-  finding you cannot trigger is a preference; leave it out.
+  finding you cannot trigger is a preference; leave it out, except a clear violation of an explicit mandatory rule:
+  quote the rule and the offending line, with no runtime failure scenario required.
 - **Label the evidence.** Each claim in the brief carries how it was established: `read` (the code says so), `run` (a
   command was executed and its output is quoted), `test` (a test covers or fails on it), `browser` (observed in a running
   app). An unlabelled claim is a guess and does not belong in a review.
 - **Never claim a check you did not make.** "The tests pass" without a run, "this is covered" without the test, "the
   screenshot shows" without a screenshot - none of them survive a reviewer asking to see it.
 - **The change's own words are a claim, not a fact.** The description and the commit messages say what the author
-  intended; the diff says what they did, and the review is about the difference.
+  intended; the diff says what they did, and the review is about the difference. Intent can explain a deliberate
+  behavior change; it never excuses a security bug, crash, data corruption, or broken caller.
 
 ## 1. Intake
 
@@ -84,8 +86,9 @@ you which findings are wrong.
 Take every candidate finding and try to kill it. For each one: what would the author say, and is that answer already
 in the code? Is the behavior intentional and tested? Is the guard somewhere else?
 
-Drop what you cannot defend. A review that reports ten findings of which three are wrong teaches the author to discount
-all ten.
+Drop only when the code or a run disproves the finding (already guarded, impossible, or caught by the
+compiler/analyzer/linter); a rare but reachable trigger is still a defect. A review that reports ten findings of which
+three are wrong teaches the author to discount all ten.
 
 ## 6. Assess
 
@@ -108,8 +111,9 @@ Write the review under `.forge/context/review-<n>/`, one file per part:
 - `verdict.md` - the verdict and the one or two sentences that justify it.
 
 Severity means what it says. **Blocking** is a defect that must not ship. **Major** is one worth fixing before this
-work ends. **Minor** is a small improvement. **Note** is a remark. A review where everything is blocking is a review
-that has not decided anything.
+work ends. **Minor** is a small improvement. **Note** is a remark. A real defect someone can hit is at least Major
+however rare its trigger; Minor is an improvement, never a defect judged tolerable. A review where everything is
+blocking is a review that has not decided anything.
 
 ## 8. Hand off (user posts)
 
@@ -122,7 +126,7 @@ Posting is the user's decision, not the review's: a review delivered as the brie
 ## Never
 
 - Never approve a change you have not read whole.
-- Never report a finding you cannot trigger.
+- Never report a finding you cannot trigger, except an explicit mandatory rule violation quoted with the offending line.
 - Never try to write to the pull request - no comment, no review, no label, no merge: no tool here does it and `shell`
   refuses. Present the brief; the user posts it.
 - Never soften a blocking finding to keep the tone pleasant, and never inflate a minor one to look thorough.

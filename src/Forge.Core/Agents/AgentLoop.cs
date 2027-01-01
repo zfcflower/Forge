@@ -5,6 +5,7 @@ using Forge.Abstractions;
 using Forge.Logging;
 using Forge.Core.Prompts;
 using Forge.Core.Providers;
+using Forge.Core.Storage;
 
 namespace Forge.Core.Agents;
 
@@ -109,7 +110,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
     /// <summary>The semaphore is disposed (or a dispose call owns the handover); no ask touches it again.</summary>
     private const int ApprovalClosed = 2;
 
-    private readonly AgentSlotPool slots = new(services.Options.MaxParallelSubAgents);
+    private readonly AgentSlotPool slots = new(services.Options.MaxParallelSubAgents, services.Options.SharedAgentSlots?.Pool);
     private readonly ToolCallCancellations toolCalls = new();
 
     /// <summary>
@@ -360,6 +361,11 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                 var request = providerOwned
                     ? BuildProviderOwnedRequest(instance)
                     : BuildRequest(instance, registry.Definitions, out cacheProbe);
+                if (!ProviderMediaHandling.IsMaterializing(provider) && services.Store is IMediaStore mediaStore)
+                {
+                    request = ProviderRequestShaper.MaterializeRequest(request, ct);
+                }
+
                 requestToolTokens = providerOwned ? null : CompactionTokens.EstimateTools(registry.Definitions);
                 requestStartedMs = services.Options.CacheTtlClock.GetUtcNow().ToUnixTimeMilliseconds();
                 instance.BeginText();
@@ -910,7 +916,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
     /// The request of a provider-owned turn: no Forge system prompt on root (the ACP agent owns its own loop and prompt),
     /// while a spawned sub-agent carries its role prompt so its fresh ACP session knows its role instructions.
     /// </summary>
-    private static ChatRequest BuildProviderOwnedRequest(AgentInstance instance)
+    private ChatRequest BuildProviderOwnedRequest(AgentInstance instance)
     {
         var model = instance.Definition.Model;
         var systemPrompt = instance.Depth > 0 ? instance.Definition.Prompt : string.Empty;
@@ -918,7 +924,10 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             systemPrompt,
             [],
             SessionProjection.ToMessages(instance.SnapshotHistory(), model),
-            model);
+            model)
+        {
+            MediaStore = services.Store as IMediaStore,
+        };
     }
 
     /// <summary>
@@ -991,6 +1000,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             SessionId = instance.SessionId,
             IncludeToolImages = SendsToolImages(model),
             NativeSystemUpdates = services.Options.NativeSystemUpdates?.Invoke(model) == true,
+            MediaStore = services.Store as IMediaStore,
         };
         probe = promptCacheProbe.ObserveIfEnabled(instance.SessionId, request);
         return request;
@@ -2538,6 +2548,11 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         var prefixTokens = usage is not null && message.Role == MessageRole.Assistant
             ? CompactionTokens.Count(instance.Prompt.StablePrefix)
             : (int?)null;
+        if (services.Store is IMediaStore mediaStore)
+        {
+            message = await MessageMedia.ExternalizeAsync(mediaStore, message, ct).ConfigureAwait(false);
+        }
+
         var seq = services.Store is null
             ? 0
             : await services.Store.AppendAsync(instance.SessionId, message, usage, ct, modelKey).ConfigureAwait(false);

@@ -245,6 +245,9 @@ public sealed partial class SubAgentScheduler : ISubAgentControl
     internal Func<AgentInstance, ChatMessage, IAgentEventSink, CancellationToken, Task<AgentRunResult>> Runner { get; set; } =
         static (_, _, _, _) => Task.FromException<AgentRunResult>(new InvalidOperationException("No sub-agent runner is configured."));
 
+    /// <summary>Called when an idle child is dropped from the in-memory roster so host-scoped state held for its session can go too.</summary>
+    internal Action<AgentInstance>? InstanceEvicted { get; set; }
+
     /// <summary>
     /// Runs one round whose input was already appended to the session store: the app's loop adds it to history without
     /// storing it a second time. Null for a scheduler without the app loop (tests, benches), which uses <see cref="Runner"/>.
@@ -1817,7 +1820,17 @@ public sealed partial class SubAgentScheduler : ISubAgentControl
                         var keepOthers = Math.Max(0, options.SubAgentIdleLimit - (reusable ? 1 : 0));
                         lock (gate)
                         {
-                            EvictIdleOverLimitLocked(keepOthers, finishedAt, includeNotReusable: false);
+                            EvictIdleOverLimitLocked(keepOthers, finishedAt, includeNotReusable: true);
+                        }
+                    }
+                    else
+                    {
+                        // No store to rebuild from: reusable idle histories still live their reuse window, while a
+                        // reuse:false child is dropped by the next eviction pass or expiry. The just-finished instance
+                        // stays until its caller has read its result.
+                        lock (gate)
+                        {
+                            EvictIdleOverLimitLocked(int.MaxValue, finishedAt, includeNotReusable: true);
                         }
                     }
                 }
@@ -1839,7 +1852,6 @@ public sealed partial class SubAgentScheduler : ISubAgentControl
         foreach (var (id, instance) in instances)
         {
             if (instance.IsAcquired
-                || notReusable.Contains(id)
                 || !lastFinishedAt.TryGetValue(id, out var finishedAt)
                 || now - finishedAt <= options.SubAgentReuseWindow)
             {
@@ -1862,6 +1874,7 @@ public sealed partial class SubAgentScheduler : ISubAgentControl
             lastFinishedAt.Remove(instance.Id);
             lastTask.Remove(instance.Id);
             notReusable.Remove(instance.Id);
+            InstanceEvicted?.Invoke(instance);
         }
     }
 
@@ -2078,6 +2091,7 @@ public sealed partial class SubAgentScheduler : ISubAgentControl
             notReusable.Remove(id);
             finished[id] = instance.OwningSession;
             finished[instance.SessionId] = instance.OwningSession;
+            InstanceEvicted?.Invoke(instance);
         }
 
         return dropped.Count;

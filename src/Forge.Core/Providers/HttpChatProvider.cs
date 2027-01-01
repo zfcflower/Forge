@@ -11,7 +11,7 @@ using Forge.Logging;
 namespace Forge.Core.Providers;
 
 /// <summary>HTTP + SSE plumbing shared by the built-in streaming providers.</summary>
-public abstract class HttpChatProvider : IChatProvider
+public abstract class HttpChatProvider : IChatProvider, IMediaMaterializingChatProvider
 {
     private const int MaxErrorBodyLength = 4096;
     private static readonly TimeSpan MaxErrorBodyTimeout = TimeSpan.FromSeconds(15);
@@ -109,6 +109,85 @@ public abstract class HttpChatProvider : IChatProvider
     protected abstract IAsyncEnumerable<ChatStreamEvent> ParseAsync(SseReader reader, CancellationToken ct);
 
     /// <summary>
+    /// Builds, encodes and sends one request, retrying a degraded shape when the provider refused part of it. Runs with
+    /// its own non-iterator frame so the serialized request buffers and the request message are released before the
+    /// caller starts streaming the SSE response instead of staying pinned in the async iterator state machine.
+    /// </summary>
+    private async Task<(HttpResponseMessage Response, int Degrades)> SendWithDegradeAsync(ChatRequest request, CancellationToken ct)
+    {
+        // Validate the bounded external media references here, after the request has been shaped. The body writer streams
+        // the stored bytes straight into the wire format, so no per-request copy of the base64 payload is retained.
+        request = ProviderRequestShaper.PrepareProviderMediaRequest(request, ct);
+        var body = BuildBody(request);
+        var degrades = 0;
+        try
+        {
+            for (var attemptNumber = 1; ; attemptNumber++)
+            {
+                ChunkedBuffer encodedBody;
+                bool gzip;
+                try
+                {
+                    (encodedBody, gzip) = await EncodeBodyAsync(body, ct).ConfigureAwait(false);
+                }
+                catch
+                {
+                    body.Dispose();
+                    throw;
+                }
+
+                try
+                {
+                    using var message = CreateRequest(encodedBody, request, gzip: gzip);
+#if DEBUG
+                    // Debug builds always keep this attempt's bytes. Nothing of this survives into Release: the
+                    // type and every call below are compiled out, so a shipped binary has no capture call to skip.
+                    using var wire = WireDump.Start(message, body, Config.Id, degrades + 1, degrades > 0);
+#endif
+                    try
+                    {
+                        var response = await SendAsync(message, ct).ConfigureAwait(false);
+#if DEBUG
+                        wire?.Response(response);
+#endif
+                        return (response, degrades);
+                    }
+                    catch (ProviderException failure) when (degrades < MaxDegrades && CanDegrade(failure))
+                    {
+                        // The server refused part of the shape rather than the request: drop it and send once more, then remember for the
+                        // rest of the process that this provider does not accept it.
+#if DEBUG
+                        wire?.Failed(failure);
+#endif
+                        degrades++;
+                        Degrade();
+                        body.Dispose();
+                        body = BuildBody(request);
+                    }
+#if DEBUG
+                    catch (Exception exception)
+                    {
+                        wire?.Failed(exception);
+                        throw;
+                    }
+#endif
+                }
+                finally
+                {
+                    if (!ReferenceEquals(encodedBody, body))
+                    {
+                        encodedBody.Dispose();
+                    }
+                }
+            }
+        }
+        finally
+        {
+            body.Dispose();
+        }
+    }
+
+    /// <summary>
     /// The account usage windows this response reported, if its protocol has such a meter. Read once per response, before the
     /// body, and attached to the turn's <see cref="MessageCompleted"/> and — when the request was rejected — to the
     /// <see cref="ProviderException"/>. The base reads the generic <c>x-ratelimit-*</c> family (OpenAI and most compatible
@@ -153,49 +232,7 @@ public abstract class HttpChatProvider : IChatProvider
         ArgumentNullException.ThrowIfNull(request);
         ct.ThrowIfCancellationRequested();
 
-        var body = BuildBody(request);
-        var degrades = 0;
-        HttpResponseMessage response;
-        for (var attemptNumber = 1; ; attemptNumber++)
-        {
-            var encoded = await EncodeBodyAsync(body, ct).ConfigureAwait(false);
-            using var message = CreateRequest(encoded.Body, request, gzip: encoded.Gzip);
-#if DEBUG
-            // Debug builds always keep this attempt's bytes. Nothing of this survives into Release: the
-            // type and every call below are compiled out, so a shipped binary has no capture call to skip.
-            using var wire = WireDump.Start(message, body, Config.Id, degrades + 1, degrades > 0);
-#endif
-            try
-            {
-                response = await SendAsync(message, ct).ConfigureAwait(false);
-#if DEBUG
-                wire?.Response(response);
-#endif
-                break;
-            }
-            catch (ProviderException failure) when (degrades < MaxDegrades && CanDegrade(failure))
-            {
-                // The server refused part of the shape rather than the request: drop it and send once more, then remember for the
-                // rest of the process that this provider does not accept it.
-#if DEBUG
-                wire?.Failed(failure);
-#endif
-                degrades++;
-                Degrade();
-                body = BuildBody(request);
-            }
-#if DEBUG
-            catch (Exception exception)
-            {
-                wire?.Failed(exception);
-                throw;
-            }
-#endif
-        }
-
-        // Release the serialized request buffer before streaming SSE: large multimodal payloads otherwise stay pinned
-        // in the async iterator state machine for the entire duration of the response.
-        body = null!;
+        var (response, degrades) = await SendWithDegradeAsync(request, ct).ConfigureAwait(false);
 
         using var lease = response;
         var rateLimit = ReadRateLimit(response);
@@ -389,7 +426,19 @@ public abstract class HttpChatProvider : IChatProvider
         ChunkedBuffer body, ChatRequest request, Uri? uri, CancellationToken ct)
     {
         var encoded = await EncodeBodyAsync(body, ct).ConfigureAwait(false);
-        return CreateRequest(encoded.Body, request, uri, encoded.Gzip);
+        try
+        {
+            return CreateRequest(encoded.Body, request, uri, encoded.Gzip);
+        }
+        catch
+        {
+            if (!ReferenceEquals(encoded.Body, body))
+            {
+                encoded.Body.Dispose();
+            }
+
+            throw;
+        }
     }
 
     /// <summary>

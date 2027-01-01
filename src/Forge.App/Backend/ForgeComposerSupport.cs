@@ -854,7 +854,7 @@ internal sealed record ForgePromptLayerRow(
     public string RowElementId => _rowElementId ??= "resource_prompt_layer_" + Key;
 }
 
-internal sealed record ForgeRegisteredTool(string Group, ITool Tool, bool InScripts);
+internal sealed record ForgeRegisteredTool(string Group, string Name, int Chars, int Tokens, bool InScripts);
 
 internal sealed record ForgeResourceInspectorSnapshot(
     IReadOnlyList<ForgeMcpServerRow> McpServers,
@@ -920,22 +920,14 @@ internal static class ForgeResourceSnapshotBuilder
                 continue;
             }
 
-            var def = reg.Tool.Definition;
-            var name = def.Name ?? string.Empty;
             if (!byGroup.TryGetValue(reg.Group, out var list))
             {
                 list = [];
                 byGroup[reg.Group] = list;
             }
 
-            var chars = reg.InScripts
-                ? 0
-                : (def.Name?.Length ?? 0) + (def.Description?.Length ?? 0) + (def.InputSchemaJson?.Length ?? 0);
-            var tokens = reg.InScripts
-                ? 0
-                : ApproximateTokenCounter.Count(def.Name, def.Description, def.InputSchemaJson);
-            var calls = toolCallCounts.TryGetValue(name, out var c) ? c : 0;
-            list.Add(new ForgeToolItemRow(name, calls, chars, tokens, reg.InScripts));
+            var calls = toolCallCounts.TryGetValue(reg.Name, out var c) ? c : 0;
+            list.Add(new ForgeToolItemRow(reg.Name, calls, reg.Chars, reg.Tokens, reg.InScripts));
         }
 
         var groupKeys = new List<string>(byGroup.Keys);
@@ -1101,6 +1093,137 @@ internal static class ForgeResourceSnapshotBuilder
             PromptsStale: promptsStale,
             HasMcpFailure: hasMcpFailure,
             HasHost: true);
+    }
+
+    /// <summary>
+    /// Re-projects a cached host snapshot for the live call counts and MCP/prompt state. Tool definitions, grouping,
+    /// sizes and prompt layers are already fixed per host surface, so a refresh only copies tool rows whose call count
+    /// changed.
+    /// </summary>
+    public static ForgeResourceInspectorSnapshot Update(
+        ForgeResourceInspectorSnapshot cached,
+        IReadOnlyDictionary<string, int> toolCallCounts,
+        IReadOnlyList<ForgeMcpServerRow> mcpServers,
+        bool promptsStale,
+        bool hasMcpFailure)
+    {
+        var mcpUnchanged = McpRowsEqual(cached.McpServers, mcpServers);
+        if (!cached.HasHost)
+        {
+            if (mcpUnchanged && cached.PromptsStale == promptsStale && cached.HasMcpFailure == hasMcpFailure)
+            {
+                return cached;
+            }
+
+            return cached with
+            {
+                McpServers = mcpServers,
+                PromptsStale = promptsStale,
+                HasMcpFailure = hasMcpFailure,
+            };
+        }
+
+        List<ForgeToolCategoryRow>? toolCategories = null;
+        var totalCalls = 0;
+        for (var g = 0; g < cached.ToolCategories.Count; g++)
+        {
+            var cat = cached.ToolCategories[g];
+            List<ForgeToolItemRow>? tools = null;
+            var catCalls = 0;
+            for (var i = 0; i < cat.Tools.Count; i++)
+            {
+                var tool = cat.Tools[i];
+                var calls = toolCallCounts.TryGetValue(tool.Name, out var count) ? count : 0;
+                catCalls += calls;
+                if (calls == tool.Calls)
+                {
+                    tools?.Add(tool);
+                    continue;
+                }
+
+                if (tools is null)
+                {
+                    tools = new List<ForgeToolItemRow>(cat.Tools.Count);
+                    for (var previous = 0; previous < i; previous++)
+                    {
+                        tools.Add(cat.Tools[previous]);
+                    }
+                }
+
+                tools.Add(tool with { Calls = calls });
+            }
+
+            totalCalls += catCalls;
+            if (tools is null)
+            {
+                toolCategories?.Add(cat);
+                continue;
+            }
+
+            if (toolCategories is null)
+            {
+                toolCategories = new List<ForgeToolCategoryRow>(cached.ToolCategories.Count);
+                for (var previous = 0; previous < g; previous++)
+                {
+                    toolCategories.Add(cached.ToolCategories[previous]);
+                }
+            }
+
+            toolCategories.Add(cat with { Calls = catCalls, Tools = tools });
+        }
+
+        if (toolCategories is null
+            && mcpUnchanged
+            && cached.PromptsStale == promptsStale
+            && cached.HasMcpFailure == hasMcpFailure)
+        {
+            return cached;
+        }
+
+        return cached with
+        {
+            McpServers = mcpUnchanged ? cached.McpServers : mcpServers,
+            ToolCategories = toolCategories ?? cached.ToolCategories,
+            TotalToolCalls = totalCalls,
+            PromptsStale = promptsStale,
+            HasMcpFailure = hasMcpFailure,
+        };
+    }
+
+    private static bool McpRowsEqual(IReadOnlyList<ForgeMcpServerRow> left, IReadOnlyList<ForgeMcpServerRow> right)
+    {
+        if (ReferenceEquals(left, right))
+        {
+            return true;
+        }
+
+        if (left.Count != right.Count)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < left.Count; index++)
+        {
+            var a = left[index];
+            var b = right[index];
+            if (!string.Equals(a.Name, b.Name, StringComparison.Ordinal)
+                || !string.Equals(a.StatusText, b.StatusText, StringComparison.Ordinal)
+                || a.IsFailed != b.IsFailed
+                || a.IsRunning != b.IsRunning
+                || a.CanToggle != b.CanToggle
+                || !string.Equals(a.ToggleText, b.ToggleText, StringComparison.Ordinal)
+                || !string.Equals(a.ToggleTooltip, b.ToggleTooltip, StringComparison.Ordinal)
+                || a.CanSignIn != b.CanSignIn
+                || !string.Equals(a.SignInText, b.SignInText, StringComparison.Ordinal)
+                || a.ToolCount != b.ToolCount
+                || a.Chars != b.Chars
+                || a.Tokens != b.Tokens)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static string ToolGroupDisplayName(string group) => group switch

@@ -1,4 +1,6 @@
 using Forge.Abstractions;
+using Forge.Core.Storage;
+using Forge.Logging;
 
 namespace Forge.Core.Agents;
 
@@ -111,9 +113,31 @@ internal static class SessionHistory
         var from = latest is { } last ? last.Seq + 1 : 1;
         await foreach (var stored in store.ReadAsync(sessionId, from, null, ct).ConfigureAwait(false))
         {
+            var message = stored.Message;
+            if (store is IMediaStore mediaStore)
+            {
+                var lightweight = await MessageMedia.ExternalizeAsync(mediaStore, message, ct).ConfigureAwait(false);
+                if (!ReferenceEquals(lightweight, message))
+                {
+                    message = lightweight;
+                    if (store is IMessageContentRewriter rewriter)
+                    {
+                        try
+                        {
+                            // Rewrite the legacy inline row so its base64 is not decoded again on the next load.
+                            await rewriter.RewriteMessageContentAsync(sessionId, stored.Seq, lightweight, ct).ConfigureAwait(false);
+                        }
+                        catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
+                        {
+                            ForgeLog.Warn("media", $"legacy inline media of message {stored.Seq} in session {sessionId} was externalized in memory but its row could not be rewritten: {exception.Message}");
+                        }
+                    }
+                }
+            }
+
             entries.Add(new CompactionEntry(
                 stored.Seq,
-                stored.Message,
+                message,
                 stored.Usage,
                 stored.At,
                 ModelKey: stored.ModelKey,

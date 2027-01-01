@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using Microsoft.Data.Sqlite;
 
 namespace Forge.Core.Storage;
@@ -483,6 +484,113 @@ internal static partial class StorageSchema
             ) WITHOUT ROWID;
             """;
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Creates the message-to-media reference table when the file does not have it yet and fills it from any messages
+    /// already carrying external media ids. The table is a side table outside the schema ladder, like the other owner
+    /// tables: once created it is maintained transactionally with messages and never rebuilt.
+    /// </summary>
+    public static async Task EnsureMessageMediaRefsAsync(SqliteConnection connection, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        using var transaction = connection.BeginTransaction(deferred: false);
+        long existed;
+        await using (var probe = connection.CreateCommand())
+        {
+            probe.Transaction = transaction;
+            probe.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'message_media_refs'";
+            existed = Convert.ToInt64(await probe.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
+        }
+
+        await using (var create = connection.CreateCommand())
+        {
+            create.Transaction = transaction;
+            create.CommandText = """
+                CREATE TABLE IF NOT EXISTS message_media_refs (
+                    session_id TEXT NOT NULL,
+                    seq        INTEGER NOT NULL,
+                    media_id   TEXT NOT NULL,
+                    PRIMARY KEY (session_id, seq, media_id)
+                ) WITHOUT ROWID;
+                CREATE INDEX IF NOT EXISTS ix_message_media_refs_media ON message_media_refs (media_id);
+                """;
+            await create.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        if (existed > 0)
+        {
+            await transaction.CommitAsync(ct).ConfigureAwait(false);
+            return;
+        }
+
+        var backfill = new List<(string SessionId, long Seq, HashSet<string> Ids)>();
+        await using (var select = connection.CreateCommand())
+        {
+            select.Transaction = transaction;
+            select.CommandText = """
+                SELECT session_id, seq, content_json FROM messages
+                WHERE content_json IS NOT NULL AND instr(content_json, '"media_id"') > 0
+                """;
+            await using var reader = await select.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                var ids = new HashSet<string>(StringComparer.Ordinal);
+                CollectMediaIds(reader.GetFieldValue<byte[]>(2), ids);
+                if (ids.Count > 0)
+                {
+                    backfill.Add((reader.GetString(0), reader.GetInt64(1), ids));
+                }
+            }
+        }
+
+        foreach (var entry in backfill)
+        {
+            foreach (var id in entry.Ids)
+            {
+                await using var insert = connection.CreateCommand();
+                insert.Transaction = transaction;
+                insert.CommandText = "INSERT OR IGNORE INTO message_media_refs (session_id, seq, media_id) VALUES ($session, $seq, $media)";
+                insert.Parameters.AddWithValue("$session", entry.SessionId);
+                insert.Parameters.AddWithValue("$seq", entry.Seq);
+                insert.Parameters.AddWithValue("$media", id);
+                await insert.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+        }
+
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+    }
+
+    private static void CollectMediaIds(ReadOnlySpan<byte> content, HashSet<string> ids)
+    {
+        ReadOnlySpan<byte> marker = "\"media_id\":\""u8;
+        var offset = 0;
+        while (offset < content.Length)
+        {
+            var relative = content[offset..].IndexOf(marker);
+            if (relative < 0)
+            {
+                return;
+            }
+
+            offset += relative + marker.Length;
+            var end = content[offset..].IndexOf((byte)'"');
+            if (end < 0)
+            {
+                return;
+            }
+
+            if (end is > 0 and <= 64)
+            {
+                var id = Encoding.ASCII.GetString(content.Slice(offset, end));
+                if (id.All(static character => char.IsAsciiLetterOrDigit(character)))
+                {
+                    ids.Add(id);
+                }
+            }
+
+            offset += end + 1;
+        }
     }
 
     /// <summary>Adds a column an older build of an owner-created table did not have; a no-op once it is there.</summary>

@@ -16,7 +16,7 @@ namespace Forge.Core.Storage;
 /// The same file is the session catalog: project/worktree bindings, parent links, archive state and
 /// activity are columns of the <c>sessions</c> row, so there is no second place to keep in sync.
 /// </summary>
-public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog, ISessionLifecycleStore, ISessionHistoryStore, ISessionSearchStore, ISubAgentStateStore, IProviderSessionStore, IBackgroundJobStore, ISessionMessageOutbox, ISessionUsageStore, ISessionInboxStore, ISessionRevertStore, IRemoteDeviceStore, IMediaBlobStore, INotificationFeedStore, ITypedFormStore, IAsyncDisposable, IDisposable
+public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog, ISessionLifecycleStore, ISessionHistoryStore, ISessionSearchStore, ISubAgentStateStore, IProviderSessionStore, IBackgroundJobStore, ISessionMessageOutbox, ISessionUsageStore, ISessionInboxStore, ISessionRevertStore, IRemoteDeviceStore, IMediaBlobStore, IMediaStore, IMediaStreamStore, IMessageContentRewriter, INotificationFeedStore, ITypedFormStore, IAsyncDisposable, IDisposable
 {
     private const int WriterBatchLimit = 128;
     private const int WriterQueueCapacity = 4096;
@@ -45,6 +45,8 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
     private readonly string _connectionString;
     private readonly Channel<IWriteOp> _writes;
     private readonly ConcurrentDictionary<string, long> _lastSeq = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, PendingMediaUse> _pendingMedia = new(StringComparer.Ordinal);
+    private readonly Lock _mediaFileGate = new();
     private readonly Lazy<Task> _initialization;
 
     private Task? _writerLoop;
@@ -297,8 +299,9 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
     {
         StoragePaths.SafeSegment(sessionId, nameof(sessionId));
         ArgumentNullException.ThrowIfNull(message);
+        var stored = await MessageMedia.ExternalizeAsync(this, message, ct).ConfigureAwait(false);
         return await EnqueueAsync(
-            new AppendOp(sessionId, message, usage, DateTimeOffset.UtcNow, modelKey, ct),
+            new AppendOp(this, sessionId, stored, usage, DateTimeOffset.UtcNow, modelKey, ct),
             ct).ConfigureAwait(false);
     }
 
@@ -1042,6 +1045,8 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
             await StorageSchema.EnsureSessionMessageOutboxAsync(connection, CancellationToken.None).ConfigureAwait(false);
             await StorageSchema.EnsureToolCallCountsAsync(connection, CancellationToken.None).ConfigureAwait(false);
             await StorageSchema.EnsureRunClaimsAsync(connection, CancellationToken.None).ConfigureAwait(false);
+            await StorageSchema.EnsureMessageMediaRefsAsync(connection, CancellationToken.None).ConfigureAwait(false);
+            await SweepMediaFilesAsync(connection, CancellationToken.None).ConfigureAwait(false);
         }
 
         _writerLoop = Task.Run(RunWriterAsync, CancellationToken.None);
@@ -1215,17 +1220,18 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
         command.Transaction = transaction;
         command.CommandText = """
             INSERT INTO messages (session_id, seq, role, content_json, usage_json, model_key, injected_tokens, at, message_id)
-            VALUES ($id, $seq, $role, $content, $usage, $model, 0, $at, $messageId)
+            VALUES ($id, $seq, $role, CAST($content AS TEXT), $usage, $model, 0, $at, $messageId)
             """;
         command.Parameters.AddWithValue("$id", sessionId);
         command.Parameters.AddWithValue("$seq", seq);
         command.Parameters.AddWithValue("$messageId", "msg_" + Guid.NewGuid().ToString("N"));
         command.Parameters.AddWithValue("$role", MessageJson.RoleName(message.Role));
-        command.Parameters.AddWithValue("$content", MessageJson.Serialize(message));
+        command.Parameters.AddWithValue("$content", MessageJson.SerializeUtf8(message));
         command.Parameters.AddWithValue("$usage", (object?)MessageJson.SerializeUsage(usage) ?? DBNull.Value);
         command.Parameters.AddWithValue("$model", (object?)modelKey ?? DBNull.Value);
         command.Parameters.AddWithValue("$at", StorageDb.FormatTimestamp(at));
         await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+        await InsertMessageMediaRefsAsync(connection, transaction, sessionId, seq, message).ConfigureAwait(false);
     }
     private interface IWriteOp
     {
@@ -1276,17 +1282,20 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
                 return;
             }
 
-            if (_completion.TrySetResult(_result))
+            if (_completion.Task.IsCompleted)
             {
-                OnCommitted();
+                return;
             }
+
+            OnCommitted();
+            _completion.TrySetResult(_result);
         }
 
         public void Fail(Exception exception) => _completion.TrySetException(exception);
 
         protected abstract ValueTask<T> ExecuteAsync(SqliteConnection connection, SqliteTransaction transaction, SeqAllocator sequences);
 
-        /// <summary>Runs after the op's transaction committed and its result was published.</summary>
+        /// <summary>Runs after the op's transaction committed and before its result is published to awaiters.</summary>
         protected virtual void OnCommitted()
         {
         }
@@ -1362,6 +1371,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
     }
 
     private sealed class AppendOp(
+        SqliteSessionStore owner,
         string sessionId,
         ChatMessage message,
         TokenUsage? usage,
@@ -1391,6 +1401,8 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
             await touch.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
             return seq;
         }
+
+        protected override void OnCommitted() => owner.ReleasePendingMedia(message);
     }
 
     private sealed class SetModelOp(string sessionId, ModelSettings model, CancellationToken ct) : WriteOp<bool>(ct)

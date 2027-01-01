@@ -278,6 +278,52 @@ internal sealed partial class ForgeBackendService
         }
     }
 
+    /// <summary>
+    /// Releases the ACP handle of one sub-agent session the scheduler evicted or that can no longer be reused; handles of
+    /// reusable idle children stay alive so a later continuation keeps its ACP session context.
+    /// </summary>
+    private void ReleaseAcpSubAgentHandle(string childSessionId)
+    {
+        if (string.IsNullOrEmpty(childSessionId))
+        {
+            return;
+        }
+
+        var suffix = "\0" + childSessionId;
+        List<AcpSessionHandle>? stale = null;
+        lock (_acpGate)
+        {
+            List<string>? remove = null;
+            foreach (var pair in _acpSubAgentHandles)
+            {
+                if (pair.Key.EndsWith(suffix, StringComparison.Ordinal))
+                {
+                    (remove ??= []).Add(pair.Key);
+                    (stale ??= []).Add(pair.Value);
+                }
+            }
+
+            if (remove is not null)
+            {
+                foreach (var key in remove)
+                {
+                    _acpSubAgentHandles.Remove(key);
+                    _acpSubAgentOwners.Remove(key);
+                }
+            }
+        }
+
+        if (stale is null)
+        {
+            return;
+        }
+
+        foreach (var handle in stale)
+        {
+            handle.Shutdown();
+        }
+    }
+
     private void CollectMatchingSubAgents(
         string sessionId,
         string suffix,

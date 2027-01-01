@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
@@ -15,6 +16,181 @@ internal static class PdfPassword
     private const int MaxParseDepth = 64;
 
     private static readonly Regex NumberPattern = new(@"^[+-]?(\d+\.?\d*|\.\d+)$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Checks a base64-encoded PDF without materializing its decoded bytes (or the Latin-1 text of the whole file):
+    /// decode in bounded blocks only far enough to see whether the <c>/Encrypt</c> marker exists, and run the full
+    /// parser only for the encrypted file that actually needs it.
+    /// </summary>
+    public static bool NeedsPassword(string base64)
+    {
+        ArgumentNullException.ThrowIfNull(base64);
+        return ContainsEncryptMarker(base64) && NeedsPassword(DecodeBase64(base64));
+    }
+
+    /// <summary>
+    /// Checks a raw stored PDF stream: scans the bytes for the <c>/Encrypt</c> marker without decoding or copying the whole
+    /// file, and only reads the complete bytes when the marker is present and the security dictionary has to be parsed.
+    /// </summary>
+    public static bool NeedsPassword(Stream stream, long expectedBytes)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        ReadOnlySpan<byte> marker = "/Encrypt"u8;
+        var buffer = ArrayPool<byte>.Shared.Rent(16 * 1024);
+        try
+        {
+            var carry = 0;
+            var found = false;
+            while (true)
+            {
+                var read = stream.Read(buffer, carry, buffer.Length - carry);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                var total = carry + read;
+                if (buffer.AsSpan(0, total).IndexOf(marker) >= 0)
+                {
+                    found = true;
+                    break;
+                }
+
+                carry = Math.Min(marker.Length - 1, total);
+                Buffer.BlockCopy(buffer, total - carry, buffer, 0, carry);
+            }
+
+            if (!found)
+            {
+                return false;
+            }
+
+            if (expectedBytes <= 0 || expectedBytes > int.MaxValue || !stream.CanSeek)
+            {
+                return false;
+            }
+
+            stream.Position = 0;
+            var bytes = new byte[(int)expectedBytes];
+            var offset = 0;
+            while (offset < bytes.Length)
+            {
+                var read = stream.Read(bytes, offset, bytes.Length - offset);
+                if (read == 0)
+                {
+                    return false;
+                }
+
+                offset += read;
+            }
+
+            return stream.ReadByte() == -1 && NeedsPassword(bytes);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    private static bool ContainsEncryptMarker(string base64)
+    {
+        ReadOnlySpan<byte> marker = "/Encrypt"u8;
+        Span<char> chars = stackalloc char[4096];
+        Span<byte> decoded = stackalloc byte[3072];
+        Span<byte> combined = stackalloc byte[3079];
+        Span<byte> carry = stackalloc byte[8];
+        var charCount = 0;
+        var carryLength = 0;
+        foreach (var c in base64)
+        {
+            if (char.IsWhiteSpace(c))
+            {
+                continue;
+            }
+
+            chars[charCount++] = c;
+            if (charCount < chars.Length)
+            {
+                continue;
+            }
+
+            if (!Convert.TryFromBase64Chars(chars, decoded, out var byteCount))
+            {
+                // Keep the invalid-input contract of the full decode: malformed base64 still throws FormatException.
+                _ = DecodeBase64(base64);
+                return false;
+            }
+
+            if (SearchDecodedBlock(marker, decoded[..byteCount], carry, ref carryLength, combined))
+            {
+                return true;
+            }
+
+            charCount = 0;
+        }
+
+        if (charCount > 0)
+        {
+            if (!Convert.TryFromBase64Chars(chars[..charCount], decoded, out var byteCount))
+            {
+                _ = DecodeBase64(base64);
+                return false;
+            }
+
+            return SearchDecodedBlock(marker, decoded[..byteCount], carry, ref carryLength, combined);
+        }
+
+        return false;
+    }
+
+    private static bool SearchDecodedBlock(
+        ReadOnlySpan<byte> marker,
+        ReadOnlySpan<byte> block,
+        Span<byte> carry,
+        ref int carryLength,
+        Span<byte> combined)
+    {
+        carry[..carryLength].CopyTo(combined);
+        block.CopyTo(combined[carryLength..]);
+        var total = carryLength + block.Length;
+        if (combined[..total].IndexOf(marker) >= 0)
+        {
+            return true;
+        }
+
+        carryLength = Math.Min(marker.Length - 1, total);
+        combined.Slice(total - carryLength, carryLength).CopyTo(carry);
+        return false;
+    }
+
+    private static byte[] DecodeBase64(string value)
+    {
+        var hasWhitespace = false;
+        foreach (var c in value)
+        {
+            if (char.IsWhiteSpace(c))
+            {
+                hasWhitespace = true;
+                break;
+            }
+        }
+
+        if (!hasWhitespace)
+        {
+            return Convert.FromBase64String(value);
+        }
+
+        var builder = new StringBuilder(value.Length);
+        foreach (var c in value)
+        {
+            if (!char.IsWhiteSpace(c))
+            {
+                builder.Append(c);
+            }
+        }
+
+        return Convert.FromBase64String(builder.ToString());
+    }
 
     [SuppressMessage("Security", "CA5351:Do Not Use Broken Cryptographic Algorithms",
         Justification = "The PDF standard security handler's revision 2-4 empty-password check is defined with MD5.")]
