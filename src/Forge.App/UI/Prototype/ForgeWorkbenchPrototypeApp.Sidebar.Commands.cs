@@ -199,6 +199,44 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         RefreshSidebarProjectAndSessionLists([snapshot]);
     }
 
+    internal void SeedSidebarBranchActionsForTest()
+    {
+        var at = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
+        var project = new ProjectInfo("verify-branch-project", "Verify Branch Project", "verify-branch-root", ProjectKind.Repository, 0, at);
+        var snapshot = new ForgeProjectSnapshot(
+            project,
+            [],
+            [
+                new ForgeWorktreeSnapshot(project.RootPath, "main", IsMainCheckout: true, ForgeTreeRowMark.None, null, GitHeadKind.Branch, false, false, false),
+                new ForgeWorktreeSnapshot("verify-branch-linked", "forge/fork-a", IsMainCheckout: false, ForgeTreeRowMark.None, null, GitHeadKind.Branch, false, false, false),
+                new ForgeWorktreeSnapshot("verify-branch-detached", "forge/detached", IsMainCheckout: false, ForgeTreeRowMark.None, null, GitHeadKind.Detached, false, false, false),
+                new ForgeWorktreeSnapshot("verify-branch-missing", "forge/missing", IsMainCheckout: false, ForgeTreeRowMark.Missing, null, GitHeadKind.Branch, false, false, false),
+            ],
+            IsRepository: true,
+            NeedsRemote: false,
+            DefaultBranch: "main",
+            HasVsCode: false,
+            EmptySidebarSessionDirectories);
+        RefreshSidebarProjectAndSessionLists([snapshot]);
+    }
+
+    internal (bool ForkShown, bool ForkDisabled, string ForkTooltip, bool NewSessionDisabled, string NewSessionTooltip) SidebarBranchActionsForTest(string key)
+    {
+        if (FindSidebarNode(key) is not { } node)
+        {
+            return (false, false, string.Empty, false, string.Empty);
+        }
+
+        var actions = SidebarBranchActionState(node);
+        return (actions.ForkShown, actions.ForkDisabled, actions.ForkTooltip, actions.NewSessionDisabled, actions.NewSessionTooltip);
+    }
+
+    internal string SidebarDialogForTest => _sidebarDialog.ToString();
+
+    internal string SidebarDialogTitleForTest => _sidebarDialogTitle;
+
+    internal void DismissSidebarDialogForTest() => CloseSidebarDialogCore();
+
     internal double LeftSplitRatioForTest => _leftSplitRatio;
 
     private void RefreshSidebarFromModel() => RebuildSidebarRows();
@@ -206,7 +244,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private void ClearSidebarMenus()
     {
         _sidebarContextRowKey = null;
-        _sidebarPlusMenuRowKey = null;
         _sidebarContextBusyReason = null;
     }
 
@@ -565,29 +602,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private void DismissSidebarRowContextMenu() => _sidebarContextRowKey = null;
 
     [Command]
-    private void DismissSidebarPlusMenu() => _sidebarPlusMenuRowKey = null;
-
-    [Command]
-    private void SidebarPlusClicked(string key)
-    {
-        if (FindSidebarNode(key) is not { } node)
-        {
-            return;
-        }
-
-        _sidebarContextRowKey = null;
-        if (node.Kind == SidebarNodeKind.Worktree)
-        {
-            if (node.IsRepository || SidebarFirstGroupBlock(node) is not null)
-            {
-                _sidebarPlusMenuRowKey = _sidebarPlusMenuRowKey == key ? null : key;
-                return;
-            }
-        }
-
-        _sidebarPlusMenuRowKey = null;
-        RunSidebarAction(key, (int)SidebarAction.NewSession);
-    }
+    private void SidebarPlusClicked(string key) => RunSidebarAction(key, (int)SidebarAction.NewSession);
 
     [Command]
     private void ActivateSidebarRow(string key)
@@ -648,7 +663,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         _sidebarExpanded[node.Key] = !IsSidebarNodeExpanded(node);
-        _sidebarPlusMenuRowKey = null;
         RebuildSidebarRows();
     }
 

@@ -1056,7 +1056,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
     private void DismissAllContextMenus()
     {
         _sidebarContextRowKey = null;
-        _sidebarPlusMenuRowKey = null;
         _panelContextTarget = PanelContextTarget.None;
         _panelContextIndex = -1;
         _contextMenuTabIndex = -1;

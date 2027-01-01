@@ -48,6 +48,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         public string ToggleId { get; set; } = string.Empty;
         public string PairRemoteId { get; set; } = string.Empty;
         public string PlusId { get; set; } = string.Empty;
+        public string ForkId { get; set; } = string.Empty;
         public string? Tooltip { get; set; }
         public bool StartCollapsed { get; init; }
         public List<SidebarNode> Children { get; } = [];
@@ -1644,11 +1645,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             _sidebarContextRowKey = null;
         }
 
-        if (_sidebarPlusMenuRowKey is { } plusKey && !_sidebarNodesByKey.ContainsKey(plusKey))
-        {
-            _sidebarPlusMenuRowKey = null;
-        }
-
         if (_sidebarProjectSelectedKey is { } selectedProjectKey && !_sidebarNodesByKey.ContainsKey(selectedProjectKey))
         {
             _sidebarProjectSelectedKey = null;
@@ -1672,6 +1668,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             node.ToggleId = node.Key + "_toggle";
             node.PairRemoteId = "sidebar_pair_remote_" + node.Key;
             node.PlusId = "sidebar_plus_" + node.Key;
+            node.ForkId = "sidebar_fork_" + node.Key;
             var keyPath = node.Kind switch
             {
                 SidebarNodeKind.Project => node.RootPath,

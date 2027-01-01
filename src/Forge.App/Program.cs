@@ -638,6 +638,72 @@ internal static partial class Program
             }
             CheckState(host, "Project Home From Branch Row");
 
+            // Branch (worktree) rows carry two direct icon buttons on the right - parallel fork on the left, new session on
+            // the right - and no dropdown: clicking new session runs it without a flyout, clicking fork runs the fork.
+            app.SeedSidebarBranchActionsForTest();
+            host.Settle();
+            const string linkedBranch = "worktree:verify-branch-project|verify-branch-linked";
+            const string detachedBranch = "worktree:verify-branch-project|verify-branch-detached";
+            const string missingBranch = "worktree:verify-branch-project|verify-branch-missing";
+            var forkButton = app.BoundsOf("sidebar_fork_" + linkedBranch);
+            var newSessionButton = app.BoundsOf("sidebar_plus_" + linkedBranch);
+            var forkButtons = host.FindAll("并行分叉", Role.Button).Count;
+            var newButtons = host.FindAll("新建会话", Role.Button).Count;
+            var projectButtons = host.FindAll("新建工作区…", Role.Button).Count;
+            var disabledForkButton = app.BoundsOf("sidebar_fork_" + detachedBranch);
+            var missingForkButton = app.BoundsOf("sidebar_fork_" + missingBranch);
+            var missingNewButton = app.BoundsOf("sidebar_plus_" + missingBranch);
+            var linked = app.SidebarBranchActionsForTest(linkedBranch);
+            var detached = app.SidebarBranchActionsForTest(detachedBranch);
+            var missing = app.SidebarBranchActionsForTest(missingBranch);
+            var branchButtonsOk =
+                forkButtons == 2 && newButtons == 3 && projectButtons == 1 &&
+                forkButton.Width > 0f && newSessionButton.Width > 0f &&
+                forkButton.X + forkButton.Width <= newSessionButton.X + 0.5f &&
+                Math.Abs(forkButton.Y - newSessionButton.Y) < 1f &&
+                disabledForkButton.Width > 0f && missingForkButton.Width > 0f && missingNewButton.Width > 0f &&
+                linked is { ForkShown: true, ForkDisabled: false, ForkTooltip: "并行分叉", NewSessionDisabled: false, NewSessionTooltip: "新建会话" } &&
+                detached is { ForkShown: true, ForkDisabled: true, NewSessionDisabled: false } &&
+                detached.ForkTooltip.Contains("HEAD", StringComparison.Ordinal) &&
+                missing is { ForkShown: true, ForkDisabled: true, NewSessionDisabled: true } &&
+                missing.ForkTooltip.Length > 0 && missing.NewSessionTooltip.Length > 0;
+            sb.AppendLine(
+                $"[SidebarBranchActions] EnabledFork={forkButtons}, EnabledNew={newButtons}, ProjectButtons={projectButtons}, ForkX={forkButton.X:F1}, NewX={newSessionButton.X:F1}, DisabledForkW={disabledForkButton.Width:F1}, MissingW={missingForkButton.Width:F1}/{missingNewButton.Width:F1}, DetachedForkDisabled={detached.ForkDisabled}, Missing={missing.NewSessionDisabled}/{missing.ForkDisabled}");
+            if (!branchButtonsOk)
+            {
+                sb.AppendLine("  - Expected branch rows to draw the fork button left of the new-session button, the project row to keep its single button, and detached or missing rows to disable the unavailable actions");
+                exitCode = 1;
+            }
+
+            host.Click(forkButton.X + (forkButton.Width * 0.5f), forkButton.Y + (forkButton.Height * 0.5f));
+            var forkDialogDeadline = DateTime.UtcNow.AddSeconds(3);
+            while (app.SidebarDialogForTest == "None" && DateTime.UtcNow < forkDialogDeadline)
+            {
+                host.Advance(0.016);
+                host.Pump();
+                await Task.Delay(10).ConfigureAwait(false);
+            }
+
+            var forkDialog = app.SidebarDialogForTest;
+            var forkDialogTitle = app.SidebarDialogTitleForTest;
+            app.DismissSidebarDialogForTest();
+            host.Settle();
+
+            host.Click(newSessionButton.X + (newSessionButton.Width * 0.5f), newSessionButton.Y + (newSessionButton.Height * 0.5f));
+            host.Settle();
+            var plusMenuRows = host.FindAll("新建会话…", Role.MenuItem).Count;
+            var dialogAfterNewSession = app.SidebarDialogForTest;
+            sb.AppendLine(
+                $"[SidebarBranchClicks] ForkDialog={forkDialog} '{forkDialogTitle}', PlusMenuRows={plusMenuRows}, NewSessionDialog={dialogAfterNewSession}");
+            if ((forkDialog != "ForkWorkspace" && forkDialog != "Message") ||
+                !string.Equals(forkDialogTitle, "并行分叉", StringComparison.Ordinal) ||
+                plusMenuRows != 0 || dialogAfterNewSession != "None")
+            {
+                sb.AppendLine("  - Expected the fork button to open the parallel fork dialog and the new-session button to run without a dropdown menu");
+                exitCode = 1;
+            }
+            CheckState(host, "Sidebar Branch Actions");
+
             sb.AppendLine($"[Result] ExitCode={exitCode}");
         }
         catch (Exception ex)

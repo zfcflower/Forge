@@ -29,7 +29,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private static readonly string[] SidebarActionMenuIds = BuildSidebarActionMenuIds();
 
     private string? _sidebarContextRowKey;
-    private string? _sidebarPlusMenuRowKey;
     private string? _sidebarContextBusyReason;
     private string _sidebarProjectStatus = string.Empty;
     private string _sidebarGeneralStatus = string.Empty;
@@ -773,7 +772,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
             if (SidebarNodeHasNewSession(node))
             {
-                RenderSidebarPlusButton(ui, p, node);
+                RenderSidebarPlusButton(ui, node);
             }
         }
     }
@@ -923,34 +922,85 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         return false;
     }
 
-    private void RenderSidebarPlusButton(Ui<Command> ui, ForgePalette p, SidebarNode node)
+    private void RenderSidebarPlusButton(Ui<Command> ui, SidebarNode node)
     {
-        var isProject = node.Kind == SidebarNodeKind.Project;
+        if (node.Kind == SidebarNodeKind.Worktree)
+        {
+            RenderSidebarBranchActions(ui, node);
+            return;
+        }
+
         var label = SidebarNodeNewSessionLabel(node);
         using (ui.Row().ItemsCenter().KeepSize().Margin(new Edges(node.NeedsRemote ? ForgeMetrics.IconButtonGapMedium : 0f, 0f, 0f, 0f)))
         {
             ui.ForgeIconButton(
-                isProject ? ForgeIcons.OrganizationAdd : ForgeIcons.ChatAdd,
+                ForgeIcons.OrganizationAdd,
                 label,
                 SidebarPlusClickedCommand(node.Key),
                 size: ForgeIconButtonSize.Medium,
                 usePrimaryInk: true,
                 tooltip: label,
                 id: node.PlusId);
-
-            if (_sidebarPlusMenuRowKey == node.Key)
-            {
-                using (ui.ForgeFlyout(
-                    DismissSidebarPlusMenuCommand,
-                    PopupPlacement.BelowEnd,
-                    minWidth: 172f,
-                    maxWidth: 220f,
-                    id: "sidebar_plus_menu"))
-                {
-                    RenderSidebarFirstGroupMenu(ui, node, SidebarFirstGroupBlock(node));
-                }
-            }
         }
+    }
+
+    /// <summary>
+    /// A branch (worktree) row's two direct actions, left to right: parallel fork (repository worktrees only) and new
+    /// session. Neither opens a menu: the button does the action, and an action the row cannot take right now is greyed
+    /// with the reason the old menu row carried as its tooltip.
+    /// </summary>
+    private void RenderSidebarBranchActions(Ui<Command> ui, SidebarNode node)
+    {
+        var actions = SidebarBranchActionState(node);
+        using (ui.Row().ItemsCenter().KeepSize().Gap(ForgeMetrics.IconButtonGapSmall))
+        {
+            if (actions.ForkShown)
+            {
+                ui.ForgeIconButton(
+                    ForgeIcons.BranchCompare,
+                    ForgeSidebarText.ForkTitle(),
+                    RunSidebarActionCommand(node.Key, (int)SidebarAction.ForkWorkspace),
+                    size: ForgeIconButtonSize.Medium,
+                    disabled: actions.ForkDisabled,
+                    usePrimaryInk: true,
+                    tooltip: actions.ForkTooltip,
+                    id: node.ForkId);
+            }
+
+            ui.ForgeIconButton(
+                ForgeIcons.ChatAdd,
+                SidebarNodeNewSessionLabel(node),
+                SidebarPlusClickedCommand(node.Key),
+                size: ForgeIconButtonSize.Medium,
+                disabled: actions.NewSessionDisabled,
+                usePrimaryInk: true,
+                tooltip: actions.NewSessionTooltip,
+                id: node.PlusId);
+        }
+    }
+
+    internal readonly record struct SidebarBranchActions(
+        bool ForkShown,
+        bool ForkDisabled,
+        string ForkTooltip,
+        bool NewSessionDisabled,
+        string NewSessionTooltip);
+
+    private SidebarBranchActions SidebarBranchActionState(SidebarNode node)
+    {
+        var block = SidebarFirstGroupBlock(node);
+        var headOffBranch = SidebarHeadOffBranch(node);
+        var forkReason = block ?? (headOffBranch ? ForgeSidebarText.MenuReasonHeadNotOnBranch() : null);
+        return new SidebarBranchActions(
+            ForkShown: node.IsRepository,
+            ForkDisabled: forkReason is not null,
+            ForkTooltip: forkReason is not null
+                ? string.IsNullOrEmpty(forkReason) ? ForgeSidebarText.MenuReasonUnavailable() : forkReason
+                : ForgeSidebarText.ForkTitle(),
+            NewSessionDisabled: block is not null,
+            NewSessionTooltip: block is not null
+                ? string.IsNullOrEmpty(block) ? ForgeSidebarText.MenuReasonUnavailable() : block
+                : headOffBranch ? ForgeSidebarText.MenuWarningHeadNotOnBranch() : SidebarNodeNewSessionLabel(node));
     }
 
     private bool IsSidebarSessionActive(SidebarNode node)
