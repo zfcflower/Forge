@@ -3,6 +3,9 @@
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <!-- Microsoft.Z3 4.12.2 ships its netstandard2.0 assembly as AMD64 (PE machine 0x8664) and its native libz3.dll
+         only for win-x64/osx-x64, so the default MSIL (AnyCPU) platform target mismatches the reference (MSB3270). -->
+    <PlatformTarget>x64</PlatformTarget>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="xunit.v3" Version="4.0.4" />

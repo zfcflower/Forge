@@ -298,7 +298,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         state.LiveTurnNumber = _liveTurnNumber;
-        state.TurnGeneration = Interlocked.Read(ref _turnGeneration);
+        // The snapshot keeps this session's own round; the window field only mirrors whichever session is on screen.
+        state.TurnGeneration = string.IsNullOrEmpty(state.SessionId)
+            ? Interlocked.Read(ref _turnGeneration)
+            : KnownTurnGeneration(state.SessionId);
         state.LastLiveUserMessageAt = _lastLiveUserMessageAt;
         state.LiveOldestSeq = _liveOldestSeq;
         state.LiveHasOlderMessages = _liveHasOlderMessages;
@@ -419,7 +422,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         _liveTurnNumber = state.LiveTurnNumber;
-        Interlocked.Exchange(ref _turnGeneration, state.TurnGeneration);
+        SetLiveTurnGeneration(state.SessionId, state.TurnGeneration);
         _lastLiveUserMessageAt = state.LastLiveUserMessageAt;
         _liveOldestSeq = state.LiveOldestSeq;
         _liveHasOlderMessages = state.LiveHasOlderMessages;
@@ -819,7 +822,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         try
         {
-            if (turnGeneration == Interlocked.Read(ref _turnGeneration) &&
+            // The round is this session's own: comparing against the window field would compare it with whatever
+            // session the window last showed and drop the terminal of a round that really is this session's.
+            if (turnGeneration == KnownTurnGeneration(sessionId) &&
                 _liveTurn is { Finalized: false } turn &&
                 string.Equals(turn.SessionId, sessionId, StringComparison.Ordinal))
             {

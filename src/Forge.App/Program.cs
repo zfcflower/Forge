@@ -704,6 +704,33 @@ internal static partial class Program
             }
             CheckState(host, "Sidebar Branch Actions");
 
+            // Regression: a receipt for a session the window still marks running - with no backend turn to take it - is
+            // kept in the session's history and clears the stale mark, instead of being refused into the sender's durable
+            // outbox where nothing would ever replay it.
+            var receiptMarker = "receipt-while-marked-running-" + Guid.NewGuid().ToString("N")[..8];
+            var receiptProbeTask = app.DeliverReceiptToMarkedRunningIdleSessionForTestAsync(receiptMarker);
+            var receiptDeadline = DateTime.UtcNow.AddSeconds(20);
+            while (!receiptProbeTask.IsCompleted && DateTime.UtcNow < receiptDeadline)
+            {
+                host.Advance(0.016);
+                host.Pump();
+                await Task.Delay(10).ConfigureAwait(false);
+            }
+
+            var receiptProbe = receiptProbeTask.IsCompletedSuccessfully
+                ? receiptProbeTask.Result
+                : "Kept=False";
+            host.Settle();
+            sb.AppendLine($"[ReceiptOnMarkedRunningSession] {receiptProbe}");
+            const string receiptExpected =
+                "Active=Kept=True InHistory=True SidebarRunning=False Background=False " +
+                "Parked=Kept=True InHistory=True SidebarRunning=False Background=False ParkedRunning=False";
+            if (!string.Equals(receiptProbe, receiptExpected, StringComparison.Ordinal))
+            {
+                sb.AppendLine("  - Expected a receipt for a session the window marks running but the backend has no turn for to be kept in the session history and every stale running mark cleared, on screen and parked alike");
+                exitCode = 1;
+            }
+
             sb.AppendLine($"[Result] ExitCode={exitCode}");
         }
         catch (Exception ex)
@@ -1059,13 +1086,13 @@ internal static partial class Program
                     Environment.SetEnvironmentVariable("FORGE_FAKE_PR_VIEW_JSON", null);
                     var fakeGlabAvailable = await backend.IsGlabAvailableAsync(workspaceDir).ConfigureAwait(false);
                     var fakePrReadOk = fakePr is
-                        {
-                            Number: 42,
-                            State: Forge.Workspace.GhPullRequestState.Open,
-                            IsDraft: true,
-                            HeadRefName: "feature/one",
-                            BaseRefName: "main",
-                        }
+                    {
+                        Number: 42,
+                        State: Forge.Workspace.GhPullRequestState.Open,
+                        IsDraft: true,
+                        HeadRefName: "feature/one",
+                        BaseRefName: "main",
+                    }
                         && string.Equals(fakePr.Url, "https://github.com/verify/repo/pull/42", StringComparison.Ordinal);
 
                     var prTitle = " Verified PR title ";
@@ -1656,6 +1683,46 @@ internal static partial class Program
             {
                 sb.AppendLine("  - Expected closing the last tab of a running session to show the home page while the session keeps running, and a cold reopen to draw the round from the backend's live picture");
                 foreach (var prob in closeTabProblems) sb.AppendLine("    * " + prob);
+                exitCode = 1;
+            }
+
+            // A round this window never saw start, whose steps the backend already finished and nothing in flight now (a turn
+            // resumed after a restart, a receipt turn): the stage card and its timing bar must come from the backend's own
+            // step records, not from a live event the window missed.
+            _ = otherSessionId.Length > 0 && app.OpenLiveSidebarSessionByIdForTest(otherSessionId);
+            host.Settle();
+            app.ForgetParkedSessionViewForTest(closeTargetId);
+            var recordedOpened = false;
+            var recordedStage = 0;
+            var recordedSegments = 0;
+            var recordedSteps = 0;
+            using (app.BeginBackendLiveTurnForTest(
+                       closeTargetId,
+                       userSeq: 8,
+                       turnNumber: 6,
+                       partialText: string.Empty,
+                       partialThinking: null,
+                       activeTool: null,
+                       recordedTools: [("skill", 145), ("git_status", 145)]))
+            {
+                recordedOpened = app.OpenLiveSidebarSessionByIdForTest(closeTargetId);
+                var recordedDeadline = DateTime.UtcNow.AddSeconds(10);
+                while (recordedOpened && app.IsLiveSessionLoadingForTest && DateTime.UtcNow < recordedDeadline)
+                {
+                    host.Advance(0.016);
+                    host.Pump();
+                    await Task.Delay(10).ConfigureAwait(false);
+                }
+
+                host.Settle();
+                recordedStage = app.LiveTurnStageCardCountForTest;
+                recordedSegments = app.LiveTurnBarSegmentCountForTest;
+                recordedSteps = app.LiveTurnStepTitlesForTest.Count;
+            }
+            sb.AppendLine($"[LiveAttachRecordedSteps] Opened={recordedOpened}, Stages={recordedStage}, Segments={recordedSegments}, Steps={recordedSteps}");
+            if (!recordedOpened || recordedStage != 1 || recordedSegments != 2 || recordedSteps != 2)
+            {
+                sb.AppendLine("  - Expected a window attaching to a running round to draw the stage card and timing bar of the steps the backend already recorded");
                 exitCode = 1;
             }
 

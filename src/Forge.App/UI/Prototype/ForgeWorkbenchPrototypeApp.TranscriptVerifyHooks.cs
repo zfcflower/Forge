@@ -413,6 +413,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     /// <summary>The duration-bar segments of the live turn's current stage card.</summary>
     internal int LiveTurnBarSegmentCountForTest => _liveTurn?.ProcessRow?.Segments?.Count ?? 0;
 
+    /// <summary>The stage cards the live turn drew, whether from its own events or from the backend's recorded steps.</summary>
+    internal int LiveTurnStageCardCountForTest => _liveTurn?.StageRows.Count ?? 0;
+
     /// <summary>The reasoning the reopened view received from the backend's live picture, as its thinking step holds it.</summary>
     internal string LiveTurnThinkingTextForTest =>
         _liveTurn is { } turn
@@ -430,7 +433,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         int turnNumber,
         string partialText,
         string? partialThinking = null,
-        ToolCall? activeTool = null)
+        ToolCall? activeTool = null,
+        IReadOnlyList<(string Name, int Milliseconds)>? recordedTools = null)
     {
         if (_backend is not { } backend)
         {
@@ -450,6 +454,23 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         if (!string.IsNullOrEmpty(partialText))
         {
             backend.NoteLiveTurnEventForTest(sessionId, new AgentTextDelta("root", partialText));
+        }
+
+        if (recordedTools is not null)
+        {
+            // Steps the round already finished before any window looked at it: they exist only in the backend's tracker.
+            for (var i = 0; i < recordedTools.Count; i++)
+            {
+                var call = new ToolCall("call_recorded_" + i.ToString(CultureInfo.InvariantCulture), recordedTools[i].Name, "{}");
+                tracker.Observe(new AgentToolStarted("root", call));
+                tracker.Observe(new AgentToolFinished("root", call, new ToolResult("ok", false)
+                {
+                    RunElapsed = TimeSpan.FromMilliseconds(recordedTools[i].Milliseconds),
+                })
+                {
+                    Executed = true,
+                });
+            }
         }
 
         if (activeTool is not null)
@@ -1534,4 +1555,91 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     internal ForgeQuestionState SeededQuestionStateForTest =>
         FindSeededQuestionForTest()?.Prompt.State ?? ForgeQuestionState.Cancelled;
+
+    /// <summary>
+    /// Regression: a receipt arriving while the window still marks its session running - and the backend has no turn to
+    /// take it - was answered "kept nothing", which left it in the sender's durable outbox waiting for an idle signal
+    /// that had already happened. It must be kept in the session's history and clear every stale running mark, both on
+    /// the session on screen and on a parked one.
+    /// </summary>
+    internal async Task<string> DeliverReceiptToMarkedRunningIdleSessionForTestAsync(string marker)
+    {
+        if (_backend is not { } backend)
+        {
+            return "Active=Kept=False InHistory=False SidebarRunning=True Background=True Parked=Kept=False InHistory=False SidebarRunning=True ParkedRunning=True";
+        }
+
+        var active = await DeliverReceiptToMarkedRunningIdleSessionVariantAsync(backend, marker + "-active", parked: false)
+            .ConfigureAwait(false);
+        var parked = await DeliverReceiptToMarkedRunningIdleSessionVariantAsync(backend, marker + "-parked", parked: true)
+            .ConfigureAwait(false);
+        return $"Active={active} Parked={parked}";
+    }
+
+    private async Task<string> DeliverReceiptToMarkedRunningIdleSessionVariantAsync(
+        Forge.App.Backend.ForgeBackendService backend,
+        string marker,
+        bool parked)
+    {
+        var session = await backend
+            .CreateGeneralSessionAsync(parked ? "Receipt after stale parked mark" : "Receipt after stale running mark", CancellationToken.None)
+            .ConfigureAwait(false);
+        var savedActive = _activeLiveSession;
+        var savedRunning = _isRunning;
+        var savedRunningId = _runningLiveSessionId;
+        var hadBackground = _backgroundTurnsRunning.TryAdd(session.Id, 0);
+        if (parked)
+        {
+            var snapshot = CreateEmptySessionSnapshot(session.Id);
+            snapshot.Session = session;
+            snapshot.IsRunning = true;
+            snapshot.RunningLiveSessionId = session.Id;
+            StoreSessionUiState(snapshot);
+        }
+        else
+        {
+            _activeLiveSession = session;
+            _isRunning = true;
+            _runningLiveSessionId = session.Id;
+        }
+
+        var text = "<background-result kind=\"shell\" id=\"shell-verify\" state=\"completed\">\n" + marker + "\n</background-result>";
+        var kept = await DeliverReceiptAsync(
+            session.Id,
+            ChatMessage.Synthetic(text, description: "shell verify", source: SyntheticSources.Shell),
+            null).ConfigureAwait(false);
+        var history = await backend.LoadSessionMessagesAsync(session.Id, 200).ConfigureAwait(false);
+        var inHistory = false;
+        for (var i = 0; i < history.Count; i++)
+        {
+            foreach (var block in history[i].Message.Content.OfType<TextBlock>())
+            {
+                if (block.Text.Contains(marker, StringComparison.Ordinal))
+                {
+                    inHistory = true;
+                }
+            }
+        }
+
+        var sidebarRunning = IsSidebarSessionRunningForTest(session.Id);
+        var background = _backgroundTurnsRunning.ContainsKey(session.Id);
+        var parkedRunning = _sessionUiStates.TryGetValue(session.Id, out var view) && view.IsRunning;
+
+        if (!hadBackground)
+        {
+            _backgroundTurnsRunning.TryRemove(session.Id, out _);
+        }
+
+        if (parked)
+        {
+            _sessionUiStates.Remove(session.Id);
+            _sessionUiStateOrder.Remove(session.Id);
+            return $"Kept={kept} InHistory={inHistory} SidebarRunning={sidebarRunning} Background={background} ParkedRunning={parkedRunning}";
+        }
+
+        _activeLiveSession = savedActive;
+        _isRunning = savedRunning;
+        _runningLiveSessionId = savedRunningId;
+        return $"Kept={kept} InHistory={inHistory} SidebarRunning={sidebarRunning} Background={background}";
+    }
 }

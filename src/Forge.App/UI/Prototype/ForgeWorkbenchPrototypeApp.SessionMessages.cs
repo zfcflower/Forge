@@ -2,6 +2,7 @@ using System.Text;
 using Forge.Abstractions;
 using Forge.App.Backend;
 using Forge.App.Localization;
+using Forge.App.UI.Controls;
 using Forge.Core.Agents;
 using Forge.Core.Providers;
 
@@ -149,19 +150,23 @@ public sealed partial class ForgeWorkbenchPrototypeApp : ISessionMessageEndpoint
             if (!backend.TryInterjectReply(initiatorSessionId, message, fromSessionId))
             {
                 // The turn may have ended between the busy check and the interjection gate (its UI finalizer is still
-                // queued). Try to start the receipt's own turn once more; while the window still marks the session busy,
-                // answer false so the sender's durable outbox keeps the message for the idle flush instead of burying it in
-                // history with no turn to read it.
+                // queued). Try to start the receipt's own turn once more. The backend has no turn of this session to take
+                // the message, so the window's own running marks are stale whatever they say: refusing here used to park
+                // the receipt in the sender's durable outbox, waiting for an idle signal that had already happened and
+                // would never come again.
                 started = await RunOnUiThreadAsync(() => StartReceiptTurn(session, message, fromSessionId)).ConfigureAwait(false);
                 if (!started)
                 {
-                    var busy = await RunOnUiThreadAsync(() => IsTurnBusyOnUiThread(initiatorSessionId)).ConfigureAwait(false);
-                    if (busy && session is { Status: SessionStatus.Active, ParentSessionId: null })
+                    // The marks that refused this may be a round that ended without its terminal: drop them and let the
+                    // receipt still become the session's next turn, which is what an idle session owes a receipt. Only
+                    // when that cannot run either (no model, not Active) does the message stay in the history for the next
+                    // turn to read.
+                    await RunOnUiThreadAsync(() => ClearStaleSessionBusy(initiatorSessionId)).ConfigureAwait(false);
+                    started = await RunOnUiThreadAsync(() => StartReceiptTurn(session, message, fromSessionId)).ConfigureAwait(false);
+                    if (!started)
                     {
-                        return false;
+                        await backend.AppendSessionMessageAsync(initiatorSessionId, message, CancellationToken.None).ConfigureAwait(false);
                     }
-
-                    await backend.AppendSessionMessageAsync(initiatorSessionId, message, CancellationToken.None).ConfigureAwait(false);
                 }
             }
 
@@ -174,6 +179,64 @@ public sealed partial class ForgeWorkbenchPrototypeApp : ISessionMessageEndpoint
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Drops the window's "this session is running" marks after the backend answered that it has no turn to take a
+    /// message. Those marks can outlive the round - a turn ending while its session is parked, a terminal event that never
+    /// reached the view - and a session the window still believes busy takes neither a receipt nor a new turn. A turn the
+    /// backend holds or a launch this window has in flight (<see cref="_turnsInFlight"/>) is real work and stops the sweep
+    /// before anything is touched. Revert and composer state are real work and stay. UI thread only.
+    /// </summary>
+    private void ClearStaleSessionBusy(string sessionId)
+    {
+        // A turn the backend holds and a launch of this window that has not unwound yet (its busy mark is real: between
+        // the launch and the backend registering the turn, HasActiveTurn is still false) are both off limits - only the
+        // marks the window can prove stale are dropped here.
+        if (_backend is null || _backend.HasActiveTurn(sessionId) || _turnsInFlight.ContainsKey(sessionId))
+        {
+            return;
+        }
+
+        _backgroundTurnsRunning.TryRemove(sessionId, out _);
+        if (string.Equals(_activeLiveSession?.Id, sessionId, StringComparison.Ordinal))
+        {
+            _isRunning = false;
+            if (string.Equals(_runningLiveSessionId, sessionId, StringComparison.Ordinal))
+            {
+                _runningLiveSessionId = null;
+            }
+
+            // A round whose terminal never reached the view is a third way the session reads running (the sidebar counts
+            // an unfinalized live turn): end it here so the session stops drawing as running and reloading it works.
+            if (_liveTurn is { Finalized: false } live && string.Equals(live.SessionId, sessionId, StringComparison.Ordinal))
+            {
+                FinalizeLiveTurn(live, ForgeTurnStatus.Stopped, Loc.Instance["settings.mcp.row.stopped"], Loc.Instance["settings.mcp.row.stopped"], null);
+            }
+        }
+
+        if (_sessionUiStates.TryGetValue(sessionId, out var parked))
+        {
+            parked.IsRunning = false;
+            if (string.Equals(parked.RunningLiveSessionId, sessionId, StringComparison.Ordinal))
+            {
+                parked.RunningLiveSessionId = null;
+            }
+
+            if (parked.LiveTurn is { Finalized: false })
+            {
+                // The parked view's own round never got its terminal either: end it inside that view, the way a stop does.
+                ApplyParkedSessionTurnTerminal(
+                    sessionId,
+                    KnownTurnGeneration(sessionId),
+                    ForgeTurnStatus.Stopped,
+                    Loc.Instance["settings.mcp.row.stopped"],
+                    Loc.Instance["settings.mcp.row.stopped"],
+                    null);
+            }
+        }
+
+        RefreshLiveSidebarTree();
     }
 
     /// <summary>Replays the session's durable synthetic-message outbox once its turn reads idle.</summary>
@@ -338,6 +401,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp : ISessionMessageEndpoint
 
         var sessionId = session.Id;
         _backgroundTurnsRunning.TryAdd(sessionId, 0);
+        _turnsInFlight.TryAdd(sessionId, 0);
         var outcome = new SessionTurnOutcome(report.Report, SessionReplyStatus.Failed, "turn aborted");
         try
         {
@@ -346,10 +410,18 @@ public sealed partial class ForgeWorkbenchPrototypeApp : ISessionMessageEndpoint
                 model,
                 effort,
                 message,
-                report.Observe,
+                ev =>
+                {
+                    report.Observe(ev);
+                    // A turn the window runs in the background - a resume after a restart, a receipt for a session that is
+                    // not on screen - still feeds the window, so the session's view draws the round's stage cards, steps and
+                    // timing bar as they happen once it is opened (or keeps them for a parked view).
+                    EnqueueAgentEvent(ev, model, sessionId, 0, sessionOwned: true);
+                },
                 (req, approvalId) => EnqueueUiUpdate(() => QueueReviewApprovalForSession(sessionId, req, approvalId)),
                 rootDefinition: rootDefinition,
                 onQuestionRequested: (request, questionId) => EnqueueUiUpdate(() => HandleLiveQuestionRequest(sessionId, request, questionId)),
+                onSessionEvent: ev => EnqueueAgentEvent(ev, model, sessionId, 0, sessionOwned: true),
                 generateTitle: false,
                 receiptTurn: receiptTurn).ConfigureAwait(false);
             outcome = DeliveredOutcomeOf(report, SessionReplyStatus.Completed, null);
@@ -366,7 +438,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp : ISessionMessageEndpoint
         {
             EnqueueUiUpdate(() =>
             {
-                _backgroundTurnsRunning.TryRemove(sessionId, out _);
+                // The run is over, so this session's running marks have nothing left to stand for - including the parked
+                // view's own, which nothing else clears: a mark left standing keeps the session busy for good, and a
+                // session the window reads busy takes neither a receipt nor a new turn.
+                _turnsInFlight.TryRemove(sessionId, out _);
+                ClearStaleSessionBusy(sessionId);
                 SignalSessionIdle(sessionId);
                 FinishDeliveredTurnOnUi(sessionId, outcome.Status, outcome.Reason);
                 NotifyTodoTurnCompleted(sessionId);

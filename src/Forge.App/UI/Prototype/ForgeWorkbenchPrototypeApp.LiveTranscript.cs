@@ -500,7 +500,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return true;
         }
 
-        var current = Interlocked.Read(ref _turnGeneration);
+        // The round belongs to its session: a turn another session starts or finishes moves that session's generation
+        // only, so this round's events cannot be dropped by a neighbour's turn - a dropped terminal event left the view
+        // reading "running" with nothing running, which kept the session busy for good.
+        var current = string.IsNullOrEmpty(sessionId)
+            ? Interlocked.Read(ref _turnGeneration)
+            : KnownTurnGeneration(sessionId);
         if (current == turnGeneration)
         {
             return true;
@@ -518,7 +523,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return false;
         }
 
-        Interlocked.Exchange(ref _turnGeneration, turnGeneration);
+        SetLiveTurnGeneration(sessionId ?? string.Empty, turnGeneration);
         return true;
     }
 
@@ -2227,44 +2232,44 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 AddLiveNotice(turn, notice.Text, isError: false);
                 break;
             case AgentBudgetWait budget:
-            {
-                var budgetWaitSeconds = Math.Ceiling(budget.Wait.TotalSeconds).ToString("0", CultureInfo.InvariantCulture);
-                var budgetRow = new ForgeTranscriptItem
                 {
-                    Id = "live_notice_" + Guid.NewGuid().ToString("N")[..8],
-                    Kind = ForgeTranscriptRowKind.Notice,
-                    Timestamp = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
-                    Text = RateLimitStrings.RateLimitWaiting(budget.ProviderId, budgetWaitSeconds),
-                    IsError = false,
-                };
-                budgetRow.SetRefresh(ForgeTranscriptRefreshKind.RateLimitWaiting, new ForgeRateLimitWaitRefresh(budget.ProviderId, budgetWaitSeconds));
-                AddNoticeRow(turn, budgetRow);
-                break;
-            }
+                    var budgetWaitSeconds = Math.Ceiling(budget.Wait.TotalSeconds).ToString("0", CultureInfo.InvariantCulture);
+                    var budgetRow = new ForgeTranscriptItem
+                    {
+                        Id = "live_notice_" + Guid.NewGuid().ToString("N")[..8],
+                        Kind = ForgeTranscriptRowKind.Notice,
+                        Timestamp = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
+                        Text = RateLimitStrings.RateLimitWaiting(budget.ProviderId, budgetWaitSeconds),
+                        IsError = false,
+                    };
+                    budgetRow.SetRefresh(ForgeTranscriptRefreshKind.RateLimitWaiting, new ForgeRateLimitWaitRefresh(budget.ProviderId, budgetWaitSeconds));
+                    AddNoticeRow(turn, budgetRow);
+                    break;
+                }
             case AgentRetryWait retry:
-            {
-                turn.RetryCount++;
-                turn.RetryWaitMs += Math.Max(0L, (long)retry.Delay.TotalMilliseconds);
-                var attempt = retry.Attempt.ToString(CultureInfo.InvariantCulture);
-                var total = retry.Total.ToString(CultureInfo.InvariantCulture);
-                var delaySeconds = Math.Ceiling(retry.Delay.TotalSeconds).ToString("0", CultureInfo.InvariantCulture);
-                var retryRow = new ForgeTranscriptItem
                 {
-                    Id = "live_notice_" + Guid.NewGuid().ToString("N")[..8],
-                    Kind = ForgeTranscriptRowKind.Notice,
-                    Timestamp = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
-                    Text = RateLimitStrings.RateLimitRetrying(
-                        retry.ProviderId,
-                        attempt,
-                        total,
-                        delaySeconds,
-                        RetryReasonText(retry.Reason)),
-                    IsError = false,
-                };
-                retryRow.SetRefresh(ForgeTranscriptRefreshKind.RateLimitRetrying, new ForgeRateLimitRetryRefresh(retry.ProviderId, attempt, total, delaySeconds, retry.Reason));
-                AddNoticeRow(turn, retryRow);
-                break;
-            }
+                    turn.RetryCount++;
+                    turn.RetryWaitMs += Math.Max(0L, (long)retry.Delay.TotalMilliseconds);
+                    var attempt = retry.Attempt.ToString(CultureInfo.InvariantCulture);
+                    var total = retry.Total.ToString(CultureInfo.InvariantCulture);
+                    var delaySeconds = Math.Ceiling(retry.Delay.TotalSeconds).ToString("0", CultureInfo.InvariantCulture);
+                    var retryRow = new ForgeTranscriptItem
+                    {
+                        Id = "live_notice_" + Guid.NewGuid().ToString("N")[..8],
+                        Kind = ForgeTranscriptRowKind.Notice,
+                        Timestamp = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
+                        Text = RateLimitStrings.RateLimitRetrying(
+                            retry.ProviderId,
+                            attempt,
+                            total,
+                            delaySeconds,
+                            RetryReasonText(retry.Reason)),
+                        IsError = false,
+                    };
+                    retryRow.SetRefresh(ForgeTranscriptRefreshKind.RateLimitRetrying, new ForgeRateLimitRetryRefresh(retry.ProviderId, attempt, total, delaySeconds, retry.Reason));
+                    AddNoticeRow(turn, retryRow);
+                    break;
+                }
             case AgentQuotaExhausted quota:
                 AddLiveNotice(turn, Loc.Instance.Format("turn.quotaExhausted", quota.Quota.Message), isError: true);
                 break;
@@ -3347,35 +3352,35 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         switch (ev)
         {
             case AgentBackgroundJobStarted started:
-            {
-                var job = TrackBackgroundJobStarted(started);
-                if (started.CallId is { Length: > 0 } callId &&
-                    turn.ToolStepsById.TryGetValue(callId, out var stepState))
                 {
-                    stepState.Item.BackgroundJob = job;
-                }
+                    var job = TrackBackgroundJobStarted(started);
+                    if (started.CallId is { Length: > 0 } callId &&
+                        turn.ToolStepsById.TryGetValue(callId, out var stepState))
+                    {
+                        stepState.Item.BackgroundJob = job;
+                    }
 
-                AddLiveBackgroundJobRow(turn, job);
-                RefreshLiveStage(turn, force: true);
-                break;
-            }
-            case AgentBackgroundJobProgress progress:
-            {
-                if (TrackBackgroundJobProgress(progress) is not { } job)
-                {
+                    AddLiveBackgroundJobRow(turn, job);
+                    RefreshLiveStage(turn, force: true);
                     break;
                 }
+            case AgentBackgroundJobProgress progress:
+                {
+                    if (TrackBackgroundJobProgress(progress) is not { } job)
+                    {
+                        break;
+                    }
 
-                UpdateLiveBackgroundJobRow(job);
-                RefreshLiveStage(turn, force: false);
-                break;
-            }
+                    UpdateLiveBackgroundJobRow(job);
+                    RefreshLiveStage(turn, force: false);
+                    break;
+                }
             case AgentBackgroundJobFinished finished:
-            {
-                UpdateLiveBackgroundJobRow(TrackBackgroundJobFinished(finished));
-                RefreshLiveStage(turn, force: true);
-                break;
-            }
+                {
+                    UpdateLiveBackgroundJobRow(TrackBackgroundJobFinished(finished));
+                    RefreshLiveStage(turn, force: true);
+                    break;
+                }
         }
     }
 
@@ -3973,7 +3978,18 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             if (_liveTurn is null)
             {
-                AttachRunningRootTurn();
+                if (_activeLiveSession is { } session &&
+                    _backend?.GetSessionLiveState(session.Id) is { HasActiveTurn: true } live)
+                {
+                    // The first event of a round this window did not see start (a backend-run turn): the backend's live
+                    // picture names the round and carries the steps it already recorded, so their cards are drawn too.
+                    AttachBackendTurn(live, replayLiveOutput: false);
+                }
+
+                if (_liveTurn is null)
+                {
+                    AttachRunningRootTurn();
+                }
             }
 
             return _liveTurn;
@@ -4119,30 +4135,179 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return;
         }
 
+        AttachBackendTurn(live, replayLiveOutput: true);
+    }
+
+    /// <summary>
+    /// Attaches the round <paramref name="live"/> names and draws what the window missed of it: the stage cards of the steps
+    /// the backend already recorded, and - when the window is opening the session rather than reacting to an event - the
+    /// answer, the reasoning and the tool calls still in flight. <paramref name="replayLiveOutput"/> is false for an event
+    /// that brought the window here: that event is applied by its caller, so replaying the same text would land it twice.
+    /// </summary>
+    private void AttachBackendTurn(ForgeSessionLiveState live, bool replayLiveOutput)
+    {
         AttachRunningRootTurn(live);
         if (_liveTurn is not { } turn)
         {
             return;
         }
 
-        if (live.PartialThinking.Length > 0)
+        AdoptBackendSteps(turn, live.Steps);
+        if (replayLiveOutput)
         {
-            HandleLiveThinkingDelta("root", live.PartialThinking);
-        }
-
-        if (live.PartialText.Length > 0)
-        {
-            HandleLiveTextDelta("root", live.PartialText);
-        }
-
-        for (var i = 0; i < live.ActiveTools.Count; i++)
-        {
-            var call = live.ActiveTools[i];
-            if (!AdoptReplayedToolStep(turn, call))
+            if (live.PartialThinking.Length > 0 && !SeedAdoptedThinking(turn, live.PartialThinking))
             {
-                HandleLiveToolStarted(turn, new AgentToolStarted("root", call));
+                HandleLiveThinkingDelta("root", live.PartialThinking);
+            }
+
+            if (live.PartialText.Length > 0)
+            {
+                HandleLiveTextDelta("root", live.PartialText);
+            }
+
+            for (var i = 0; i < live.ActiveTools.Count; i++)
+            {
+                var call = live.ActiveTools[i];
+                if (!AdoptReplayedToolStep(turn, call))
+                {
+                    HandleLiveToolStarted(turn, new AgentToolStarted("root", call));
+                }
             }
         }
+
+        // The backend's own counters are the floor: a call whose step was drawn nowhere here (a question call, a thinking
+        // stretch that opened with no chunk yet) still counts in the header.
+        turn.StepCount = Math.Max(turn.StepCount, live.StepCount);
+        turn.StageCount = Math.Max(turn.StageCount, live.StageCount);
+        turn.ToolCount = Math.Max(turn.ToolCount, live.ToolCount);
+        RefreshLiveTurnMeta(turn, force: true, scroll: false);
+    }
+
+    /// <summary>
+    /// Draws the steps the backend already recorded in this round: one stage card per stage, every stage before the current
+    /// one sealed, and the current stage left open so the steps still to come join it. A window that opens a backend-run turn
+    /// mid-round (a resume after a restart, a receipt turn) never saw the live events of the steps before it arrived -
+    /// without these cards the round would show its header counts with no card and no timing bar under them.
+    /// </summary>
+    private void AdoptBackendSteps(ForgeLiveTurnState turn, IReadOnlyList<ForgeTurnLiveStep> steps)
+    {
+        var groups = new List<(int Stage, List<ForgeTurnLiveStep> Steps)>();
+        var byStage = new Dictionary<int, List<ForgeTurnLiveStep>>();
+        for (var i = 0; i < steps.Count; i++)
+        {
+            var step = steps[i];
+            if (step.EndedAt is null)
+            {
+                // A step still in flight is drawn by the partial-thinking and active-tool adoption that follows, which knows
+                // its text and its arguments; drawing it here as well would make it a second row.
+                continue;
+            }
+
+            if (!byStage.TryGetValue(step.Stage, out var group))
+            {
+                byStage[step.Stage] = group = [];
+                groups.Add((step.Stage, group));
+            }
+
+            group.Add(step);
+        }
+
+        if (groups.Count == 0)
+        {
+            return;
+        }
+
+        // The header already took the backend's counters (which count the steps adopted here too), so the adopted steps
+        // recount the round from zero instead of adding to them.
+        turn.StageCount = 0;
+        turn.StepCount = 0;
+        turn.ToolCount = 0;
+        groups.Sort(static (left, right) => left.Stage.CompareTo(right.Stage));
+        for (var g = 0; g < groups.Count; g++)
+        {
+            EnsureLiveStage(turn);
+            var group = groups[g].Steps;
+            for (var i = 0; i < group.Count; i++)
+            {
+                var state = BackendStepState(group[i]);
+                turn.StageSteps.Add(state);
+                turn.StageStepItems.Add(state.Item);
+                turn.StepCount++;
+                turn.AllSteps.Add(state);
+                if (!state.IsTool)
+                {
+                    continue;
+                }
+
+                turn.ToolCount++;
+                if (state.CallId is { Length: > 0 } callId)
+                {
+                    turn.ToolStepsById[callId] = state;
+                }
+            }
+
+            RefreshLiveStage(turn, force: true);
+            if (g < groups.Count - 1)
+            {
+                SealLiveStage(turn);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gives the reasoning text the backend still holds to the step that already is that reasoning stretch: the backend
+    /// recorded the stretch as a step (a tool call after it ended it), so the adopted card carries it already and opening a
+    /// second thinking step for the same text would show the stretch twice. False when the round's last adopted step is not
+    /// a thought - then the text belongs to a reasoning stretch that is still streaming, and the live path opens its step.
+    /// </summary>
+    private static bool SeedAdoptedThinking(ForgeLiveTurnState turn, string text)
+    {
+        if (turn.StageStepItems.Count == 0)
+        {
+            return false;
+        }
+
+        var last = turn.StageStepItems[^1];
+        if (last.Family != ForgeStepFamily.Thinking || !last.IsCompleted)
+        {
+            return false;
+        }
+
+        last.DetailText = text;
+        last.TargetSummary = Loc.Instance.Format(
+            "turn.thinkingChars",
+            text.Length.ToString(CultureInfo.InvariantCulture));
+        return true;
+    }
+
+    /// <summary>One recorded step of the round in flight as the live step row a live event would have drawn for it.</summary>
+    private static ForgeLiveStepState BackendStepState(ForgeTurnLiveStep step)
+    {
+        var ended = step.EndedAt ?? step.StartedAt;
+        var elapsed = ended > step.StartedAt ? ended - step.StartedAt : TimeSpan.Zero;
+        var isThinking = step.Kind == TurnStepKind.Thinking;
+        var failed = step.Status == TurnStepStatus.Error;
+        return new ForgeLiveStepState
+        {
+            Item = new ForgeStepItem
+            {
+                Id = isThinking ? "live_think_backend_" + Guid.NewGuid().ToString("N")[..8] : step.CallId,
+                Family = isThinking ? ForgeStepFamily.Thinking : ForgeTranscriptMapper.InferStepFamily(step.Name),
+                Title = isThinking ? ForgeTranscriptLocalization.ReasoningTitle : step.Name,
+                TargetSummary = string.Empty,
+                DurationText = ForgeTranscriptMapper.FormatElapsed(elapsed.TotalSeconds),
+                DurationMs = elapsed.TotalMilliseconds,
+                IsCompleted = true,
+                HasError = failed,
+                IsDenied = step.Status == TurnStepStatus.Denied,
+                TextState = failed ? ForgeStepTextState.Failed : ForgeStepTextState.Completed,
+                DetailText = string.Empty,
+            },
+            StartedAt = step.StartedAt,
+            EndedAt = ended,
+            IsTool = !isThinking,
+            CallId = isThinking ? null : step.CallId,
+        };
     }
 
     /// <summary>
@@ -4982,17 +5147,17 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
                 break;
             case AgentBackgroundJobFinished finished:
-            {
-                UpdateLiveBackgroundJobRow(TrackBackgroundJobFinished(finished));
-                if (_activeLiveSession is { } activeSession)
                 {
-                    SignalSessionIdle(activeSession.Id);
-                    FlushPendingSessionMessages(activeSession.Id);
-                    TryAnnouncePendingTurnDone(activeSession.Id);
-                }
+                    UpdateLiveBackgroundJobRow(TrackBackgroundJobFinished(finished));
+                    if (_activeLiveSession is { } activeSession)
+                    {
+                        SignalSessionIdle(activeSession.Id);
+                        FlushPendingSessionMessages(activeSession.Id);
+                        TryAnnouncePendingTurnDone(activeSession.Id);
+                    }
 
-                break;
-            }
+                    break;
+                }
         }
     }
 
@@ -5982,32 +6147,32 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 HandleStandaloneCompactionDelta(delta.Text);
                 break;
             case AgentCompactionEnded ended:
-            {
-                var row = EnsureStandaloneCompactionRow();
-                PrepareCompactionRowForCompletion(row);
-                row.CompactionKind = ForgeCompactionKind.Divider;
-                row.CompactionTitle = ForgeTranscriptLocalization.CompactionTitle(ForgeCompactionKind.Divider);
-                row.CompactionSummary = ended.Text;
-                row.CompactionKeepSeq = ended.KeepSeq;
-                row.CompactionUsageText = FormatCompactionUsage(ended.Usage);
-                row.Text = ended.Text;
-                var endedUsage = ended.Usage;
-                row.SetRefresh(ForgeTranscriptRefreshKind.Compaction, new ForgeCompactionRefresh(endedUsage, null, ended.Text));
-                _standaloneCompactionRow = null;
-                _standaloneCompactionBuffer.Clear();
-                NormalizeMainCompactionBoundary();
-                _statusMessage = Loc.Instance["turn.compactionCompleted"];
-                break;
-            }
+                {
+                    var row = EnsureStandaloneCompactionRow();
+                    PrepareCompactionRowForCompletion(row);
+                    row.CompactionKind = ForgeCompactionKind.Divider;
+                    row.CompactionTitle = ForgeTranscriptLocalization.CompactionTitle(ForgeCompactionKind.Divider);
+                    row.CompactionSummary = ended.Text;
+                    row.CompactionKeepSeq = ended.KeepSeq;
+                    row.CompactionUsageText = FormatCompactionUsage(ended.Usage);
+                    row.Text = ended.Text;
+                    var endedUsage = ended.Usage;
+                    row.SetRefresh(ForgeTranscriptRefreshKind.Compaction, new ForgeCompactionRefresh(endedUsage, null, ended.Text));
+                    _standaloneCompactionRow = null;
+                    _standaloneCompactionBuffer.Clear();
+                    NormalizeMainCompactionBoundary();
+                    _statusMessage = Loc.Instance["turn.compactionCompleted"];
+                    break;
+                }
             case AgentCompactionFailed failed:
-            {
-                var interrupted = string.Equals(failed.ErrorType, CompactionErrors.Interrupted, StringComparison.Ordinal);
-                CompleteStandaloneCompaction(
-                    interrupted ? ForgeCompactionKind.Interrupted : ForgeCompactionKind.Failed,
-                    failed.Error,
-                    failed.Usage);
-                break;
-            }
+                {
+                    var interrupted = string.Equals(failed.ErrorType, CompactionErrors.Interrupted, StringComparison.Ordinal);
+                    CompleteStandaloneCompaction(
+                        interrupted ? ForgeCompactionKind.Interrupted : ForgeCompactionKind.Failed,
+                        failed.Error,
+                        failed.Usage);
+                    break;
+                }
             case AgentCompactionInterrupted:
                 CompleteStandaloneCompaction(ForgeCompactionKind.Interrupted, string.Empty, null);
                 break;
@@ -8674,160 +8839,282 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                             .ScrollY()
                             .Scrollbars(ForgeMetrics.ScrollBarSize, false))
                         {
-                        ui.Text(question.Question)
-                            .FillWidth()
-                            .FontSize(ForgeMetrics.FontSizeBase)
-                            .UiBold()
-                            .TextColor(p.TextPrimary)
-                            .Wrap();
-
-                        var isDiscussing = prompt.IsDiscussing.Length > qIndex && prompt.IsDiscussing[qIndex];
-                        if (isDiscussing)
-                        {
-                            using (ui.Column()
+                            ui.Text(question.Question)
                                 .FillWidth()
-                                .Pad(new Edges(10f, 8f, 10f, 8f))
-                                .Gap(6f)
-                                .Radius(ForgeMetrics.RadiusMd)
-                                .Fill(p.CardBg)
-                                .Border(1f, p.Border))
-                            {
-                                ui.Text(Loc.Instance["questions.discuss.lead"])
-                                    .FontSize(ForgeMetrics.FontSizeSm)
-                                    .TextColor(p.TextPrimary)
-                                    .Wrap();
-                                using (ui.Row().Gap(6f).Wrap().ItemsCenter())
-                                {
-                                    ui.Text(Loc.Instance["questions.discuss.why"])
-                                        .FontSize(ForgeMetrics.FontSizeXs)
-                                        .TextColor(p.TextSecondary);
-                                    var mask = prompt.DiscussReasonMasks[qIndex];
-                                    AddDiscussReasonChip(ui, p, Loc.Instance["questions.discussReason.unclear"], 0, (mask & 1) != 0, wrap);
-                                    AddDiscussReasonChip(ui, p, Loc.Instance["questions.discussReason.irrelevant"], 1, (mask & 2) != 0, wrap);
-                                    AddDiscussReasonChip(ui, p, Loc.Instance["questions.discussReason.context"], 2, (mask & 4) != 0, wrap);
-                                }
+                                .FontSize(ForgeMetrics.FontSizeBase)
+                                .UiBold()
+                                .TextColor(p.TextPrimary)
+                                .Wrap();
 
-                                var discussEditor = EnsurePromptEditor(prompt.DiscussNoteEditors, qIndex, prompt.DiscussNotes[qIndex]);
-                                ui.ForgeTextArea(
-                                    discussEditor,
-                                    Loc.Instance["questions.discuss.placeholder"],
-                                    minHeight: 40f,
-                                    maxHeight: 120f,
-                                    onCtrlEnter: WrapCommand(wrap, DockedQuestionSubmitCommand),
-                                    onChange: WrapCommand(wrap, DockedQuestionDiscussNoteChangedCommand),
-                                    id: "docked_q_discuss_note");
-                                ui.Text(Loc.Instance["questions.discuss.hint"])
-                                    .FontSize(ForgeMetrics.FontSizeXs)
-                                    .TextColor(p.TextMuted)
-                                    .Wrap();
-                            }
-                        }
-
-                        RefreshQuestionPreview(prompt.QuestionPreview, question.Preview, question.PreviewFile, question.PreviewBefore, workspace);
-                        var questionPreview = prompt.QuestionPreview;
-                        if (questionPreview.HasPreview)
-                        {
-                            using (ui.Row().FillWidth().Gap(6f).ItemsCenter())
+                            var isDiscussing = prompt.IsDiscussing.Length > qIndex && prompt.IsDiscussing[qIndex];
+                            if (isDiscussing)
                             {
-                                ui.Icon(ForgeIcons.Document).Size(14f).TextColor(p.TextSecondary).Decorative();
-                                ui.Text(Loc.Instance["questions.preview.question"])
-                                    .FontSize(ForgeMetrics.FontSizeXs)
-                                    .TextColor(p.TextSecondary);
-                                if (questionPreview.HasFile)
-                                {
-                                    ui.ForgeButton(
-                                        questionPreview.Title,
-                                        WrapCommand(wrap, DockedQuestionOpenFileCommand(questionPreview.ResolvedFile)),
-                                        tier: ForgeButtonTier.Flat,
-                                        size: ForgeButtonSize.Compact,
-                                        tooltip: Loc.Instance["questions.preview.openFile"]);
-                                }
-                            }
-
-                            if (questionPreview.HasMarkdown && questionPreview.MarkdownDoc is { } questionPreviewDoc)
-                            {
-                                _dockedQuestionPreviewImageDirectory = questionPreview.ImageDirectory;
-                                _dockedQuestionPreviewImageLoader ??= LoadDockedQuestionPreviewImage;
-                                var expanded = prompt.PreviewExpanded.Length > qIndex && prompt.PreviewExpanded[qIndex];
                                 using (ui.Column()
                                     .FillWidth()
-                                    .MaxHeight(expanded ? 100000f : 240f)
                                     .Pad(new Edges(10f, 8f, 10f, 8f))
-                                    .Radius(ForgeMetrics.RadiusSm)
-                                    .Fill(p.SurfaceSubtle)
-                                    .Border(1f, p.Border)
-                                    .ScrollY()
-                                    .Scrollbars(ForgeMetrics.ScrollBarSize, false))
+                                    .Gap(6f)
+                                    .Radius(ForgeMetrics.RadiusMd)
+                                    .Fill(p.CardBg)
+                                    .Border(1f, p.Border))
                                 {
-                                    ForgeTranscript.RenderMarkdownDocument(
-                                        ui,
-                                        p,
-                                        questionPreviewDoc,
-                                        richStyle,
-                                        WrapCommand(wrap, DockedQuestionOpenQuestionPreviewLinkCommand),
-                                        -1,
-                                        _dockedQuestionPreviewImageLoader,
-                                        onOpenMermaidViewer: CreateDockedQuestionPreviewMermaidOpener(option: false, wrap),
-                                        onOpenImageLink: CreateDockedQuestionPreviewImageLinkOpener(option: false, wrap));
-                                }
+                                    ui.Text(Loc.Instance["questions.discuss.lead"])
+                                        .FontSize(ForgeMetrics.FontSizeSm)
+                                        .TextColor(p.TextPrimary)
+                                        .Wrap();
+                                    using (ui.Row().Gap(6f).Wrap().ItemsCenter())
+                                    {
+                                        ui.Text(Loc.Instance["questions.discuss.why"])
+                                            .FontSize(ForgeMetrics.FontSizeXs)
+                                            .TextColor(p.TextSecondary);
+                                        var mask = prompt.DiscussReasonMasks[qIndex];
+                                        AddDiscussReasonChip(ui, p, Loc.Instance["questions.discussReason.unclear"], 0, (mask & 1) != 0, wrap);
+                                        AddDiscussReasonChip(ui, p, Loc.Instance["questions.discussReason.irrelevant"], 1, (mask & 2) != 0, wrap);
+                                        AddDiscussReasonChip(ui, p, Loc.Instance["questions.discussReason.context"], 2, (mask & 4) != 0, wrap);
+                                    }
 
-                                if (questionPreview.MarkdownText.Length > 700 ||
-                                    questionPreview.MarkdownText.Contains("```mermaid", StringComparison.OrdinalIgnoreCase))
-                                {
-                                    ui.ForgeButton(
-                                        expanded ? Loc.Instance["questions.preview.showLess"] : Loc.Instance["questions.preview.showAll"],
-                                        WrapCommand(wrap, DockedQuestionTogglePreviewCommand),
-                                        tier: ForgeButtonTier.Flat,
-                                        size: ForgeButtonSize.Compact);
+                                    var discussEditor = EnsurePromptEditor(prompt.DiscussNoteEditors, qIndex, prompt.DiscussNotes[qIndex]);
+                                    ui.ForgeTextArea(
+                                        discussEditor,
+                                        Loc.Instance["questions.discuss.placeholder"],
+                                        minHeight: 40f,
+                                        maxHeight: 120f,
+                                        onCtrlEnter: WrapCommand(wrap, DockedQuestionSubmitCommand),
+                                        onChange: WrapCommand(wrap, DockedQuestionDiscussNoteChangedCommand),
+                                        id: "docked_q_discuss_note");
+                                    ui.Text(Loc.Instance["questions.discuss.hint"])
+                                        .FontSize(ForgeMetrics.FontSizeXs)
+                                        .TextColor(p.TextMuted)
+                                        .Wrap();
                                 }
                             }
-                        }
 
-                        for (var i = 0; i < question.Options.Count; i++)
-                        {
-                            var option = question.Options[i];
-                            var isSelected = question.MultiSelect
-                                ? prompt.MultiSelections[qIndex].Contains(i)
-                                : prompt.SingleSelections[qIndex] == i;
-                            var recommended = option.Label.EndsWith("(recommended)", StringComparison.OrdinalIgnoreCase);
-                            var displayLabel = recommended ? option.Label[..^"(recommended)".Length].TrimEnd() : option.Label;
-                            using (ui.Column(id: i)
-                                .FillWidth()
-                                .Gap(0f)
-                                .Radius(ForgeMetrics.RadiusMd)
-                                .Fill(isSelected ? p.BrandTint : p.CardBg)
-                                .Border(1f, isSelected ? p.BrandAction : p.Border)
-                                .Clip())
+                            RefreshQuestionPreview(prompt.QuestionPreview, question.Preview, question.PreviewFile, question.PreviewBefore, workspace);
+                            var questionPreview = prompt.QuestionPreview;
+                            if (questionPreview.HasPreview)
                             {
-                                var optCmd = WrapCommand(
-                                    wrap,
-                                    question.MultiSelect
-                                        ? DockedQuestionToggleMultiCommand(i)
-                                        : DockedQuestionSelectOptionCommand(i));
-                                using (ui.Row(id: DockedQuestionOptionId(i), role: Role.Button, label: displayLabel)
+                                using (ui.Row().FillWidth().Gap(6f).ItemsCenter())
+                                {
+                                    ui.Icon(ForgeIcons.Document).Size(14f).TextColor(p.TextSecondary).Decorative();
+                                    ui.Text(Loc.Instance["questions.preview.question"])
+                                        .FontSize(ForgeMetrics.FontSizeXs)
+                                        .TextColor(p.TextSecondary);
+                                    if (questionPreview.HasFile)
+                                    {
+                                        ui.ForgeButton(
+                                            questionPreview.Title,
+                                            WrapCommand(wrap, DockedQuestionOpenFileCommand(questionPreview.ResolvedFile)),
+                                            tier: ForgeButtonTier.Flat,
+                                            size: ForgeButtonSize.Compact,
+                                            tooltip: Loc.Instance["questions.preview.openFile"]);
+                                    }
+                                }
+
+                                if (questionPreview.HasMarkdown && questionPreview.MarkdownDoc is { } questionPreviewDoc)
+                                {
+                                    _dockedQuestionPreviewImageDirectory = questionPreview.ImageDirectory;
+                                    _dockedQuestionPreviewImageLoader ??= LoadDockedQuestionPreviewImage;
+                                    var expanded = prompt.PreviewExpanded.Length > qIndex && prompt.PreviewExpanded[qIndex];
+                                    using (ui.Column()
+                                        .FillWidth()
+                                        .MaxHeight(expanded ? 100000f : 240f)
+                                        .Pad(new Edges(10f, 8f, 10f, 8f))
+                                        .Radius(ForgeMetrics.RadiusSm)
+                                        .Fill(p.SurfaceSubtle)
+                                        .Border(1f, p.Border)
+                                        .ScrollY()
+                                        .Scrollbars(ForgeMetrics.ScrollBarSize, false))
+                                    {
+                                        ForgeTranscript.RenderMarkdownDocument(
+                                            ui,
+                                            p,
+                                            questionPreviewDoc,
+                                            richStyle,
+                                            WrapCommand(wrap, DockedQuestionOpenQuestionPreviewLinkCommand),
+                                            -1,
+                                            _dockedQuestionPreviewImageLoader,
+                                            onOpenMermaidViewer: CreateDockedQuestionPreviewMermaidOpener(option: false, wrap),
+                                            onOpenImageLink: CreateDockedQuestionPreviewImageLinkOpener(option: false, wrap));
+                                    }
+
+                                    if (questionPreview.MarkdownText.Length > 700 ||
+                                        questionPreview.MarkdownText.Contains("```mermaid", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        ui.ForgeButton(
+                                            expanded ? Loc.Instance["questions.preview.showLess"] : Loc.Instance["questions.preview.showAll"],
+                                            WrapCommand(wrap, DockedQuestionTogglePreviewCommand),
+                                            tier: ForgeButtonTier.Flat,
+                                            size: ForgeButtonSize.Compact);
+                                    }
+                                }
+                            }
+
+                            for (var i = 0; i < question.Options.Count; i++)
+                            {
+                                var option = question.Options[i];
+                                var isSelected = question.MultiSelect
+                                    ? prompt.MultiSelections[qIndex].Contains(i)
+                                    : prompt.SingleSelections[qIndex] == i;
+                                var recommended = option.Label.EndsWith("(recommended)", StringComparison.OrdinalIgnoreCase);
+                                var displayLabel = recommended ? option.Label[..^"(recommended)".Length].TrimEnd() : option.Label;
+                                using (ui.Column(id: i)
                                     .FillWidth()
-                                    .Pad(new Edges(8f, 6f, 8f, 6f))
-                                    .Gap(8f)
-                                    .HoverFill(p.SurfaceHover)
-                                    .Cursor(PointerCursor.Pointer)
-                                    .Focusable(true)
-                                    .FocusRing(true)
-                                    .ItemsStart()
-                                    .OnClick(optCmd)
-                                    .OnKey(Keys.Enter, optCmd)
-                                    .OnKey(Keys.Space, WrapCommand(wrap, DockedQuestionOptionNoteCommand(i))))
+                                    .Gap(0f)
+                                    .Radius(ForgeMetrics.RadiusMd)
+                                    .Fill(isSelected ? p.BrandTint : p.CardBg)
+                                    .Border(1f, isSelected ? p.BrandAction : p.Border)
+                                    .Clip())
+                                {
+                                    var optCmd = WrapCommand(
+                                        wrap,
+                                        question.MultiSelect
+                                            ? DockedQuestionToggleMultiCommand(i)
+                                            : DockedQuestionSelectOptionCommand(i));
+                                    using (ui.Row(id: DockedQuestionOptionId(i), role: Role.Button, label: displayLabel)
+                                        .FillWidth()
+                                        .Pad(new Edges(8f, 6f, 8f, 6f))
+                                        .Gap(8f)
+                                        .HoverFill(p.SurfaceHover)
+                                        .Cursor(PointerCursor.Pointer)
+                                        .Focusable(true)
+                                        .FocusRing(true)
+                                        .ItemsStart()
+                                        .OnClick(optCmd)
+                                        .OnKey(Keys.Enter, optCmd)
+                                        .OnKey(Keys.Space, WrapCommand(wrap, DockedQuestionOptionNoteCommand(i))))
+                                    {
+                                        if (question.MultiSelect)
+                                        {
+                                            using (ui.Row()
+                                                .Size(16f)
+                                                .Radius(4f)
+                                                .Fill(isSelected ? p.BrandAction : ColorF.Transparent)
+                                                .Border(1.5f, isSelected ? p.BrandAction : p.TextMuted)
+                                                .ItemsCenter()
+                                                .Justify(Justify.Center))
+                                            {
+                                                if (isSelected)
+                                                {
+                                                    ui.Icon(ForgeIcons.Check).Size(10f).TextColor(p.TextOnBrand).Decorative();
+                                                }
+                                            }
+                                        }
+                                        else
+                                        {
+                                            using (ui.Row()
+                                                .Size(16f)
+                                                .Radius(8f)
+                                                .Border(1.5f, p.TextMuted)
+                                                .ItemsCenter()
+                                                .Justify(Justify.Center))
+                                            {
+                                                if (isSelected)
+                                                {
+                                                    ui.Box()
+                                                        .Size(8f)
+                                                        .Radius(4f)
+                                                        .Fill(p.BrandAction);
+                                                }
+                                            }
+                                        }
+
+                                        using (ui.Column().Grow().MinWidth(0f).Gap(2f))
+                                        {
+                                            using (ui.Row().Gap(6f).ItemsCenter())
+                                            {
+                                                ui.Text(displayLabel)
+                                                    .FontSize(ForgeMetrics.FontSizeSm)
+                                                    .TextColor(p.TextPrimary)
+                                                    .Wrap();
+                                                if (recommended || !string.IsNullOrEmpty(option.RecommendedReason))
+                                                {
+                                                    using (ui.Row()
+                                                        .Pad(new Edges(5f, 1f, 5f, 1f))
+                                                        .Radius(ForgeMetrics.RadiusSm)
+                                                        .Fill(p.BrandTint)
+                                                        .ItemsCenter())
+                                                    {
+                                                        ui.Text(Loc.Instance["questions.recommended"])
+                                                            .FontSize(ForgeMetrics.FontSize2xs)
+                                                            .TextColor(p.BrandAction);
+                                                    }
+                                                }
+                                            }
+
+                                            if (!string.IsNullOrEmpty(option.Description))
+                                            {
+                                                ui.Text(option.Description)
+                                                    .FontSize(ForgeMetrics.FontSizeXs)
+                                                    .TextColor(p.TextMuted)
+                                                    .Wrap();
+                                            }
+
+                                            if (!string.IsNullOrEmpty(option.RecommendedReason))
+                                            {
+                                                ui.Text(Loc.Instance.Format("questions.dock.recommendedReason", option.RecommendedReason))
+                                                    .FontSize(ForgeMetrics.FontSizeXs)
+                                                    .TextColor(p.BrandAction)
+                                                    .Wrap();
+                                            }
+                                        }
+                                    }
+
+                                    if (isSelected)
+                                    {
+                                        if (prompt.OptionNoteEditors[qIndex] is not { } noteEditors || i >= noteEditors.Length)
+                                        {
+                                            var newEditors = new TextEditor?[question.Options.Count];
+                                            if (prompt.OptionNoteEditors[qIndex] is { } oldEditors)
+                                            {
+                                                Array.Copy(oldEditors, newEditors, Math.Min(oldEditors.Length, newEditors.Length));
+                                            }
+
+                                            prompt.OptionNoteEditors[qIndex] = newEditors;
+                                            noteEditors = newEditors;
+                                        }
+
+                                        var noteEditor = noteEditors[i] ??= new TextEditor { Multiline = true };
+                                        if (noteEditor.Text.IsEmpty && !string.IsNullOrEmpty(prompt.OptionNotes[qIndex][i]))
+                                        {
+                                            noteEditor.SetText(prompt.OptionNotes[qIndex][i]);
+                                        }
+
+                                        using (ui.Column().FillWidth().Pad(new Edges(34f, 0f, 8f, 8f)))
+                                        {
+                                            ui.ForgeTextArea(
+                                                noteEditor,
+                                                Loc.Instance["questions.card.note"],
+                                                minHeight: 32f,
+                                                maxHeight: 140f,
+                                                onCtrlEnter: WrapCommand(wrap, DockedQuestionSubmitCommand),
+                                                onChange: WrapCommand(wrap, DockedQuestionOptionNoteChangedCommand(i)),
+                                                id: DockedQuestionOptionNoteId(i));
+                                        }
+                                    }
+                                }
+                            }
+
+                            var ownAnswerSelected = prompt.IsOtherSelected(qIndex);
+                            using (ui.Column()
+                                .FillWidth()
+                                .Pad(new Edges(8f, 6f, 8f, 6f))
+                                .Gap(4f)
+                                .Radius(ForgeMetrics.RadiusMd)
+                                .Fill(ownAnswerSelected ? p.BrandTint : p.CardBg)
+                                .Border(1f, ownAnswerSelected ? p.BrandAction : p.Border))
+                            {
+                                using (ui.Row().FillWidth().Gap(8f).ItemsCenter())
                                 {
                                     if (question.MultiSelect)
                                     {
-                                        using (ui.Row()
+                                        using (ui.Row(role: Role.Button, label: prompt.IncludeOwnAnswer[qIndex] ? Loc.Instance["questions.own.exclude"] : Loc.Instance["questions.own.include"])
                                             .Size(16f)
                                             .Radius(4f)
-                                            .Fill(isSelected ? p.BrandAction : ColorF.Transparent)
-                                            .Border(1.5f, isSelected ? p.BrandAction : p.TextMuted)
-                                            .ItemsCenter()
-                                            .Justify(Justify.Center))
+                                            .Fill(ownAnswerSelected ? p.BrandAction : ColorF.Transparent)
+                                            .Border(1.5f, ownAnswerSelected ? p.BrandAction : p.TextMuted)
+                                            .Cursor(PointerCursor.Pointer)
+                                            .OnClick(WrapCommand(wrap, DockedQuestionToggleMultiOwnCommand)))
                                         {
-                                            if (isSelected)
+                                            if (ownAnswerSelected)
                                             {
                                                 ui.Icon(ForgeIcons.Check).Size(10f).TextColor(p.TextOnBrand).Decorative();
                                             }
@@ -8842,7 +9129,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                                             .ItemsCenter()
                                             .Justify(Justify.Center))
                                         {
-                                            if (isSelected)
+                                            if (ownAnswerSelected)
                                             {
                                                 ui.Box()
                                                     .Size(8f)
@@ -8852,143 +9139,21 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                                         }
                                     }
 
-                                    using (ui.Column().Grow().MinWidth(0f).Gap(2f))
-                                    {
-                                        using (ui.Row().Gap(6f).ItemsCenter())
-                                        {
-                                            ui.Text(displayLabel)
-                                                .FontSize(ForgeMetrics.FontSizeSm)
-                                                .TextColor(p.TextPrimary)
-                                                .Wrap();
-                                            if (recommended || !string.IsNullOrEmpty(option.RecommendedReason))
-                                            {
-                                                using (ui.Row()
-                                                    .Pad(new Edges(5f, 1f, 5f, 1f))
-                                                    .Radius(ForgeMetrics.RadiusSm)
-                                                    .Fill(p.BrandTint)
-                                                    .ItemsCenter())
-                                                {
-                                                    ui.Text(Loc.Instance["questions.recommended"])
-                                                        .FontSize(ForgeMetrics.FontSize2xs)
-                                                        .TextColor(p.BrandAction);
-                                                }
-                                            }
-                                        }
-
-                                        if (!string.IsNullOrEmpty(option.Description))
-                                        {
-                                            ui.Text(option.Description)
-                                                .FontSize(ForgeMetrics.FontSizeXs)
-                                                .TextColor(p.TextMuted)
-                                                .Wrap();
-                                        }
-
-                                        if (!string.IsNullOrEmpty(option.RecommendedReason))
-                                        {
-                                            ui.Text(Loc.Instance.Format("questions.dock.recommendedReason", option.RecommendedReason))
-                                                .FontSize(ForgeMetrics.FontSizeXs)
-                                                .TextColor(p.BrandAction)
-                                                .Wrap();
-                                        }
-                                    }
+                                    ui.Text(Loc.Instance["questions.own.title"])
+                                        .FontSize(ForgeMetrics.FontSizeSm)
+                                        .TextColor(p.TextPrimary);
                                 }
 
-                                if (isSelected)
-                                {
-                                    if (prompt.OptionNoteEditors[qIndex] is not { } noteEditors || i >= noteEditors.Length)
-                                    {
-                                        var newEditors = new TextEditor?[question.Options.Count];
-                                        if (prompt.OptionNoteEditors[qIndex] is { } oldEditors)
-                                        {
-                                            Array.Copy(oldEditors, newEditors, Math.Min(oldEditors.Length, newEditors.Length));
-                                        }
-
-                                        prompt.OptionNoteEditors[qIndex] = newEditors;
-                                        noteEditors = newEditors;
-                                    }
-
-                                    var noteEditor = noteEditors[i] ??= new TextEditor { Multiline = true };
-                                    if (noteEditor.Text.IsEmpty && !string.IsNullOrEmpty(prompt.OptionNotes[qIndex][i]))
-                                    {
-                                        noteEditor.SetText(prompt.OptionNotes[qIndex][i]);
-                                    }
-
-                                    using (ui.Column().FillWidth().Pad(new Edges(34f, 0f, 8f, 8f)))
-                                    {
-                                        ui.ForgeTextArea(
-                                            noteEditor,
-                                            Loc.Instance["questions.card.note"],
-                                            minHeight: 32f,
-                                            maxHeight: 140f,
-                                            onCtrlEnter: WrapCommand(wrap, DockedQuestionSubmitCommand),
-                                            onChange: WrapCommand(wrap, DockedQuestionOptionNoteChangedCommand(i)),
-                                            id: DockedQuestionOptionNoteId(i));
-                                    }
-                                }
+                                var ownEditor = EnsurePromptEditor(prompt.OwnAnswerEditors, qIndex, prompt.OwnAnswers[qIndex]);
+                                ui.ForgeTextArea(
+                                    ownEditor,
+                                    Loc.Instance["questions.own.placeholder"],
+                                    minHeight: 32f,
+                                    maxHeight: 120f,
+                                    onCtrlEnter: WrapCommand(wrap, DockedQuestionSubmitCommand),
+                                    onChange: WrapCommand(wrap, DockedQuestionOwnAnswerChangedCommand),
+                                    id: "docked_q_own_answer");
                             }
-                        }
-
-                        var ownAnswerSelected = prompt.IsOtherSelected(qIndex);
-                        using (ui.Column()
-                            .FillWidth()
-                            .Pad(new Edges(8f, 6f, 8f, 6f))
-                            .Gap(4f)
-                            .Radius(ForgeMetrics.RadiusMd)
-                            .Fill(ownAnswerSelected ? p.BrandTint : p.CardBg)
-                            .Border(1f, ownAnswerSelected ? p.BrandAction : p.Border))
-                        {
-                            using (ui.Row().FillWidth().Gap(8f).ItemsCenter())
-                            {
-                                if (question.MultiSelect)
-                                {
-                                    using (ui.Row(role: Role.Button, label: prompt.IncludeOwnAnswer[qIndex] ? Loc.Instance["questions.own.exclude"] : Loc.Instance["questions.own.include"])
-                                        .Size(16f)
-                                        .Radius(4f)
-                                        .Fill(ownAnswerSelected ? p.BrandAction : ColorF.Transparent)
-                                        .Border(1.5f, ownAnswerSelected ? p.BrandAction : p.TextMuted)
-                                        .Cursor(PointerCursor.Pointer)
-                                        .OnClick(WrapCommand(wrap, DockedQuestionToggleMultiOwnCommand)))
-                                    {
-                                        if (ownAnswerSelected)
-                                        {
-                                            ui.Icon(ForgeIcons.Check).Size(10f).TextColor(p.TextOnBrand).Decorative();
-                                        }
-                                    }
-                                }
-                                else
-                                {
-                                    using (ui.Row()
-                                        .Size(16f)
-                                        .Radius(8f)
-                                        .Border(1.5f, p.TextMuted)
-                                        .ItemsCenter()
-                                        .Justify(Justify.Center))
-                                    {
-                                        if (ownAnswerSelected)
-                                        {
-                                            ui.Box()
-                                                .Size(8f)
-                                                .Radius(4f)
-                                                .Fill(p.BrandAction);
-                                        }
-                                    }
-                                }
-
-                                ui.Text(Loc.Instance["questions.own.title"])
-                                    .FontSize(ForgeMetrics.FontSizeSm)
-                                    .TextColor(p.TextPrimary);
-                            }
-
-                            var ownEditor = EnsurePromptEditor(prompt.OwnAnswerEditors, qIndex, prompt.OwnAnswers[qIndex]);
-                            ui.ForgeTextArea(
-                                ownEditor,
-                                Loc.Instance["questions.own.placeholder"],
-                                minHeight: 32f,
-                                maxHeight: 120f,
-                                onCtrlEnter: WrapCommand(wrap, DockedQuestionSubmitCommand),
-                                onChange: WrapCommand(wrap, DockedQuestionOwnAnswerChangedCommand),
-                                id: "docked_q_own_answer");
-                        }
                         }
 
                         if (hasOptionPreviews)

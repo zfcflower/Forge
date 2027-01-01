@@ -27,6 +27,13 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     /// </summary>
     private readonly ConcurrentDictionary<string, byte> _backgroundTurnsRunning = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// The sessions this window has launched a turn for whose run has not unwound yet. Only the launch's own teardown
+    /// removes an entry, so a stale-busy sweep can tell a mark it may drop from one a launch still stands on: between
+    /// the launch and the backend registering its turn, <c>HasActiveTurn</c> is still false.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, byte> _turnsInFlight = new(StringComparer.Ordinal);
+
     private long NextTurnGeneration() => Interlocked.Increment(ref _turnSequence);
 
     /// <summary>
@@ -57,6 +64,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         // Every window turn is marked busy from launch until its run finishes, including one that starts on the active
         // tab and later becomes a parked background turn; IsBusy and the sidebar running mark read this table.
         _backgroundTurnsRunning.TryAdd(session.Id, 0);
+        _turnsInFlight.TryAdd(session.Id, 0);
         var ended = new DeliveredTurnResult(SessionReplyStatus.Completed, null);
         _ = Task.Run(async () =>
         {
@@ -93,7 +101,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 {
                     if (string.Equals(_activeLiveSession?.Id, session.Id, StringComparison.Ordinal))
                     {
-                        if (turnGen == Interlocked.Read(ref _turnGeneration) &&
+                        if (turnGen == KnownTurnGeneration(session.Id) &&
                             _liveTurn is { Finalized: false } turn && turn.SessionId == session.Id)
                         {
                             FinalizeLiveTurn(turn, ForgeTurnStatus.Stopped, Loc.Instance["settings.mcp.row.stopped"], Loc.Instance["settings.mcp.row.stopped"], null);
@@ -115,7 +123,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 {
                     if (string.Equals(_activeLiveSession?.Id, session.Id, StringComparison.Ordinal))
                     {
-                        if (turnGen == Interlocked.Read(ref _turnGeneration) &&
+                        if (turnGen == KnownTurnGeneration(session.Id) &&
                             _liveTurn is { Finalized: false } turn && turn.SessionId == session.Id)
                         {
                             FinalizeLiveTurn(turn, ForgeTurnStatus.Failed, Loc.Instance["automations.settings.status.failed"], "本轮无法运行：" + ex.Message, ex.Message);
@@ -157,13 +165,22 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 EnqueueUiUpdate(() =>
                 {
                     _backgroundTurnsRunning.TryRemove(session.Id, out _);
+                    _turnsInFlight.TryRemove(session.Id, out _);
                     var isFacingSession = string.Equals(_activeLiveSession?.Id, session.Id, StringComparison.Ordinal);
 
                     if (isFacingSession)
                     {
-                        if (turnGen == Interlocked.Read(ref _turnGeneration))
+                        // The round the view follows is over: clear its running mark unless a newer round of this session
+                        // is really in flight (the backend holds it). Judging by the generation alone left the mark
+                        // standing when another session's turn moved the generation, and a session the window reads
+                        // busy takes neither a receipt nor a new turn.
+                        if (turnGen == KnownTurnGeneration(session.Id) || !backend.HasActiveTurn(session.Id))
                         {
                             _isRunning = false;
+                            if (string.Equals(_runningLiveSessionId, session.Id, StringComparison.Ordinal))
+                            {
+                                _runningLiveSessionId = null;
+                            }
                         }
 
                         if (todos is not null)
@@ -188,8 +205,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                         RebuildSessionHistoryEntries();
                     }
                     else if (_sessionUiStates.TryGetValue(session.Id, out var bgState) &&
-                             bgState.TurnGeneration == turnGen)
+                             (bgState.TurnGeneration == turnGen || !backend.HasActiveTurn(session.Id)))
                     {
+                        // Whatever generation the parked snapshot holds, this round is over and no newer one of this
+                        // session is running: the parked view's mark must go, or coming back to the session finds it
+                        // still reading "running" with nothing to take a receipt.
                         bgState.IsRunning = false;
                         if (string.Equals(bgState.RunningLiveSessionId, session.Id, StringComparison.Ordinal))
                         {

@@ -10,6 +10,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             SignalSessionIdle(sessionId);
             TryAnnouncePendingTurnDone(sessionId);
+            // The session reads idle again: a receipt the window could not take while it read busy belongs in the
+            // session now, not left in the sender's durable outbox waiting for an event that already happened.
+            FlushPendingSessionMessages(sessionId);
         });
 
     /// <summary>

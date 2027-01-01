@@ -874,6 +874,55 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             _liveTurnNumber = savedTurnNumber;
         }
 
+        // Regression: the round an event belongs to is its session's own. A turn another session starts moves that
+        // session's generation; the running round's events must still reach this view, or the view reads "running" with
+        // nothing running - which kept the session busy for good and took no receipt ever again.
+        {
+            var savedActiveSession = _activeLiveSession;
+            var savedTurn = _liveTurn;
+            var savedRunning = _isRunning;
+            var savedRunningId = _runningLiveSessionId;
+            var savedTurnNumber = _liveTurnNumber;
+            var savedGeneration = Interlocked.Read(ref _turnGeneration);
+            const string ownId = "verify-bar-own-round";
+            const string foreignId = "verify-bar-foreign-round";
+            var own = new SessionInfo(ownId, TranscriptWorkspaceRoot, "Own", DateTimeOffset.UtcNow);
+
+            _transcriptItems.Clear();
+            _transcriptRows.Reset(0);
+            _liveTurn = null;
+            _liveTurnNumber = 0;
+            _activeLiveSession = own;
+            var ownGen = NextTurnGeneration();
+            SetLiveTurnGeneration(ownId, ownGen);
+            _isRunning = true;
+            _runningLiveSessionId = ownId;
+            StartLiveTurn(ownId, model, "own prompt", null);
+
+            // Another session's round starts and moves the window's generation field.
+            SetLiveTurnGeneration(foreignId, NextTurnGeneration());
+            ProcessBackendSessionEntry(
+                new StampedAgentEvent
+                {
+                    SessionId = ownId,
+                    Event = new AgentToolStarted("root", new ToolCall("call_own_round", "shell", "{}")),
+                    SessionOwned = false,
+                    Model = null,
+                    TurnGeneration = ownGen,
+                },
+                replay: false);
+            var ownRoundSteps = _liveTurn?.AllSteps.Count ?? 0;
+            Check(ownRoundSteps == 1,
+                $"Expected this round's own event to reach its view after another session's round moved the window field [steps={ownRoundSteps}]");
+
+            _activeLiveSession = savedActiveSession;
+            _liveTurn = savedTurn;
+            _isRunning = savedRunning;
+            _runningLiveSessionId = savedRunningId;
+            _liveTurnNumber = savedTurnNumber;
+            Interlocked.Exchange(ref _turnGeneration, savedGeneration);
+        }
+
         return string.Join(" | ", errors);
     }
 
