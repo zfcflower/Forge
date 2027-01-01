@@ -128,7 +128,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private List<ForgeComposerModelRow> _composerModelRows = [];
     private readonly List<ForgeModelInfo> _composerModelInfos = [];
     private readonly HashSet<string> _expandedModelGroups = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _hiddenComposerModels = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly IReadOnlyDictionary<string, string[]> EmptyHiddenModels =
+        new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+
+    private IReadOnlyDictionary<string, string[]> _hiddenComposerModels = EmptyHiddenModels;
     private string _lastModelSearchText = "\0";
     private string _composerModelStatus = string.Empty;
 
@@ -265,42 +268,25 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         _activeModelOptions = opts;
-        var hidden = LoadComposerHiddenModels();
-        _hiddenComposerModels.Clear();
-        foreach (var model in hidden)
-        {
-            _hiddenComposerModels.Add(model);
-        }
+        _hiddenComposerModels = LoadComposerHiddenModels();
     }
 
-    private HashSet<string> LoadComposerHiddenModels()
+    private IReadOnlyDictionary<string, string[]> LoadComposerHiddenModels()
     {
-        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (_backend is null)
         {
-            return result;
+            return EmptyHiddenModels;
         }
 
         try
         {
-            var prefs = ForgeSettingsStore.LoadPreferencesSnapshot(_backend.Paths.SettingsPath);
-            if (prefs.ModelsHidden is { Length: > 0 } hidden)
-            {
-                foreach (var name in hidden)
-                {
-                    if (!string.IsNullOrWhiteSpace(name))
-                    {
-                        result.Add(name);
-                    }
-                }
-            }
+            return ForgeSettingsStore.LoadPreferencesSnapshot(_backend.Paths.SettingsPath).ModelsHidden ?? EmptyHiddenModels;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
             ForgeLog.Warn("composer", "hidden model preferences could not be read: " + ex.Message, ex);
+            return EmptyHiddenModels;
         }
-
-        return result;
     }
 
     private static string FormatComposerModelMeta(ModelMetadata? metadata)
@@ -472,7 +458,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         var info = _composerModelInfos[index];
         var pinned = _pinnedModels.Contains(info.ModelId);
-        if (_hiddenComposerModels.Contains(info.ModelId) && !IsComposerCurrentModel(index) && !pinned)
+        if (ForgeHiddenModels.Contains(_hiddenComposerModels, info.ProviderId, info.ModelId) &&
+            !IsComposerCurrentModel(index) && !pinned)
         {
             return false;
         }

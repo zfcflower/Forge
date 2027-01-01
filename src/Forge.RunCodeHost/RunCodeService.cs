@@ -10,8 +10,9 @@ using CodeExecutionOptions = Forge.Plugin.Sdk.CodeExecutionOptions;
 namespace Forge.RunCodeHost;
 
 /// <summary>
-/// Approval path of one inner call of a script: receives the session the run belongs to, the approval request and the
-/// call's cancellation token. A null path fails closed: every side-effecting inner call is refused.
+/// Approval path of one inner call of a script: receives the session that owns the run's agent tree (the owning main
+/// session, never the sub-agent's own child session), the approval request and the call's cancellation token. A null path
+/// fails closed: every side-effecting inner call is refused.
 /// </summary>
 public delegate ValueTask<ApprovalDecision> RunCodeApprovalPath(
     string sessionId,

@@ -284,7 +284,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
             OnDismissRowContextMenu: DismissRowContextMenuCommand,
             OnCopySelection: CopySelectedTextCommand,
             OnOpenRowContextMenu: OpenRowContextMenuCommand,
-            OnToggleTurnSteps: PackToggleTurnStepsCommand,
+            OnToggleTurnSteps: ToggleTurnStepsCommand,
             OnToggleStepDetail: PackStepDetailCommand,
             OnCopyRow: CopyTranscriptRowCommand,
             OnEditUserRow: EditUserRowCommand,
@@ -300,7 +300,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
             OnQuestionToggleDock: OpenDockedQuestionCommand,
             OnToggleCompaction: ToggleCompactionRowCommand,
             OnOpenTurnCluster: PackOpenTurnClusterCommand,
-            OnDrillClusterStep: PackDrillClusterStepCommand,
+            OnDrillClusterStep: DrillClusterStepCommand,
             OnBackToCluster: BackToClusterCommand,
             OnCloseTurnDrawer: CloseTurnDrawerCommand,
             OnRevertUserRow: RevertUserRowCommand,
@@ -1274,12 +1274,21 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
     [Command]
     private void JumpToLatest()
     {
+        ScrollTranscriptToEnd();
+        RefreshTelemetryText();
+    }
+
+    // CushtyUI's ScrollToRow brings a row into view, and a row taller than the view - a long answer - comes to its
+    // TOP, which drops a chat into the middle of its last message and leaves the end for good. A transcript goes to
+    // its end by its end's offset instead: past the content, UiApp.ScrollTo hands a ListRows list to ListRows.GoTo
+    // with the last row and a band's depth into it, which the list's next layout clamps to the very end, padding and
+    // all. While the list is at its end, StickToEnd follows what comes there by itself, so nothing is asked then.
+    private void ScrollTranscriptToEnd()
+    {
         if (_transcriptItems.Count > 0)
         {
-            ScrollToRow(TranscriptListId, _transcriptItems.Count - 1);
+            ScrollTo(TranscriptListId, float.MaxValue, float.NaN);
         }
-
-        RefreshTelemetryText();
     }
 
     [Command]
@@ -1324,26 +1333,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
         _contextMenuRowIndex = -1;
     }
 
-    private Command PackToggleTurnStepsCommand(int row, int stepIndex)
-    {
-        if (row is < 0 or >= 0x7FFFFF || stepIndex is < 0 or >= 256)
-        {
-            return ToggleTurnStepsCommand(-1);
-        }
-
-        return ToggleTurnStepsCommand((row << 8) | (stepIndex & 0xFF));
-    }
-
     [Command]
-    private void ToggleTurnSteps(int packed)
+    private void ToggleTurnSteps(int rowIndex, int stepIndex)
     {
-        if (packed < 0)
-        {
-            return;
-        }
-
-        var rowIndex = packed >> 8;
-        var stepIndex = packed & 0xFF;
         if (_transcriptItems.IsRealRow(rowIndex))
         {
             var item = _transcriptItems[rowIndex];
@@ -1365,27 +1357,30 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
         }
     }
 
+    // A cluster names three things - its row, the segment it starts at and how many segments it merges - and a command
+    // carries two values of 8 bytes at most, so the three share one 64-bit word: 23 bits of row (one sign bit is left so
+    // a packed word stays positive beside the -1 sentinel), 20 of first segment and 20 of merged segments.
     private Command PackOpenTurnClusterCommand(int row, int first, int count)
     {
-        if (row is < 0 or >= 262144 || first is < 0 or >= 128 || count is <= 0 or > 64)
+        if (row is < 0 or >= 0x800000 || first is < 0 or >= 0x100000 || count is <= 0 or > 0x100000)
         {
             return OpenTurnClusterCommand(-1);
         }
 
-        return OpenTurnClusterCommand((row << 13) | ((first & 0x7F) << 6) | ((count - 1) & 0x3F));
+        return OpenTurnClusterCommand(((long)row << 40) | ((long)first << 20) | (uint)(count - 1));
     }
 
     [Command]
-    private void OpenTurnCluster(int packed)
+    private void OpenTurnCluster(long packed)
     {
         if (packed < 0)
         {
             return;
         }
 
-        var rowIndex = packed >> 13;
-        var first = (packed >> 6) & 0x7F;
-        var count = (packed & 0x3F) + 1;
+        var rowIndex = (int)(packed >> 40);
+        var first = (int)((packed >> 20) & 0xFFFFF);
+        var count = (int)(packed & 0xFFFFF) + 1;
         if (_transcriptItems.IsRealRow(rowIndex))
         {
             var item = _transcriptItems[rowIndex];
@@ -1409,26 +1404,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
         }
     }
 
-    private Command PackDrillClusterStepCommand(int row, int stepIndex)
-    {
-        if (row is < 0 or >= 0x7FFFFF || stepIndex is < 0 or >= 256)
-        {
-            return DrillClusterStepCommand(-1);
-        }
-
-        return DrillClusterStepCommand((row << 8) | (stepIndex & 0xFF));
-    }
-
     [Command]
-    private void DrillClusterStep(int packed)
+    private void DrillClusterStep(int rowIndex, int stepIndex)
     {
-        if (packed < 0)
-        {
-            return;
-        }
-
-        var rowIndex = packed >> 8;
-        var stepIndex = packed & 0xFF;
         if (_transcriptItems.IsRealRow(rowIndex))
         {
             var item = _transcriptItems[rowIndex];
@@ -2947,7 +2925,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
     {
         if (_transcriptItems.Count > 0)
         {
-            ScrollToRow(TranscriptListId, _transcriptItems.Count - 1);
+            ScrollTranscriptToEnd();
             RefreshTelemetryText();
             Invalidate();
         }

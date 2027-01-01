@@ -27,14 +27,14 @@ public sealed class TodoUpdateTool : ITool
     private readonly IStepCommitter? committer;
     private readonly StepReviewLedger? ledger;
     private readonly Func<ToolContext, TodoItem, CancellationToken, ValueTask>? stepDone;
-    private readonly Func<bool>? stepReviews;
+    private readonly Func<bool>? stepReviewsEnabled;
 
     public TodoUpdateTool(
         ITodoStore store,
         IStepCommitter? committer = null,
         StepReviewLedger? ledger = null,
         Func<ToolContext, TodoItem, CancellationToken, ValueTask>? stepDone = null,
-        Func<bool>? stepReviews = null)
+        Func<bool>? stepReviewsEnabled = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         this.store = store;
@@ -43,7 +43,7 @@ public sealed class TodoUpdateTool : ITool
         this.committer = committer;
         this.ledger = ledger;
         this.stepDone = stepDone;
-        this.stepReviews = stepReviews;
+        this.stepReviewsEnabled = stepReviewsEnabled;
     }
 
     public ToolDefinition Definition => new(Name, Description, SchemaJson);
@@ -318,9 +318,10 @@ public sealed class TodoUpdateTool : ITool
 
     /// <summary>
     /// The one review the agent has to start itself: a step that just completed with a change set no verdict covers and that
-    /// the host will not re-review on its own. Silent while agent-triggered step reviews are off, for a step that changed no
-    /// files, and whenever the host owns the step's next review (a delivered auto-fix round), so the reminder never asks for
-    /// a second review of the same delta.
+    /// the host will not re-review on its own. Silent while agent-triggered step reviews are off, when the caller's tool
+    /// set does not hold <c>spawn_agent</c>, for a step that changed no files, for a step whose auto-fix history is terminal,
+    /// and whenever the host owns the step's next review (a delivered auto-fix round), so the reminder never asks for a
+    /// second review of the same delta or sends the agent after a review the last report told it to stop.
     /// </summary>
     private async ValueTask<string?> StepReviewNudgeAsync(
         ToolContext context,
@@ -329,7 +330,8 @@ public sealed class TodoUpdateTool : ITool
         bool commitSucceeded,
         CancellationToken ct)
     {
-        if (ledger is null || stepReviews?.Invoke() != true || context.AgentDepth != 0 || !commitSucceeded)
+        if (ledger is null || stepReviewsEnabled?.Invoke() != true || context.AgentDepth != 0 || !commitSucceeded
+            || context.Tools is not { } tools || !tools.TryGet(SpawnAgentTool.Name, out _))
         {
             return null;
         }
@@ -341,7 +343,7 @@ public sealed class TodoUpdateTool : ITool
 
         await ledger.EnsureLoadedAsync(context.SessionId, ct).ConfigureAwait(false);
         if (ledger.TryGetReviewPending(context.SessionId, step.Id, out _)
-            || ledger.Rounds(context.SessionId, step.Id) < 0
+            || ledger.Rounds(context.SessionId, step.Id) == StepReviewLedger.TerminalRounds
             || ledger.CanAutoRereview(context.SessionId, step))
         {
             return null;
@@ -355,7 +357,8 @@ public sealed class TodoUpdateTool : ITool
             return null;
         }
 
-        return "review: step " + step.Id + " changed files — request its step review with spawn_agent (kind: \"Reviewer\", review.stepId: \"" + step.Id + "\").";
+        return "review: step " + step.Id + " changed files — request its step review with spawn_agent " +
+               "(kind: \"Reviewer\", task: \"review step " + step.Id + "'s change set\", review.stepId: \"" + step.Id + "\").";
     }
 
     private async ValueTask<string?> PlanCompleteNudgeAsync(ToolContext context, TodoPlanView plan, CancellationToken ct)

@@ -153,8 +153,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     }
 
     private readonly Dictionary<CodeTabState, CodeLspDocument> _codeLspDocuments = [];
-    private LanguageSessionPool? _codeLspPool;
-    private Task<LanguageSessionPool>? _codeLspPoolTask;
     private int _uiThreadId = Environment.CurrentManagedThreadId;
 
     private Task<T> RunOnUiThreadAsync<T>(Func<T> action)
@@ -698,55 +696,18 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
     }
 
-    private Task<LanguageSessionPool> GetCodeLspPoolAsync() => _codeLspPoolTask ??= CreateCodeLspPoolAsync();
-
-    private async Task<LanguageSessionPool> CreateCodeLspPoolAsync()
-    {
-        var registry = await LanguageRegistry.LoadAsync(null).ConfigureAwait(false);
-        IReadOnlyList<DiscoveredLanguageServer> discovered = [];
-        try
-        {
-            discovered = LanguageServerDiscovery.Discover();
-            registry = registry.WithDiscoveredServers(discovered);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            Forge.Logging.ForgeLog.Warn("lsp", "language server discovery failed: " + ex.Message);
-        }
-
-        var discoveredSnapshot = discovered;
-        ValueTask<LanguageRegistry> ResolveWorkspace(string workspace, CancellationToken ct) =>
-            ResolveWorkspaceLanguagesAsync(workspace, discoveredSnapshot, ct);
-
-        var pool = new LanguageSessionPool(registry, new LanguageSessionPoolOptions
-        {
-            Log = static message => Forge.Logging.ForgeLog.Warn("lsp", message),
-            RegistryForWorkspace = ResolveWorkspace,
-        });
-        if (Volatile.Read(ref _disposedFlag) != 0 || _isDisposing)
-        {
-            pool.Abort();
-            return pool;
-        }
-
-        Volatile.Write(ref _codeLspPool, pool);
-        return pool;
-    }
-
-    private static async ValueTask<LanguageRegistry> ResolveWorkspaceLanguagesAsync(
-        string workspace,
-        IReadOnlyList<DiscoveredLanguageServer> discovered,
-        CancellationToken ct)
-    {
-        var loaded = await LanguageRegistry.LoadAsync(workspace, ct: ct).ConfigureAwait(false);
-        return loaded.WithDiscoveredServers(discovered);
-    }
-
     private async Task AttachCodeLspAsync(CodeLspDocument doc)
     {
         try
         {
-            var pool = await GetCodeLspPoolAsync().ConfigureAwait(false);
+            if (_backend is null)
+            {
+                return;
+            }
+
+            // The app's one language-server pool: the code-intelligence tools ask the same servers, so a workspace and
+            // language never run two of them.
+            var pool = _backend.LanguagePool;
             doc.Pool = pool;
             var registry = await pool.GetRegistryAsync(doc.WorkspacePath, doc.Cts.Token).ConfigureAwait(false);
             var language = registry.DetectByPath(doc.FullPath);
@@ -4564,23 +4525,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         _codeLspDocuments.Clear();
-        var pool = Interlocked.Exchange(ref _codeLspPool, null);
-        pool?.Abort();
-        if (pool is null && _codeLspPoolTask is { } pendingPoolTask)
-        {
-            _ = pendingPoolTask.ContinueWith(
-                static t =>
-                {
-                    if (t.IsCompletedSuccessfully)
-                    {
-                        t.Result.Abort();
-                    }
-                },
-                CancellationToken.None,
-                TaskContinuationOptions.ExecuteSynchronously,
-                TaskScheduler.Default);
-        }
-        _codeLspPoolTask = null;
     }
 
     private static bool MatchesDiagnosticFilter(CodeLspDocument doc, LspDiagnostic diagnostic)

@@ -798,11 +798,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         SeedPromptHistoryFromTranscript();
         _transcriptRows.Reset(_transcriptItems.Count);
         NormalizeMainCompactionBoundary(promoteNewestCompleted: false);
-        if (_transcriptItems.Count > 0)
-        {
-            ScrollToRow(TranscriptListId, _transcriptItems.Count - 1);
-        }
-
         RefreshTelemetryText();
         if (loadSubAgents && session is not null)
         {
@@ -1270,7 +1265,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
         else
         {
-            var wasAtEnd = _transcriptRows.AtEnd;
             _transcriptItems.Add(userRow);
             _transcriptRows.Add(1);
             // clear previous "latest prompt" flag
@@ -1281,11 +1275,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     _transcriptItems[i].IsLatestPrompt = false;
                     break;
                 }
-            }
-
-            if (wasAtEnd)
-            {
-                ScrollToRow(TranscriptListId, _transcriptItems.Count - 1);
             }
         }
 
@@ -1362,7 +1351,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         return meta;
     }
 
-    private void AddTurnRow(ForgeLiveTurnState turn, ForgeTranscriptItem row, bool scroll = true)
+    private void AddTurnRow(ForgeLiveTurnState turn, ForgeTranscriptItem row)
     {
         if (turn.Owner is { } owner)
         {
@@ -1372,14 +1361,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return;
         }
 
-        var wasAtEnd = _transcriptRows.AtEnd;
         LinkPreviousRail(_transcriptItems, row);
         _transcriptItems.Add(row);
         _transcriptRows.Add(1);
-        if (scroll && wasAtEnd)
-        {
-            ScrollToRow(TranscriptListId, _transcriptItems.Count - 1);
-        }
     }
 
     private static void LinkPreviousRail(IReadOnlyList<ForgeTranscriptItem> items, ForgeTranscriptItem next)
@@ -1549,6 +1533,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             Id = "live_proc_" + Guid.NewGuid().ToString("N")[..8],
             Kind = ForgeTranscriptRowKind.TurnProcess,
             Seq = turnSeq,
+            Round = turn.TurnNumber,
             Timestamp = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
             StageIndex = turn.StageCount,
             TurnStatus = ForgeTurnStatus.Running,
@@ -1971,10 +1956,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         var newDoc = ForgeMarkdownImages.Parse(prepared, prevDoc, streaming: true);
         turn.OpenResponse.MarkdownDoc = newDoc;
         ForgeMarkdownPaths.Linkify(newDoc, TranscriptWorkspaceRoot, prevDoc);
-        if (turn.Owner is null && _transcriptRows.AtEnd)
-        {
-            ScrollToRow(TranscriptListId, _transcriptItems.Count - 1);
-        }
+        // No scroll is asked for here: a list at its very end follows the answer growing (StickToEnd), and a reader a
+        // little above the end - less than a third of the view, where ListRows still reads it as at its end - stays
+        // where they are, as a chat does when scrolled up. Asking for a row here is what used to jump: the last answer
+        // is taller than the view, and ScrollToRow brings such a row to its top.
     }
 
     private void SealLiveResponse(ForgeLiveTurnState turn, bool intermediate)
@@ -4021,17 +4006,15 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         var model = GetComposerCurrentConfiguredModel();
-        // The backend names the round in flight by the seq of the message that opened it. Reading the round from that row
-        // keeps a page read before the prompt row landed from adopting the previous, finished round's header instead.
+        // The backend names the round in flight by the seq of the message that opened it; the header shows the transcript's
+        // own numbering, so the round is read from the replayed rows at and after that seq - a prompt row carries its own
+        // round, a receipt or resume notice is a standalone row without one and the round is the one the rows after it
+        // opened. The backend's turn number counts checkpoints (a turn that crashed before the transcript gave it a round
+        // still took one), so it never labels a header: a round the page holds no row of yet is simply the next one.
         var runningSeq = live is { ActiveTurnUserSeq: > 0 } namedSeq ? namedSeq.ActiveTurnUserSeq : _backend?.ActiveTurnUserSeq(session.Id) ?? 0;
-        var runningRound = runningSeq > 0 ? RoundOfReplayedRow(runningSeq) : 0;
-        // The round a replayed row carries is the transcript's own numbering; the backend's turn number only stands in
-        // when the page holds no row for the prompt that opened the round.
-        var roundNumber = runningRound > 0
-            ? runningRound
-            : live is { TurnNumber: > 0 } namedRound ? namedRound.TurnNumber : _liveTurnNumber + 1;
-        // Only a round the page itself names can own a replayed header row; the backend's turn number is a label for a new
-        // header, never a reason to take over a finished round's.
+        var runningRound = runningSeq > 0 ? RunningRoundOfReplayedRows(runningSeq) : 0;
+        var roundNumber = runningRound > 0 ? runningRound : _liveTurnNumber + 1;
+        // Only a round the page itself names can own a replayed header row.
         var metaRow = runningRound > 0 ? FindReplayedRoundMetaRow(runningRound) : null;
         var replayed = metaRow?.RefreshState as ForgeTurnMetaRefresh;
         var now = DateTimeOffset.UtcNow;
@@ -4400,9 +4383,15 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         return false;
     }
 
-    /// <summary>The round of the reloaded row a stored message seq belongs to; zero when that row is not in the replayed page.</summary>
-    private int RoundOfReplayedRow(long seq)
+    /// <summary>
+    /// The transcript round the turn opened at <paramref name="runningSeq"/> is drawn in: the highest round any replayed row
+    /// at or after that seq carries. A prompt row names its own round; a receipt or resume notice is a standalone notice row
+    /// with no round of its own, and the round is the one the output after it opened. Zero when the replay holds no row of
+    /// this turn yet.
+    /// </summary>
+    private int RunningRoundOfReplayedRows(long runningSeq)
     {
+        var round = 0;
         for (var i = _transcriptItems.Count - 1; i >= 0; i--)
         {
             if (!_transcriptItems.IsRealRow(i))
@@ -4411,13 +4400,13 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             }
 
             var row = _transcriptItems[i];
-            if (row.Seq == seq && row.Round > 0)
+            if (row.Seq >= runningSeq && row.Round > round)
             {
-                return row.Round;
+                round = row.Round;
             }
         }
 
-        return 0;
+        return round;
     }
 
     /// <summary>The round header of <paramref name="roundNumber"/> in the reloaded transcript, when it carried that round.</summary>
@@ -4523,7 +4512,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 ApiKey: null,
                 ApiKeyEnv: null,
                 DefaultThinking: child.Thinking ?? ThinkingEffort.Off,
-                ContextWindowTokens: 0,
                 IsConfigured: false);
             var openingRow = child.PendingOpeningRow;
             child.PendingOpeningRow = null;
@@ -4594,7 +4582,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             ApiKey: null,
             ApiKeyEnv: null,
             DefaultThinking: ThinkingEffort.Off,
-            ContextWindowTokens: 0,
             IsConfigured: false);
         var metadata = _backend.GetModelMetadata(configured);
         return SessionUsageMath.Cost(usage, metadata.Pricing) is { } cost
@@ -6086,14 +6073,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         _standaloneCompactionRow = row;
         _transcriptItems.Add(row);
         _transcriptRows.Add(1);
-        var index = _transcriptItems.Count - 1;
         _standaloneCompactionBuffer.Clear();
         _lastStandaloneCompactionTick = 0;
-        if (_transcriptRows.AtEnd)
-        {
-            ScrollToRow(TranscriptListId, index);
-        }
-
         return row;
     }
 
@@ -6207,13 +6188,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             Text = text,
             IsError = isError,
         };
-        var wasAtEnd = _transcriptRows.AtEnd;
         _transcriptItems.Add(row);
         _transcriptRows.Add(1);
-        if (wasAtEnd || _transcriptItems.Count == 1)
-        {
-            ScrollToRow(TranscriptListId, _transcriptItems.Count - 1);
-        }
     }
 
     private void CancelLiveTurnUi()

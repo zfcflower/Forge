@@ -32,7 +32,7 @@ public sealed class SessionMemoryLeakTests
 
     private static ForgeConfiguredModel TestModel(string providerId = "p1", string modelId = "m1") => new(
         providerId, "Provider", "openai", "https://example.invalid", modelId, "Model", "key",
-        ApiKeyEnv: null, ThinkingEffort.Medium, ContextWindowTokens: 128000, IsConfigured: true);
+        ApiKeyEnv: null, ThinkingEffort.Medium, IsConfigured: true);
 
     private static ForgeAppPaths CreatePaths(string tempRoot, string dataName = "data", string wsName = "ws")
     {

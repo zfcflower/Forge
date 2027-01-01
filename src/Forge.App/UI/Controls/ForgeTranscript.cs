@@ -241,6 +241,7 @@ internal sealed class ForgeTurnProcessPayload
     public float CachedBarWidth { get; set; }
     public ForgeTurnBarSlot[]? CachedBarSlots { get; set; }
     public int CachedBarSlotCount { get; set; }
+    public string[]? CachedBarLabels { get; set; }
 }
 
 internal sealed class ForgeBackgroundJobPayload
@@ -319,7 +320,7 @@ public sealed class ForgeTranscriptItem
     public required string Id { get; init; }
     public required ForgeTranscriptRowKind Kind { get; init; }
     public long Seq { get; set; }
-    public int Round { get; init; }
+    public int Round { get; set; }
     public DateTimeOffset At { get; init; }
     public string Timestamp { get; set; } = string.Empty;
     public string AuthorLabel { get; set; } = string.Empty;
@@ -446,6 +447,7 @@ public sealed class ForgeTranscriptItem
     internal float CachedBarWidth { get => _turnProcess?.CachedBarWidth ?? 0f; set { if (_turnProcess is null && value == 0f) return; EnsureTurnProcess().CachedBarWidth = value; } }
     internal ForgeTurnBarSlot[]? CachedBarSlots { get => _turnProcess?.CachedBarSlots; set { if (_turnProcess is null && value is null) return; EnsureTurnProcess().CachedBarSlots = value; } }
     internal int CachedBarSlotCount { get => _turnProcess?.CachedBarSlotCount ?? 0; set { if (_turnProcess is null && value == 0) return; EnsureTurnProcess().CachedBarSlotCount = value; } }
+    internal string[]? CachedBarLabels { get => _turnProcess?.CachedBarLabels; set { if (_turnProcess is null && value is null) return; EnsureTurnProcess().CachedBarLabels = value; } }
 
     // AssistantResponse intermediate narration pill (e.g. "过程旁白 · +22.1s")
     public string NarrationBadge { get; set; } = string.Empty;
@@ -1107,9 +1109,7 @@ public static class ForgeTranscript
                         .Width(ForgeMetrics.TimelineAxisWidth)
                         .Height(6f)
                         .Fill(item.HasRailAbove ? p.Border : ColorF.Transparent);
-                    ui.Spinner()
-                        .Size(12f)
-                        .TextColor(p.BrandAction);
+                    ui.ForgeSpinner(12f, p.BrandAction);
                     ui.Box()
                         .Width(ForgeMetrics.TimelineAxisWidth)
                         .Grow()
@@ -1289,9 +1289,7 @@ public static class ForgeTranscript
 
                 if (isStageCurrent)
                 {
-                    ui.Spinner()
-                        .Size(indicatorSize)
-                        .TextColor(dotColor);
+                    ui.ForgeSpinner(indicatorSize, dotColor);
                 }
                 else
                 {
@@ -1350,7 +1348,7 @@ public static class ForgeTranscript
                             ? Math.Max(160.0, viewportWidth - (ForgeMetrics.ChatTranscriptPadding * 2.0) - RailGutterWidth - 22.0)
                             : 600.0;
                         var trackWidthF = (float)trackWidth;
-                        var slots = GetOrComputeBarSlots(item, trackWidth, trackWidthF, out var slotCount);
+                        var slots = GetOrComputeBarSlots(item, trackWidth, trackWidthF, out var slotCount, out var slotLabels);
                         var activeSegIndex = -1;
                         for (var k = 0; k < segCount; k++)
                         {
@@ -1379,10 +1377,11 @@ public static class ForgeTranscript
                                 }
 
                                 var seg = item.Segments[slot.First];
+                                var blockLabel = slotLabels[slotIdx];
                                 // The bar carries the steps that own a segment: a slot names the steps it covers, so the
                                 // drawer and cluster navigation open the steps the user sees instead of segment
-                                // positions. A single block names its step; a cluster hands over its segment range (that
-                                // is what its packed command has room for) and the handler converts it to steps.
+                                // positions. A single block names its step; a cluster hands over its segment range and
+                                // the handler converts it to steps.
                                 var firstStepIndex = seg.StepIndex;
                                 var stepCount = item.Segments[slot.First + slot.Count - 1].StepIndex - firstStepIndex + 1;
                                 var slotCoversActive = activeSegIndex >= slot.First && activeSegIndex < slot.First + slot.Count;
@@ -1395,9 +1394,10 @@ public static class ForgeTranscript
                                     var clusterClick = callbacks.OnOpenTurnCluster is not null
                                         ? callbacks.OnOpenTurnCluster(rowIndex, slot.First, slot.Count)
                                         : callbacks.OnToggleTurnSteps(rowIndex, slot.First);
+                                    var clusterTooltip = GetClusterTooltip(stepCount);
                                     using (ui.Column(id: slotIdx).Share(slot.Width).MinWidth(0f).Gap(0f).ItemsCenter())
                                     {
-                                        var clusterRow = ui.Row()
+                                        var clusterRow = ui.Row(role: Role.Button, label: blockLabel)
                                             .FillWidth()
                                             .Height(DurationBarHeight)
                                             .PadX(2f)
@@ -1417,7 +1417,7 @@ public static class ForgeTranscript
                                             .ItemsCenter()
                                             .Justify(Justify.Center)
                                             .OnClick(clusterClick)
-                                            .Tooltip(GetClusterTooltip(stepCount));
+                                            .Tooltip(clusterTooltip);
 
                                         using (clusterRow)
                                         {
@@ -1446,9 +1446,10 @@ public static class ForgeTranscript
                                     var border = seg.HasError ? p.SegmentErrorEdge : edge;
                                     var isEmphasized = seg.IsActive || (item.IsStepsExpanded && slotCoversActive);
 
+                                    var segmentLabel = seg.HoverPreview ?? seg.Label;
                                     using (ui.Column(id: slotIdx).Share(slot.Width).MinWidth(0f).Gap(0f).ItemsCenter())
                                     {
-                                        var segRow = ui.Row()
+                                        var segRow = ui.Row(role: Role.Button, label: blockLabel)
                                             .FillWidth()
                                             .Height(DurationBarHeight)
                                             .PadX(slot.Width >= 46f ? 6f : 2f)
@@ -1464,7 +1465,7 @@ public static class ForgeTranscript
                                             .ItemsCenter()
                                             .Justify(Justify.Center)
                                             .OnClick(callbacks.OnToggleTurnSteps(rowIndex, firstStepIndex))
-                                            .Tooltip(seg.HoverPreview ?? seg.Label);
+                                            .Tooltip(segmentLabel);
                                         if (!isEmphasized)
                                         {
                                             segRow.Opacity(0.85f);
@@ -2887,17 +2888,20 @@ public static class ForgeTranscript
         ForgeTranscriptItem item,
         double trackWidth,
         float trackWidthF,
-        out int slotCount)
+        out int slotCount,
+        out string[] labels)
     {
         var segments = item.Segments!;
         var segCount = segments.Count;
         if (item.CachedBarSlots is not null &&
+            item.CachedBarLabels is not null &&
             item.CachedBarSlots.Length >= segCount &&
             item.CachedBarVersion == item.BarLayoutVersion &&
             item.CachedBarSegmentCount == segCount &&
             MathF.Abs(item.CachedBarWidth - trackWidthF) <= 0.5f)
         {
             slotCount = item.CachedBarSlotCount;
+            labels = item.CachedBarLabels;
             return item.CachedBarSlots.AsSpan(0, slotCount);
         }
 
@@ -2929,6 +2933,8 @@ public static class ForgeTranscript
             item.CachedBarVersion = item.BarLayoutVersion;
             item.CachedBarSegmentCount = segCount;
             item.CachedBarWidth = trackWidthF;
+            labels = BuildBarSlotLabels(item, segments, item.CachedBarSlots.AsSpan(0, slotCount));
+            item.CachedBarLabels = labels;
             return item.CachedBarSlots.AsSpan(0, slotCount);
         }
         finally
@@ -2936,6 +2942,57 @@ public static class ForgeTranscript
             if (rentedDurs is not null) ArrayPool<double>.Shared.Return(rentedDurs);
             if (rentedFlags is not null) ArrayPool<byte>.Shared.Return(rentedFlags);
         }
+    }
+
+    /// <summary>
+    /// The name each bar block carries for a screen reader and for the headless host: the round and stage it sits in
+    /// and the steps it covers (a merged block also keeps its merge hint), so the blocks of one bar never share a name
+    /// and neither do two turns of a session. A sub-agent transcript numbers no rounds, so there a name can repeat when
+    /// two of its turns draw the same steps in the same stage. Built with the layout and cached beside it, so steady
+    /// frames allocate nothing.
+    /// </summary>
+    private static string[] BuildBarSlotLabels(
+        ForgeTranscriptItem item,
+        IReadOnlyList<ForgeDurationSegment> segments,
+        ReadOnlySpan<ForgeTurnBarSlot> slots)
+    {
+        var prefix = new StringBuilder(48);
+        if (item.Round > 0)
+        {
+            prefix.Append(ForgeTranscriptLocalization.RoundLabel(item.Round)).Append(" · ");
+        }
+
+        if (item.StageIndex > 0)
+        {
+            prefix.Append(Loc.Instance.Format("turn.stage", TextFormat.Number(item.StageIndex))).Append(" · ");
+        }
+
+        var labels = new string[slots.Length];
+        for (var s = 0; s < slots.Length; s++)
+        {
+            var slot = slots[s];
+            var first = segments[slot.First];
+            var firstStep = first.StepIndex + 1;
+            var sb = new StringBuilder(96);
+            sb.Append(prefix);
+            if (slot.Count > 1)
+            {
+                var lastStep = segments[slot.First + slot.Count - 1].StepIndex + 1;
+                sb.Append(GetHashNumber(firstStep))
+                    .Append('–')
+                    .Append(GetHashNumber(lastStep))
+                    .Append(' ')
+                    .Append(GetClusterTooltip(lastStep - firstStep + 1));
+            }
+            else
+            {
+                sb.Append(first.HoverPreview ?? (GetHashNumber(firstStep) + " " + first.Label));
+            }
+
+            labels[s] = sb.ToString();
+        }
+
+        return labels;
     }
 
     private static void RenderSyntheticNoticeRow<TMessage>(

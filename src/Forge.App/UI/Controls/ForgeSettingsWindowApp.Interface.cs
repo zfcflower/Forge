@@ -16,12 +16,6 @@ internal sealed partial class ForgeSettingsWindowApp
     private static readonly int[] ThemeModeUiOrder = [2, 0, 1]; // host/backing index: 0 = Light, 1 = Dark, 2 = System
     private string[] _languageLabels = [];
     private static readonly string[] LanguageTokens = ["system", "en", "zh-Hans"];
-    private static readonly string[] MermaidTypeTokens =
-    [
-        "flowchart", "sequence", "state", "class", "er", "pie", "quadrant", "timeline", "gitgraph", "mindmap",
-        "gantt", "journey", "c4", "requirement", "kanban", "radar", "treemap", "venn", "sankey", "xychart",
-        "packet", "architecture", "block", "treeview",
-    ];
 
     private string[] _speechMicrophoneLabels = [Loc.Instance["speech.settings.microphone.system"]];
     private string[] _speechMicrophoneTokens = [""];
@@ -67,13 +61,12 @@ internal sealed partial class ForgeSettingsWindowApp
     private readonly NumberState _uiFontSizeState = new(value: 13, min: 9, max: 28, step: 1);
     private readonly NumberState _codeFontSizeState = new(value: 13, min: 9, max: 28, step: 1);
     private readonly TextEditor _fontPickerSearchEditor = new() { Multiline = false };
-    private bool _mermaidPickerOpen;
-    private readonly TextEditor _mermaidSearchEditor = new() { Multiline = false };
-    private readonly List<int> _mermaidTagOrder = [];
     private string _paletteLimitHint = string.Empty;
     private readonly TextEditor _editorRulersEditor = new() { Multiline = false };
     private readonly TextEditor _termFontEditor = new() { Multiline = false };
     private readonly TextEditor _termSizeEditor = new() { Multiline = false };
+    private bool _editorRulersHadFocus;
+    private bool _termSizeHadFocus;
     private readonly TextEditor _termShellEditor = new() { Multiline = false };
     private readonly TextEditor _termArgsEditor = new() { Multiline = false };
     private readonly TextEditor _keymapSearchEditor = new() { Multiline = false };
@@ -116,7 +109,6 @@ internal sealed partial class ForgeSettingsWindowApp
         _codeFontSizeState.Set(_prefs.CodeFontSize);
         SyncFontChainsFromPreferences();
         UpdateEffectiveFontTexts();
-        SyncMermaidTagOrder();
         _paletteLimitHint = string.Format(Loc.Instance["palette.settings.limitHint"], 10, 500);
         _editorRulersEditor.SetText(_prefs.EditorColumnRulers);
         _termFontEditor.SetText(_prefs.TerminalFontFamily);
@@ -168,9 +160,18 @@ internal sealed partial class ForgeSettingsWindowApp
             tokens.Add(devices[i]);
         }
 
+        var found = tokens.FindIndex(t => string.Equals(t, _speech.MicrophoneDevice, StringComparison.OrdinalIgnoreCase));
+        if (found < 0 && !string.IsNullOrWhiteSpace(_speech.MicrophoneDevice))
+        {
+            // The saved device is not on this machine right now: show it as what is really stored instead of letting the
+            // dropdown read "system default" while the file still names the old device.
+            labels.Add(string.Format(Loc.Instance["speech.settings.microphone.missing"], _speech.MicrophoneDevice));
+            tokens.Add(_speech.MicrophoneDevice);
+            found = tokens.Count - 1;
+        }
+
         _speechMicrophoneLabels = [.. labels];
         _speechMicrophoneTokens = [.. tokens];
-        var found = Array.FindIndex(_speechMicrophoneTokens, t => string.Equals(t, _speech.MicrophoneDevice, StringComparison.OrdinalIgnoreCase));
         _speechMicIndex = found >= 0 ? found : 0;
     }
 
@@ -711,15 +712,6 @@ internal sealed partial class ForgeSettingsWindowApp
             1 => _prefs with { EditorShowLineNumbers = !_prefs.EditorShowLineNumbers },
             2 => _prefs with { EditorWordWrap = !_prefs.EditorWordWrap },
             3 => _prefs with { EditorTabsToSpaces = !_prefs.EditorTabsToSpaces },
-            4 => _prefs with { EditorHighlightCurrentLine = !_prefs.EditorHighlightCurrentLine },
-            5 => _prefs with { EditorScrollBelowDocument = !_prefs.EditorScrollBelowDocument },
-            6 => _prefs with { EditorHyperlinks = !_prefs.EditorHyperlinks },
-            7 => _prefs with { EditorAutoFolding = !_prefs.EditorAutoFolding },
-            8 => _prefs with { EditorShowInlayHints = !_prefs.EditorShowInlayHints },
-            9 => _prefs with { EditorShowSpaces = !_prefs.EditorShowSpaces },
-            10 => _prefs with { EditorShowTabs = !_prefs.EditorShowTabs },
-            11 => _prefs with { EditorShowEndOfLine = !_prefs.EditorShowEndOfLine },
-            12 => _prefs with { EditorShowControlCharacters = !_prefs.EditorShowControlCharacters },
             _ => _prefs,
         };
         SavePreferences(string.Empty);
@@ -732,124 +724,54 @@ internal sealed partial class ForgeSettingsWindowApp
         SavePreferences(string.Empty);
     }
 
-    private bool IsMermaidTypeSelected(string token)
+    [Command]
+    private void EditorRulersFocusChanged()
     {
-        var stored = _prefs.ChatMermaidDiagramTypes;
-        var pos = 0;
-        while (pos < stored.Length)
+        if (FocusIsIn("ed_rulers_input"))
         {
-            while (pos < stored.Length && (stored[pos] == ',' || stored[pos] == ';' || char.IsWhiteSpace(stored[pos])))
-            {
-                pos++;
-            }
-
-            var start = pos;
-            while (pos < stored.Length && stored[pos] != ',' && stored[pos] != ';' && !char.IsWhiteSpace(stored[pos]))
-            {
-                pos++;
-            }
-
-            if (pos > start && stored.AsSpan(start, pos - start).Equals(token, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private void SyncMermaidTagOrder()
-    {
-        _mermaidTagOrder.Clear();
-        for (var i = 0; i < MermaidTypeTokens.Length; i++)
-        {
-            if (IsMermaidTypeSelected(MermaidTypeTokens[i]))
-            {
-                _mermaidTagOrder.Add(i);
-            }
-        }
-    }
-
-    [Command]
-    private void ToggleMermaidPicker()
-    {
-        _mermaidPickerOpen = !_mermaidPickerOpen;
-        _mermaidSearchEditor.SetText(string.Empty);
-        _openDropdownId = 0;
-        Focus(_mermaidPickerOpen ? "mermaid_picker_search" : "mermaid_picker_trigger");
-    }
-
-    [Command]
-    private void DismissMermaidPicker()
-    {
-        _mermaidPickerOpen = false;
-        _mermaidSearchEditor.SetText(string.Empty);
-    }
-
-    [Command]
-    private void MermaidSearchChanged() => Invalidate();
-
-    [Command]
-    private void PickFirstMermaidMatch()
-    {
-        var filter = _mermaidSearchEditor.Text;
-        for (var i = 0; i < MermaidTypeTokens.Length; i++)
-        {
-            var token = MermaidTypeTokens[i];
-            if (!filter.IsEmpty && !token.AsSpan().Contains(filter, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            if (!IsMermaidTypeSelected(token))
-            {
-                ToggleMermaidType(i);
-            }
-
-            _mermaidSearchEditor.SetText(string.Empty);
+            _editorRulersHadFocus = true;
             return;
         }
-    }
 
-    [Command]
-    private void ToggleMermaidType(int idx)
-    {
-        if (idx < 0 || idx >= MermaidTypeTokens.Length)
+        if (!_editorRulersHadFocus)
         {
             return;
         }
 
-        var token = MermaidTypeTokens[idx];
-        var current = _prefs.ChatMermaidDiagramTypes.Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
-        var existingIdx = current.FindIndex(t => string.Equals(t, token, StringComparison.OrdinalIgnoreCase));
-        if (existingIdx >= 0)
+        _editorRulersHadFocus = false;
+        // Show what the editor actually keeps: out-of-range columns and non-numbers are dropped when it reads them.
+        var normalized = ForgeSettingsStore.FormatEditorColumnRulers(
+            ForgeSettingsStore.ParseEditorColumnRulers(_editorRulersEditor.Text.ToString()));
+        if (!string.Equals(normalized, _prefs.EditorColumnRulers, StringComparison.Ordinal))
         {
-            current.RemoveAt(existingIdx);
-            _mermaidTagOrder.Remove(idx);
-        }
-        else
-        {
-            current.Add(token);
-            _mermaidTagOrder.Add(idx);
+            _prefs = _prefs with { EditorColumnRulers = normalized };
+            SavePreferences(string.Empty);
         }
 
-        // Store in the catalog's canonical order (Forge.App MermaidDiagramTypes.Format), not click order.
-        var ordered = new List<string>(MermaidTypeTokens.Length);
-        for (var i = 0; i < MermaidTypeTokens.Length; i++)
+        _editorRulersEditor.SetText(normalized);
+        Invalidate();
+    }
+
+    [Command]
+    private void TerminalFontSizeFocusChanged()
+    {
+        if (FocusIsIn("term_size_input"))
         {
-            var candidate = MermaidTypeTokens[i];
-            for (var c = 0; c < current.Count; c++)
-            {
-                if (string.Equals(current[c], candidate, StringComparison.OrdinalIgnoreCase))
-                {
-                    ordered.Add(candidate);
-                    break;
-                }
-            }
+            _termSizeHadFocus = true;
+            return;
         }
 
-        _prefs = _prefs with { ChatMermaidDiagramTypes = string.Join(',', ordered) };
-        SavePreferences(string.Empty);
+        if (!_termSizeHadFocus)
+        {
+            return;
+        }
+
+        _termSizeHadFocus = false;
+        // Show the size that was really saved: the field clamps 8..32 while the user is still typing.
+        _termSizeEditor.SetText(_prefs.TerminalFontSize is { } size
+            ? size.ToString("0.###", CultureInfo.InvariantCulture)
+            : string.Empty);
+        Invalidate();
     }
 
     [Command]
@@ -1729,7 +1651,9 @@ internal sealed partial class ForgeSettingsWindowApp
                 {
                     using (ui.Row().FillWidth().Pad(new Edges(12f, 12f, 12f, 12f)).Radius(ForgeMetrics.RadiusMd).Fill(p.SurfaceSubtle))
                     {
-                        var previewSize = (float)size / MathF.Max(0.001f, (float)(_prefs.UiFontSize / DefaultUiFontSizePx));
+                        // Font sizes are multiplied by the window's TextScale when drawn, exactly as real UI and code
+                        // text is, so the raw value already previews the real pixel size.
+                        var previewSize = (float)size;
                         if (isUi)
                         {
                             ui.Text(Loc.Instance["appearance.ui.preview"])
@@ -1958,7 +1882,7 @@ internal sealed partial class ForgeSettingsWindowApp
 
                 using (ui.Column().Width(220f))
                 {
-                    ui.ForgeTextField(_editorRulersEditor, string.Empty, onChange: EditorRulersChangedCommand, id: "ed_rulers_input", ariaLabel: Loc.Instance["editor.settings.rulers"]);
+                    ui.ForgeTextField(_editorRulersEditor, string.Empty, onChange: EditorRulersChangedCommand, onFocusChange: EditorRulersFocusChangedCommand, id: "ed_rulers_input", ariaLabel: Loc.Instance["editor.settings.rulers"]);
                 }
             }
 
@@ -1968,24 +1892,6 @@ internal sealed partial class ForgeSettingsWindowApp
             RenderToggleRow(ui, p, Loc.Instance["editor.settings.wordWrap"], string.Empty, _prefs.EditorWordWrap, 2, ToggleEditorFlagCommand(2));
             RenderGroupDivider(ui, p, 4);
             RenderToggleRow(ui, p, Loc.Instance["editor.settings.tabsToSpaces"], string.Empty, _prefs.EditorTabsToSpaces, 3, ToggleEditorFlagCommand(3));
-            RenderGroupDivider(ui, p, 5);
-            RenderToggleRow(ui, p, Loc.Instance["editor.settings.currentLine"], string.Empty, _prefs.EditorHighlightCurrentLine, 4, ToggleEditorFlagCommand(4));
-            RenderGroupDivider(ui, p, 6);
-            RenderToggleRow(ui, p, Loc.Instance["editor.settings.scrollBelow"], string.Empty, _prefs.EditorScrollBelowDocument, 5, ToggleEditorFlagCommand(5));
-            RenderGroupDivider(ui, p, 7);
-            RenderToggleRow(ui, p, Loc.Instance["editor.settings.hyperlinks"], string.Empty, _prefs.EditorHyperlinks, 6, ToggleEditorFlagCommand(6));
-            RenderGroupDivider(ui, p, 8);
-            RenderToggleRow(ui, p, Loc.Instance["editor.settings.folding"], string.Empty, _prefs.EditorAutoFolding, 7, ToggleEditorFlagCommand(7));
-            RenderGroupDivider(ui, p, 9);
-            RenderToggleRow(ui, p, Loc.Instance["editor.settings.inlayHints"], string.Empty, _prefs.EditorShowInlayHints, 8, ToggleEditorFlagCommand(8));
-            RenderGroupDivider(ui, p, 10);
-            RenderToggleRow(ui, p, Loc.Instance["editor.settings.spaces"], string.Empty, _prefs.EditorShowSpaces, 9, ToggleEditorFlagCommand(9));
-            RenderGroupDivider(ui, p, 11);
-            RenderToggleRow(ui, p, Loc.Instance["editor.settings.tabs"], string.Empty, _prefs.EditorShowTabs, 10, ToggleEditorFlagCommand(10));
-            RenderGroupDivider(ui, p, 12);
-            RenderToggleRow(ui, p, Loc.Instance["editor.settings.endOfLine"], string.Empty, _prefs.EditorShowEndOfLine, 11, ToggleEditorFlagCommand(11));
-            RenderGroupDivider(ui, p, 13);
-            RenderToggleRow(ui, p, Loc.Instance["editor.settings.controlCharacters"], string.Empty, _prefs.EditorShowControlCharacters, 12, ToggleEditorFlagCommand(12));
         }
 
         using (BeginGroupCard(ui, p, Loc.Instance["files.preview.settings.sectionTitle"], "card_ed_files"))
@@ -2001,159 +1907,6 @@ internal sealed partial class ForgeSettingsWindowApp
             RenderNumericRow(ui, p, Loc.Instance["files.preview.settings.notebookKilobytes"], string.Empty, _prefs.FilesNotebookOutputKilobytes, 1, 1024, 4, "files_nb");
             RenderGroupDivider(ui, p, 3);
             RenderNumericRow(ui, p, Loc.Instance["files.preview.settings.imageLimit"], string.Empty, _prefs.FilesImagePreviewMaxMegabytes, 1, 256, 1, "files_img");
-            RenderGroupDivider(ui, p, 4);
-            using (ui.Column(id: "ed_mermaid_col").FillWidth().Pad(new Edges(12f, 10f, 12f, 10f)).Gap(4f))
-            {
-                ui.Text(Loc.Instance["chat.settings.mermaidTypes"]).FontSize(ForgeMetrics.FontSizeBase).UiBold().TextColor(p.TextPrimary);
-                using (ui.Column().FillWidth().Gap(ForgeMetrics.Space1))
-                {
-                    var field = ui.Column(id: "mermaid_picker_trigger", role: Role.Button, label: Loc.Instance["chat.settings.mermaidTypes"])
-                        .FillWidth()
-                        .Radius(ForgeMetrics.RadiusControl)
-                        .Fill(p.SurfaceInput)
-                        .Border(
-                            _mermaidPickerOpen ? new Edges(1f, 1f, 1f, 1f) : new Edges(1f, 1f, 1f, 0f),
-                            _mermaidPickerOpen ? p.BrandAction : p.Border)
-                        .Clip()
-                        .Cursor(PointerCursor.Pointer)
-                        .Focusable(true)
-                        .FocusRing(true)
-                        .OnKey(Keys.Enter, ToggleMermaidPickerCommand)
-                        .OnKey(Keys.Space, ToggleMermaidPickerCommand)
-                        .OnKey(Keys.Down, ToggleMermaidPickerCommand)
-                        .OnClick(ToggleMermaidPickerCommand);
-                    if (!_mermaidPickerOpen)
-                    {
-                        field.HoverBorder(p.BorderStrong);
-                    }
-
-                    using (field)
-                    {
-                        using (ui.Row().FillWidth().MinHeight(_mermaidPickerOpen ? 30f : 29f).Pad(new Edges(5f, 4f, 8f, 4f)).Gap(4f).ItemsCenter())
-                        {
-                            if (_mermaidTagOrder.Count == 0)
-                            {
-                                ui.Text(Loc.Instance["chat.settings.mermaidTypesEmpty"]).FontSize(ForgeMetrics.FontSizeBase).TextColor(p.TextMuted).Grow().Ellipsis();
-                            }
-                            else
-                            {
-                                using (ui.Row().Grow().MinWidth(0f).Gap(4f).Wrap().ItemsCenter())
-                                {
-                                    for (var t = 0; t < _mermaidTagOrder.Count; t++)
-                                    {
-                                        var tokenIndex = _mermaidTagOrder[t];
-                                        if ((uint)tokenIndex >= (uint)MermaidTypeTokens.Length)
-                                        {
-                                            continue;
-                                        }
-
-                                        var tagName = MermaidTypeTokens[tokenIndex];
-                                        using (ui.Row(id: 5500 + t).MinHeight(20f).Pad(new Edges(6f, 0f, 1f, 0f)).Gap(4f).Radius(ForgeMetrics.RadiusSm).Fill(p.BrandTint).Border(1f, p.BrandTintBorder).ItemsCenter())
-                                        {
-                                            ui.Text(tagName).FontSize(10f).TextColor(p.BrandAction);
-                                            ui.ForgeIconButton(
-                                                ForgeIcons.Close,
-                                                tagName,
-                                                ToggleMermaidTypeCommand(tokenIndex),
-                                                size: ForgeIconButtonSize.Small,
-                                                isAccent: true,
-                                                id: 5600 + t);
-                                        }
-                                    }
-                                }
-                            }
-
-                            ui.Icon(ForgeIcons.ChevronDown).Size(12f).TextColor(_mermaidPickerOpen ? p.BrandAction : p.TextMuted).Decorative();
-                        }
-
-                        if (!_mermaidPickerOpen)
-                        {
-                            ui.Box().FillWidth().Height(1f).Margin(new Edges(1f, 0f, 1f, 0f)).Fill(p.FieldEdge);
-                        }
-                    }
-
-                    if (_mermaidPickerOpen)
-                    {
-                        using (ui.ForgeFlyout(
-                            DismissMermaidPickerCommand,
-                            placement: PopupPlacement.Below,
-                            minWidth: 420f,
-                            maxWidth: 420f,
-                            maxHeight: 420f,
-                            scrollableItems: false,
-                            id: "mermaid_picker_popup"))
-                        {
-                            ui.ForgeTextField(
-                                _mermaidSearchEditor,
-                                Loc.Instance["chat.settings.mermaidTypesSearch"],
-                                leadingIcon: ForgeIcons.Search,
-                                onChange: MermaidSearchChangedCommand,
-                                onSubmit: PickFirstMermaidMatchCommand,
-                                onEscape: DismissMermaidPickerCommand,
-                                id: "mermaid_picker_search");
-                            var filter = _mermaidSearchEditor.Text;
-                            var matchCount = 0;
-                            for (var i = 0; i < MermaidTypeTokens.Length; i++)
-                            {
-                                if (filter.IsEmpty || MermaidTypeTokens[i].AsSpan().Contains(filter, StringComparison.OrdinalIgnoreCase))
-                                {
-                                    matchCount++;
-                                }
-                            }
-
-                            if (matchCount == 0)
-                            {
-                                ui.Text(Loc.Instance["appearance.family.noMatch"]).FontSize(ForgeMetrics.FontSizeXs).TextColor(p.TextMuted).Pad(new Edges(8f, 8f, 8f, 8f));
-                            }
-                            else
-                            {
-                                var listHeight = MathF.Min(matchCount * 28f, ForgeMetrics.MenuMaxHeight);
-                                using (ui.Column(id: "mermaid_picker_list").FillWidth().Height(listHeight).ScrollY().Scrollbars(ForgeMetrics.ScrollBarSize, false))
-                                {
-                                    for (var i = 0; i < MermaidTypeTokens.Length; i++)
-                                    {
-                                        var token = MermaidTypeTokens[i];
-                                        if (!filter.IsEmpty && !token.AsSpan().Contains(filter, StringComparison.OrdinalIgnoreCase))
-                                        {
-                                            continue;
-                                        }
-
-                                        var order = _mermaidTagOrder.IndexOf(i);
-                                        var selected = order >= 0;
-                                        using (ui.Row(id: 7500 + i, role: Role.Option, label: token)
-                                            .FillWidth()
-                                            .MinHeight(28f)
-                                            .Pad(new Edges(8f, 4f, 8f, 4f))
-                                            .Gap(8f)
-                                            .Radius(ForgeMetrics.RadiusSm)
-                                            .Fill(selected ? p.SurfaceSelected : ColorF.Transparent)
-                                            .HoverFill(p.SurfaceHover)
-                                            .Cursor(PointerCursor.Pointer)
-                                            .Focusable(true)
-                                            .FocusRing(true)
-                                            .ItemsCenter()
-                                            .OnClick(ToggleMermaidTypeCommand(i)))
-                                        {
-                                            ui.Text(token).FontSize(ForgeMetrics.FontSizeBase).TextColor(p.TextPrimary).Grow().Ellipsis();
-                                            if (selected)
-                                            {
-                                                using (ui.Row().Size(16f).Radius(8f).Fill(p.BrandTintStrong).ItemsCenter().Justify(Justify.Center))
-                                                {
-                                                    ui.Text(ui.Format($"{order + 1}")).FontSize(10f).TextColor(p.BrandAction);
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            ui.Text(Loc.Instance["chat.settings.mermaidTypesPicker"]).FontSize(ForgeMetrics.FontSizeXs).TextColor(p.TextMuted).Wrap();
-                        }
-                    }
-                }
-
-                ui.Text(Loc.Instance["chat.settings.mermaidTypesHint"]).FontSize(ForgeMetrics.FontSizeSm).TextColor(p.TextMuted).Wrap();
-            }
         }
 
         using (BeginGroupCard(ui, p, Loc.Instance["palette.settings.title"], "card_ed_palette"))
@@ -2188,7 +1941,7 @@ internal sealed partial class ForgeSettingsWindowApp
                 ui.Text(Loc.Instance["terminal.settings.fontSize"]).FontSize(ForgeMetrics.FontSizeBase).UiBold().TextColor(p.TextPrimary).Grow();
                 using (ui.Column().Width(132f))
                 {
-                    ui.ForgeTextField(_termSizeEditor, string.Empty, onChange: TerminalFontSizeChangedCommand, id: "term_size_input", ariaLabel: Loc.Instance["terminal.settings.fontSize"]);
+                    ui.ForgeTextField(_termSizeEditor, string.Empty, onChange: TerminalFontSizeChangedCommand, onFocusChange: TerminalFontSizeFocusChangedCommand, id: "term_size_input", ariaLabel: Loc.Instance["terminal.settings.fontSize"]);
                 }
             }
         }

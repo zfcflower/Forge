@@ -14,7 +14,7 @@ public sealed class MultiHostSubAgentStatusTests
 {
     private static ForgeConfiguredModel Model(string modelId) => new(
         "p1", "Provider", "openai", "https://example.invalid", modelId, "Model", "key",
-        ApiKeyEnv: null, ThinkingEffort.Off, 128000, IsConfigured: true);
+        ApiKeyEnv: null, ThinkingEffort.Off, IsConfigured: true);
 
     [Fact]
     public async Task A_child_running_on_an_older_host_still_marks_the_session_running_after_a_model_switch()

@@ -116,6 +116,88 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         Invalidate();
     }
 
+    /// <summary>
+    /// A stage of <paramref name="steps"/> steps where only #1 and the one 100 steps from the end are long: the bar
+    /// draws those two as single blocks and packs the rest into two clusters, so the blocks go past the step 256 and
+    /// segment 128 boundaries of a long stage while each block keeps its own name. One step inside the first cluster
+    /// started a background job and owns no segment, as a replayed stage has it, so the blocks' segment positions and
+    /// their step numbers differ.
+    /// </summary>
+    internal void SeedWideStageForBarClickTest(int steps)
+    {
+        _transcriptItems.Clear();
+        _transcriptItems.Add(new ForgeTranscriptItem
+        {
+            Id = "row_wide_user",
+            Kind = ForgeTranscriptRowKind.UserMessage,
+            AuthorLabel = ForgeTranscriptLocalization.UserAuthor,
+            HasRailBelow = true,
+            Text = "Verify a wide stage bar prompt",
+        });
+
+        var stepItems = new List<ForgeStepItem>(steps);
+        var segments = new List<ForgeDurationSegment>(steps);
+        var longStep = steps - 100;
+        var backgroundStep = 150;
+        for (var i = 0; i < steps; i++)
+        {
+            var durationMs = i == 0 ? 30000.0 : i == longStep ? 20000.0 : 15.0;
+            var durationText = ForgeTranscriptMapper.FormatElapsed(durationMs / 1000.0);
+            var stepName = "step-" + (i + 1).ToString(CultureInfo.InvariantCulture);
+            stepItems.Add(new ForgeStepItem
+            {
+                Id = "wide_step_" + i.ToString(CultureInfo.InvariantCulture),
+                Family = ForgeStepFamily.Execute,
+                Title = stepName,
+                TargetSummary = string.Empty,
+                DurationText = durationText,
+                IsBackgroundJob = i == backgroundStep,
+            });
+
+            if (i == backgroundStep)
+            {
+                continue;
+            }
+
+            segments.Add(new ForgeDurationSegment(
+                ForgeStepFamily.Execute,
+                "run_code",
+                1f,
+                durationText,
+                DurationMs: durationMs,
+                StepIndex: i,
+                HoverPreview: "#" + (i + 1).ToString(CultureInfo.InvariantCulture) + " " + stepName));
+        }
+
+        // A second turn with a bar of the same shape: the blocks of the two turns must still answer to different names.
+        ForgeTranscriptItem StageRow(string id, int round)
+        {
+            var row = new ForgeTranscriptItem
+            {
+                Id = id,
+                Kind = ForgeTranscriptRowKind.TurnProcess,
+                Round = round,
+                StageIndex = 1,
+                TurnStatus = ForgeTurnStatus.Completed,
+                TurnStatusBadge = ForgeTranscriptLocalization.TurnBadge(ForgeTurnStatus.Completed),
+                HasRailAbove = true,
+                StepSummaryText = ForgeTranscriptLocalization.StageHeaderText(1, "run_code", steps, steps, 39.0),
+                Steps = stepItems,
+                Segments = segments,
+            };
+            row.SetRefresh(ForgeTranscriptRefreshKind.Stage);
+            return row;
+        }
+
+        _transcriptItems.Add(StageRow("row_wide_earlier_stage", 1));
+        _transcriptItems.Add(StageRow("row_wide_stage", 3));
+
+        _transcriptRows.Reset(_transcriptItems.Count);
+        Invalidate();
+    }
+
+    internal ForgeTranscriptItem? WideStageForTest => FindFixtureRowForTest("row_wide_stage");
+
     private List<ForgeTranscriptItem>? _historicalProbeRows;
 
     internal void AppendHistoricalProbeRowsForTest()
@@ -633,7 +715,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             null,
             null,
             ThinkingEffort.Off,
-            200_000,
             true);
         _lastLiveUserMessageAt = DateTimeOffset.UtcNow.AddMinutes(-5);
         StartLiveTurn(sessionId, model, "live stats prompt", null);
@@ -1145,7 +1226,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             HasRailAbove = true,
         });
         _transcriptRows.Add(1);
-        ScrollToRow(TranscriptListId, _transcriptItems.Count - 1);
+        ScrollTranscriptToEnd();
         Invalidate();
     }
 
@@ -1169,7 +1250,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         };
         _transcriptItems.Add(row);
         _transcriptRows.Add(1);
-        ScrollToRow(TranscriptListId, _transcriptItems.Count - 1);
+        ScrollTranscriptToEnd();
         Invalidate();
         return true;
     }
@@ -1269,7 +1350,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             null,
             null,
             ThinkingEffort.Off,
-            200_000,
             true);
         const string sessionId = "verify-ask-question-session";
         const string requestId = "verify_ask_request";
@@ -1411,7 +1491,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             null,
             null,
             ThinkingEffort.Off,
-            200_000,
             true);
         const string sessionId = "verify-stage-split-session";
         StartLiveTurn(sessionId, model, "stage split prompt", null);

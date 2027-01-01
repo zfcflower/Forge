@@ -4,7 +4,8 @@ namespace Forge.App.Backend;
 
 /// <summary>
 /// What the chat can draw, told to the model: appended to the root agent's role text so sub-agents never carry it.
-/// Mirrors Forge.App's ChatRenderingPrompt, reading the same comma-separated token list.
+/// The list is fixed rather than a setting, because the transcript draws every Mermaid type it knows — a setting could
+/// only make the prompt and the renderer disagree.
 /// </summary>
 internal static class ForgeChatRenderingPrompt
 {
@@ -14,10 +15,14 @@ internal static class ForgeChatRenderingPrompt
         Replies render as rich Markdown; prefer these over ASCII art or walls of text when clearer:
         """;
 
-    private const string DiagramHead =
-        "- Diagrams: fenced `mermaid` blocks render as vector diagrams (flows, sequences, states, schemas); use one when a diagram explains something to the user more clearly than prose. "
-        + "One valid diagram per block, close the fence, keep labels short, quote labels with brackets/parens/punctuation (`A[\"parse (v2)\"]`), "
-        + "and avoid HTML, click/href callbacks, or init directives. Enabled types: ";
+    private const string Diagrams =
+        "- Diagrams: a fenced `mermaid` block is drawn as a vector diagram, so reach for one when a picture explains "
+        + "something to the user better than prose. One diagram per block, close the fence, keep labels short, quote any "
+        + "label carrying brackets, parentheses or punctuation (`A[\"parse (v2)\"]`), and use no HTML, no click/href "
+        + "callbacks and no init directives. Types the chat draws: flowchart, sequenceDiagram, stateDiagram-v2, "
+        + "classDiagram, erDiagram, pie, quadrantChart, timeline, gitGraph, mindmap, gantt, journey, C4Context, "
+        + "requirementDiagram, kanban, radar-beta, treemap-beta, venn-beta, sankey-beta, xychart-beta, packet-beta, "
+        + "architecture-beta, block-beta, treeview-beta.";
 
     private const string Rest =
         """
@@ -28,62 +33,6 @@ internal static class ForgeChatRenderingPrompt
         </chat-rendering>
         """;
 
-    private static readonly string[] Tokens =
-    [
-        "flowchart", "sequence", "state", "class", "er", "pie", "quadrant", "timeline", "gitgraph",
-        "mindmap", "gantt", "journey", "c4", "requirement", "kanban", "radar", "treemap", "venn",
-        "sankey", "xychart", "packet", "architecture", "block", "treeview",
-    ];
-
-    public static string Build(string? setting)
-    {
-        var enabled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (!string.IsNullOrWhiteSpace(setting))
-        {
-            foreach (var raw in setting.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
-            {
-                enabled.Add(raw);
-            }
-        }
-
-        var builder = new StringBuilder(1400).Append(Intro).Append('\n');
-        var any = false;
-        foreach (var token in Tokens)
-        {
-            if (!enabled.Contains(token))
-            {
-                continue;
-            }
-
-            if (!any)
-            {
-                builder.Append(DiagramHead);
-            }
-            else
-            {
-                builder.Append(", ");
-            }
-
-            builder.Append(Keyword(token));
-            any = true;
-        }
-
-        return (any ? builder.Append(".\n") : builder).Append(Rest).ToString();
-    }
-
-    private static string Keyword(string token) => token switch
-    {
-        "sequence" => "sequenceDiagram",
-        "state" => "stateDiagram-v2",
-        "class" => "classDiagram",
-        "er" => "erDiagram",
-        "quadrant" => "quadrantChart",
-        "gitgraph" => "gitGraph",
-        "c4" => "C4Context",
-        "radar" => "radar-beta",
-        "treemap" => "treemap-beta",
-        "venn" => "venn-beta",
-        "treeview" => "treeView-beta",
-        _ => token,
-    };
+    public static string Build() =>
+        new StringBuilder(1400).Append(Intro).Append('\n').Append(Diagrams).Append('\n').Append(Rest).ToString();
 }

@@ -17,6 +17,7 @@ internal sealed class ForgeModelRuntime
     private readonly List<ForgeEditableProvider> _providers;
     private readonly ModelCatalogView _catalog;
     private readonly IReadOnlyDictionary<string, string> _secrets;
+    private readonly ForgeWindowDefault _defaultWindow;
     private readonly Lock _gate = new();
     private readonly Lock _reportedGate = new();
     private readonly Dictionary<string, IReadOnlyDictionary<string, ModelMetadata>> _reported = new(StringComparer.Ordinal);
@@ -30,6 +31,7 @@ internal sealed class ForgeModelRuntime
         _providers = ForgeSettingsStore.ListEditableProviders(settingsPath, dataDirectory);
         _catalog = catalogSnapshot is null ? ModelCatalogView.Empty : ModelCatalogView.Create(catalogSnapshot);
         _secrets = ForgeProviderConfigReader.ReadEncryptedSecrets(dataDirectory);
+        _defaultWindow = ForgeModelWindow.ReadDefault(settingsPath);
     }
 
     public IReadOnlyList<ForgeConfiguredModel> Models { get; }
@@ -109,42 +111,40 @@ internal sealed class ForgeModelRuntime
         return CompactionPolicy.IsCacheTtl(ttl) ? ttl : null;
     }
 
-    public int? CompactionWindow(ModelSettings model)
+    /// <summary>
+    /// The metadata a surface shows and budgets against: everything <see cref="MetadataFor"/> resolves, with the global
+    /// default window applied on top by <see cref="ForgeModelWindow"/>. Compaction, the composer gauge and the sub-agent
+    /// readout all end up here, and <c>ForgeBackendService.GetModelMetadata</c> runs the same rule, so the number a user
+    /// sees in the settings table or the model picker is the number the app uses.
+    /// </summary>
+    public ModelMetadata EffectiveMetadata(string? providerId, string? modelId)
     {
-        var metadata = MetadataFor(model.ProviderId, model.Model);
-        var configured = FindConfiguredModel(model.ProviderId, model.Model);
-        var input = metadata.InputLimit is > 0 ? metadata.InputLimit : null;
-        var context = metadata.ContextWindow is > 0
-            ? metadata.ContextWindow
-            : configured is { ContextWindowTokens: > 0 } ? configured.ContextWindowTokens : null;
-        return input is { } limit && context is { } window
-            ? Math.Min(limit, window)
-            : input ?? context;
+        var resolved = MetadataFor(providerId, modelId);
+        var namesWindow = FindProvider(providerId) is { ModelMeta: { } meta } provider
+            && !string.IsNullOrWhiteSpace(modelId)
+            && meta.TryGetValue(modelId, out var entry)
+            && entry.ContextWindow is > 0;
+        return ForgeModelWindow.Apply(resolved, namesWindow, _defaultWindow).Metadata;
     }
 
-    public int? ContextLimit(ModelSettings model)
-    {
-        var metadata = MetadataFor(model.ProviderId, model.Model);
-        if (metadata.ContextWindow is > 0)
-        {
-            return metadata.ContextWindow;
-        }
+    public int? CompactionWindow(ModelSettings model) =>
+        ForgeModelWindow.Usable(EffectiveMetadata(model.ProviderId, model.Model));
 
-        var configured = FindConfiguredModel(model.ProviderId, model.Model);
-        return configured is { ContextWindowTokens: > 0 } ? configured.ContextWindowTokens : null;
-    }
-
+    /// <summary>
+    /// The reply allowance compaction subtracts from the window: the user's own cap (per-model override, else the
+    /// provider's), else the limit the catalogue or the provider reported. <see cref="WireMaxOutput"/> starts from the
+    /// same cap, so the reserve and the request cannot name two different numbers.
+    /// </summary>
     public int? MaxOutputTokens(ModelSettings model)
     {
-        var metadata = MetadataFor(model.ProviderId, model.Model);
-        if (metadata.MaxOutputTokens is > 0)
+        var provider = FindProvider(model.ProviderId);
+        if (UserOutputCap(provider, model.Model) is { } cap)
         {
-            return metadata.MaxOutputTokens;
+            return cap;
         }
 
-        var provider = FindProvider(model.ProviderId);
-        var providerMaxOutput = provider?.MaxOutputTokens;
-        return providerMaxOutput is > 0 ? providerMaxOutput : null;
+        var observed = MetadataFor(model.ProviderId, model.Model).MaxOutputTokens;
+        return observed is > 0 ? observed : null;
     }
 
     public int? WireMaxOutput(string? providerId, string? modelId)
@@ -155,25 +155,31 @@ internal sealed class ForgeModelRuntime
             return null;
         }
 
-        int? pinned;
-        if (provider.ModelMeta is not null
-            && provider.ModelMeta.TryGetValue(modelId, out var overridden)
-            && overridden.MaxOutputTokens is > 0)
-        {
-            pinned = overridden.MaxOutputTokens;
-        }
-        else
-        {
-            pinned = provider.MaxOutputTokens;
-        }
-
-        var pin = pinned is > 0 ? pinned : null;
+        var pin = UserOutputCap(provider, modelId);
         if (ParseProtocol(provider.Protocol) == ProviderProtocol.Anthropic)
         {
             return pin;
         }
 
-        return OutputCeiling.Compatible(pin, MetadataFor(provider.Id, modelId).MaxOutputTokens);
+        var observed = MetadataFor(provider.Id, modelId).MaxOutputTokens;
+        return OutputCeiling.Compatible(pin, observed is > 0 ? observed : null);
+    }
+
+    private static int? UserOutputCap(ForgeEditableProvider? provider, string? modelId)
+    {
+        if (provider is null || string.IsNullOrWhiteSpace(modelId))
+        {
+            return null;
+        }
+
+        if (provider.ModelMeta is not null
+            && provider.ModelMeta.TryGetValue(modelId, out var overridden)
+            && overridden.MaxOutputTokens is > 0)
+        {
+            return overridden.MaxOutputTokens;
+        }
+
+        return provider.MaxOutputTokens is > 0 ? provider.MaxOutputTokens : null;
     }
 
     public ForgeConfiguredModel? ResolveSummaryModel()
@@ -338,7 +344,7 @@ internal sealed class ForgeModelRuntime
         ModelMetadata? overridden = null;
         if (provider.ModelMeta is not null && provider.ModelMeta.TryGetValue(modelId, out var entry))
         {
-            overridden = ToMetadata(entry);
+            overridden = ForgeModelWindow.OverrideMetadata(entry);
         }
 
         var resolved = ModelMetadataResolver.Resolve(modelId, catalogMetadata, reported, overridden);
@@ -601,29 +607,6 @@ internal sealed class ForgeModelRuntime
 
     private string? Secret(string reference) =>
         _secrets.TryGetValue(reference, out var value) && !string.IsNullOrWhiteSpace(value) ? value : null;
-
-    private static ModelMetadata? ToMetadata(ForgeModelMetaOverride entry)
-    {
-        if (entry.IsEmpty)
-        {
-            return null;
-        }
-
-        var pricing = entry.Input is not null || entry.Output is not null
-            ? new ModelPricing(entry.Input ?? 0, entry.Output ?? 0, entry.CacheRead ?? 0, entry.CacheWrite ?? 0)
-            : null;
-        var metadata = new ModelMetadata(
-            entry.ContextWindow is > 0 ? entry.ContextWindow : null,
-            pricing,
-            entry.MaxOutputTokens is > 0 ? entry.MaxOutputTokens : null)
-        {
-            Capabilities = entry.SystemUpdates is { } systemUpdates
-                ? new ModelCapabilities(null, null) { SystemUpdates = systemUpdates }
-                : null,
-            NativeCompaction = entry.CompactionNative,
-        };
-        return metadata.IsKnown ? metadata : null;
-    }
 
     private static ProviderProtocol ParseProtocol(string? protocol) =>
         (protocol ?? string.Empty).Trim().ToLowerInvariant() switch

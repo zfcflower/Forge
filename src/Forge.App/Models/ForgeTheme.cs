@@ -10,8 +10,6 @@ internal static class ForgeTheme
 
     public static Theme Dark { get; } = ForgeThemeFactory.CreateDark(ForgePalette.Dark);
 
-    public static Theme System { get; } = Theme.Follow(Light, Dark);
-
     public static bool ResolveIsDark(int themeMode, bool hostFallbackDark)
     {
         if (themeMode == 1)

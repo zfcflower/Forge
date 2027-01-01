@@ -568,6 +568,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         item.CompactionSummaryDoc = null;
         item.CachedBarSlots = null;
         item.CachedBarSlotCount = 0;
+        item.CachedBarLabels = null;
         item.CachedBarVersion = -1;
         item.ReleaseClosedDrawerDetails();
         ReleaseRowImages(item);
@@ -895,14 +896,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         ApplySessionSnapshot(state);
         _liveSessionLoading = false;
-        if (_transcriptItems.Count > 0)
+        if (_transcriptItems.Count > 0 && !state.WasAtEnd)
         {
-            var row = state.WasAtEnd
-                ? _transcriptItems.Count - 1
-                : Math.Clamp(state.TopRow, 0, _transcriptItems.Count - 1);
-            var within = state.WasAtEnd ? 0f : Math.Max(0f, state.TopWithin);
-            _transcriptRows.ShowAtTop(row, within);
-            ScrollToRow(TranscriptListId, row);
+            // Left at its end, the list goes back there by itself (its rows came back with it); a place inside it is
+            // asked for by the row that held the top of the view and how far into it the view started.
+            _transcriptRows.ShowAtTop(Math.Clamp(state.TopRow, 0, _transcriptItems.Count - 1), Math.Max(0f, state.TopWithin));
         }
 
         if (!state.HasBottomTabsSnapshot)

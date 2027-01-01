@@ -650,8 +650,8 @@ public sealed class AgentHost : IDisposable
 
     /// <summary>
     /// Queues the host-driven re-review of a step whose completed fix belongs to a delivered auto-fix round. The check runs
-    /// off the caller's thread so marking a step done never waits on another review's plan gate; while it waits the host
-    /// counts as carrying live work.
+    /// off the caller's thread so marking a step done never waits on another review of the same content; while it waits the
+    /// host counts as carrying live work.
     /// </summary>
     public void RequestAutoStepReview(ToolContext context, TodoItem step)
     {
@@ -748,6 +748,17 @@ public sealed class AgentHost : IDisposable
             var result = await reviewRunner
                 .RunAsync(request with { AllowAutoReuse = false }, CancellationToken.None)
                 .ConfigureAwait(false);
+            if (result.Status == ReviewRunStatus.Busy)
+            {
+                // Another review of this step's content is reading right now - a scope review naming this step among its
+                // steps, which takes no pending mark of its own. Wait for that content to be released and judge again,
+                // instead of dropping a re-review the completed fix earned.
+                await reviewRunner
+                    .WaitForStepFreeAsync(sessionId, workingDirectory, step, CancellationToken.None)
+                    .ConfigureAwait(false);
+                continue;
+            }
+
             if (result.Status == ReviewRunStatus.Failed)
             {
                 if (stepLedger.TryGetReviewPending(sessionId, stepId, out _))

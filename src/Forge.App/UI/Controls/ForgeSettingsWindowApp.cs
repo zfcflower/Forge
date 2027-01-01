@@ -331,16 +331,13 @@ internal sealed partial class ForgeSettingsWindowApp : CushtyUI.App, IDisposable
         _notificationCenter.ConfigureSettingsPath(path);
         _notificationCenter.UpdatePreferences(_prefs);
 
-        _themeModeIndex = _prefs.Theme.ToLowerInvariant() switch
-        {
-            "light" => 0,
-            "dark" => 1,
-            _ => 2,
-        };
+        _themeModeIndex = ForgeSettingsStore.ParseThemeMode(_prefs.Theme) ?? 2;
 
         _speech = ForgeSettingsStore.LoadSpeechSettings(path, dataDir);
         _compaction = ForgeSettingsStore.LoadCompactionSettings(path);
         _modelCatalog = ForgeSettingsStore.LoadModelCatalogSettings(path);
+        // A workspace that overrides verification opens on its own override instead of showing the global values.
+        _verificationWorkspaceScope = ForgeSettingsStore.HasWorkspaceVerificationOverride(wsDir);
         _verification = ForgeSettingsStore.LoadVerificationSettings(path, wsDir, _verificationWorkspaceScope);
         _webSearch = ForgeSettingsStore.LoadWebSearchSettings(path, dataDir);
         _network = ForgeSettingsStore.LoadNetworkSettings(path);
@@ -402,35 +399,6 @@ internal sealed partial class ForgeSettingsWindowApp : CushtyUI.App, IDisposable
         _ = SavePreferencesDebouncedAsync(path, cts);
     }
 
-    internal void SyncEditorPreferencesFromWorkbench(ForgePreferencesSnapshot source)
-    {
-        static ForgePreferencesSnapshot Merge(ForgePreferencesSnapshot target, ForgePreferencesSnapshot source) => target with
-        {
-            EditorAutoFolding = source.EditorAutoFolding,
-            EditorShowInlayHints = source.EditorShowInlayHints,
-            EditorShowSpaces = source.EditorShowSpaces,
-            EditorShowTabs = source.EditorShowTabs,
-            EditorShowEndOfLine = source.EditorShowEndOfLine,
-            EditorShowControlCharacters = source.EditorShowControlCharacters,
-            EditorHighlightCurrentLine = source.EditorHighlightCurrentLine,
-            EditorScrollBelowDocument = source.EditorScrollBelowDocument,
-            EditorHyperlinks = source.EditorHyperlinks,
-        };
-
-        lock (_prefsSaveGate)
-        {
-            if (_prefsSaveClosed)
-            {
-                return;
-            }
-
-            _prefs = Merge(_prefs, source);
-        }
-
-        SchedulePreferencesPersist();
-        Invalidate();
-    }
-
     private async Task SavePreferencesDebouncedAsync(string path, CancellationTokenSource cts)
     {
         try
@@ -481,13 +449,18 @@ internal sealed partial class ForgeSettingsWindowApp : CushtyUI.App, IDisposable
 
         try
         {
-            var res = ForgeSettingsStore.SavePreferencesSnapshot(path, snapshot);
+            // The editor's right-click menu owns these switches — the settings window neither shows nor edits them, so it
+            // must not write back the stale copy it loaded either. Reading the disk copy and writing back happen under the
+            // store's one lock, so a toggle from the editor menu cannot slip between the two.
+            var res = ForgeSettingsStore.UpdatePreferencesSnapshot(
+                path,
+                onDisk => ForgeSettingsStore.WithEditorOwnedSwitches(snapshot, onDisk));
             if (res.Ok)
             {
                 Volatile.Write(ref _prefsSavedVersion, version);
             }
 
-            return res;
+            return (res.Ok, res.Message);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -1026,7 +999,6 @@ internal sealed partial class ForgeSettingsWindowApp : CushtyUI.App, IDisposable
                 SavePreferences(string.Empty);
                 break;
             case "tools_spill":
-            case "ag_spill":
                 _prefs = _prefs with { ChatArtifactSpillBytes = (int)value };
                 SavePreferences(string.Empty);
                 break;

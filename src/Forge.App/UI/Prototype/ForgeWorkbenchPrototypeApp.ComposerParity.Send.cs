@@ -355,7 +355,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             IsError = isError,
         });
         _transcriptRows.Add(1);
-        ScrollToRow(TranscriptListId, _transcriptItems.Count - 1);
+        ScrollTranscriptToEnd();
         RefreshTelemetryText();
     }
 

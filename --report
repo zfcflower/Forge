@@ -1,0 +1,26 @@
+﻿[Transcript Initial] problems=0
+[Row ContextMenu Open] problems=0
+[Row ContextMenu SelectAll] problems=0
+[Turn Drawer Open] problems=0
+[Turn Drawer Grip Drag] problems=0
+[Mermaid Failure Card] problems=0
+[Mermaid Failure Fix] problems=0
+[Markdown Image Thumbnail] problems=0
+[Docked Question Open] problems=0
+[Docked Question Submitted] problems=0
+[Language Switch English] problems=0
+[Language Switch Chinese] problems=0
+[ReplayStats] Round=3, Stages=2, Steps=2, KeepSeq=3
+[LiveStatsSelfCheck] Ok=True
+[LiveBarSelfCheck] Ok=True
+[QuestionCardSeq] Queued=42, Standalone=42
+[LiveStageSplit] Stages=2, Before=1, After=1, KeepBetween=True
+[AskQuestionCard] RequestFirst=True, Cards=1, AskStages=0, AskSteps=0, AskSegments=0, CardState=Answered, Steps=1, Stages=1, Tools=1
+[AskQuestionCard] RequestFirst=False, Cards=1, AskStages=0, AskSteps=0, AskSegments=0, CardState=Answered, Steps=1, Stages=1, Tools=1
+[Wide Stage Bar] problems=0
+[Wide Stage Cluster Drawer] problems=0
+[Wide Stage Cluster Drill] problems=0
+[Wide Stage Single Drawer] problems=0
+[Wide Stage Late Cluster Drawer] problems=0
+[Wide Stage Language Switch] problems=0
+[Result] ExitCode=0

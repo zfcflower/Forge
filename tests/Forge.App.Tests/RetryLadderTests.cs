@@ -8,8 +8,9 @@ namespace Forge.App.Tests;
 /// <summary>
 /// The retry ladder: which failures are worth how many attempts, how long the waits between them are, and what the caller
 /// is told before each one. Pinned because the numbers are the difference between riding out an endpoint that is shedding
-/// load and giving up inside its recovery window — a 429 that used the transport ladder (three attempts, 1.5s of waiting)
-/// is exactly the silent failure this replaces, and nothing else in the code would notice it coming back.
+/// load — or a gateway that dropped a connection and takes seconds to come back — and giving up inside its recovery
+/// window: every retryable failure walks the same five-attempt ladder, and nothing else in the code would notice it
+/// shrinking back to a couple of sub-second waits.
 /// </summary>
 public sealed class RetryLadderTests
 {
@@ -49,15 +50,17 @@ public sealed class RetryLadderTests
     }
 
     [Fact]
-    public async Task A_server_failure_keeps_the_short_ladder()
+    public async Task A_server_failure_walks_the_ladder()
     {
+        // A worker restarting behind a 5xx is the same problem to the retry layer as a gateway shedding load: it takes
+        // seconds to come back, so a half-second of backoff would only spend the attempts.
         var inner = new RefusingProvider(503, "upstream unavailable");
         var harness = new Harness(inner);
 
         await Assert.ThrowsAsync<ProviderException>(() => harness.DrainAsync());
 
-        Assert.Equal(3, inner.Calls);
-        Assert.Equal([TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(1)], harness.Delays);
+        Assert.Equal(5, inner.Calls);
+        Assert.Equal([TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(20)], harness.Delays);
         Assert.All(harness.Waits, static wait => Assert.Equal(RetryReason.Server, wait.Reason));
     }
 
@@ -75,15 +78,17 @@ public sealed class RetryLadderTests
     }
 
     [Fact]
-    public async Task A_dropped_connection_keeps_the_short_ladder_and_says_transport()
+    public async Task A_dropped_connection_walks_the_ladder_and_says_transport()
     {
+        // A gateway that closed an HTTP/2 connection before answering is often the same gateway a few seconds later: this
+        // is the failure that used to get two sub-second waits and then give up while the gateway was still coming back.
         var inner = new DroppingProvider();
         var harness = new Harness(inner);
 
         await Assert.ThrowsAsync<HttpRequestException>(() => harness.DrainAsync());
 
-        Assert.Equal(3, inner.Calls);
-        Assert.Equal([TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(1)], harness.Delays);
+        Assert.Equal(5, inner.Calls);
+        Assert.Equal([TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(20)], harness.Delays);
         Assert.All(harness.Waits, static wait => Assert.Equal(RetryReason.Transport, wait.Reason));
     }
 
@@ -191,7 +196,7 @@ public sealed class RetryLadderTests
     public async Task A_server_that_says_do_not_retry_is_obeyed_even_on_a_5xx()
     {
         // `x-should-retry: false` on a 500 is the endpoint telling us the second attempt is wasted too; the status alone would
-        // have spent the short ladder on it.
+        // have spent the whole ladder on it.
         var inner = new RefusingProvider(500, "internal error", shouldRetry: false);
         var harness = new Harness(inner);
 
@@ -210,8 +215,8 @@ public sealed class RetryLadderTests
 
         await Assert.ThrowsAsync<ProviderException>(() => harness.DrainAsync());
 
-        Assert.Equal(3, inner.Calls);
-        Assert.Equal(2, harness.Waits.Count);
+        Assert.Equal(5, inner.Calls);
+        Assert.Equal(4, harness.Waits.Count);
     }
 
     /// <summary>One request, an always-refusing endpoint, and a delay that records instead of sleeping.</summary>

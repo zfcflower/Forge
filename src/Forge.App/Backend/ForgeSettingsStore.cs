@@ -9,7 +9,12 @@ using Forge.Logging;
 
 namespace Forge.App.Backend;
 
-internal sealed record ForgeAppPreferences(bool? IsDark, string? DefaultProviderId);
+/// <summary>
+/// The handful of preferences a cold start reads before anything else is loaded. <paramref name="ThemeMode"/> is the
+/// stored theme choice — 0 light, 1 dark, 2 follow the system — so starting up can resolve "system" against the OS
+/// instead of silently falling back to light.
+/// </summary>
+internal sealed record ForgeAppPreferences(int? ThemeMode, string? DefaultProviderId);
 
 internal sealed record ForgeModelMetaOverride(
     int? ContextWindow = null,
@@ -92,11 +97,39 @@ internal static partial class ForgeSettingsStore
     private static readonly Lock SettingsIoLock = new();
     private static readonly JsonWriterOptions IndentedWriterOptions = new() { Indented = true };
 
+    /// <summary>
+    /// The editor column rulers as the editor reads them: whole numbers from 1 to 400, ordered and without duplicates.
+    /// </summary>
+    public static int[] ParseEditorColumnRulers(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return [];
+        }
+
+        var columns = new List<int>(4);
+        foreach (var part in value.Split([',', ';', ' ', '\t'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (!int.TryParse(part, out var column) || column < 1 || column > 400 || columns.Contains(column))
+            {
+                continue;
+            }
+
+            columns.Add(column);
+        }
+
+        columns.Sort();
+        return [.. columns];
+    }
+
+    /// <summary>The column rulers written back the way the editor reads them, so a kept value shows its real form.</summary>
+    public static string FormatEditorColumnRulers(IEnumerable<int> columns) => string.Join(",", columns);
+
     public static ForgeAppPreferences LoadPreferences(string settingsPath)
     {
         if (string.IsNullOrWhiteSpace(settingsPath) || !File.Exists(settingsPath))
         {
-            return new ForgeAppPreferences(IsDark: null, DefaultProviderId: null);
+            return new ForgeAppPreferences(ThemeMode: null, DefaultProviderId: null);
         }
 
         try
@@ -109,20 +142,20 @@ internal static partial class ForgeSettingsStore
                 return new ForgeAppPreferences(null, null);
             }
 
-            bool? isDark = null;
+            int? themeMode = null;
             if (root.TryGetProperty("preferences", out var prefs) &&
                 prefs.ValueKind == JsonValueKind.Object &&
                 prefs.TryGetProperty("theme", out var prefThemeEl) &&
                 prefThemeEl.ValueKind == JsonValueKind.String)
             {
-                isDark = ParseThemeIsDark(prefThemeEl.GetString());
+                themeMode = ParseThemeMode(prefThemeEl.GetString());
             }
             else if (root.TryGetProperty("appearance", out var appearance) &&
                      appearance.ValueKind == JsonValueKind.Object &&
                      appearance.TryGetProperty("theme", out var themeEl) &&
                      themeEl.ValueKind == JsonValueKind.String)
             {
-                isDark = ParseThemeIsDark(themeEl.GetString());
+                themeMode = ParseThemeMode(themeEl.GetString());
             }
 
             string? defaultProviderId = null;
@@ -134,7 +167,7 @@ internal static partial class ForgeSettingsStore
                 defaultProviderId = defEl.GetString()?.Trim();
             }
 
-            return new ForgeAppPreferences(isDark, defaultProviderId);
+            return new ForgeAppPreferences(themeMode, defaultProviderId);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -142,20 +175,14 @@ internal static partial class ForgeSettingsStore
         }
     }
 
-    private static bool? ParseThemeIsDark(string? themeStr)
+    /// <summary>The stored theme choice in the index form <see cref="ForgeTheme.ResolveIsDark"/> takes.</summary>
+    internal static int? ParseThemeMode(string? themeStr) => themeStr?.Trim().ToLowerInvariant() switch
     {
-        if (string.Equals(themeStr, "dark", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        if (string.Equals(themeStr, "light", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        return null;
-    }
+        "light" => 0,
+        "dark" => 1,
+        "system" => 2,
+        _ => null,
+    };
 
     public static (bool Ok, string Message) SaveThemePreference(string settingsPath, bool isDark) =>
         SaveThemeModePreference(settingsPath, isDark ? "dark" : "light");

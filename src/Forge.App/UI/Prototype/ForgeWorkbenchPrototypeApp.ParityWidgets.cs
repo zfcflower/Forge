@@ -29,7 +29,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private HttpClient? _fallbackSpeechHttp;
     private ForgeSpeechState _speechState = ForgeSpeechState.Idle;
     private string? _speechError;
-    private string _speechErrorTooltip = "语音输入失败（Alt+M 开始语音输入，Alt+M 停止语音输入，Alt+N 取消语音输入）";
+    private string _speechErrorTooltip = string.Empty;
 
     private readonly List<SpeechTextInputTarget> _speechTextInputs = [];
 
@@ -60,7 +60,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         RegisterWorkbenchShortcut("window.openFilePalette", OpenPaletteFilesCommand);
         RegisterWorkbenchShortcut("window.openCommandPalette", OpenPaletteCommandsCommand);
         RegisterWorkbenchShortcut("window.openSearchPalette", OpenPaletteContentCommand);
-        Shortcut(Keys.K, KeyModifiers.Ctrl, ToggleCommandPaletteCommand);
+        RegisterWorkbenchShortcut("window.toggleCommandPalette", ToggleCommandPaletteCommand);
         RegisterWorkbenchShortcut("window.newTerminal", OpenNewTerminalTabCommand);
 
         // The left/right drawers close on Escape like the workbench preview key handler.
@@ -89,17 +89,22 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         _speechState = _speechController.State;
         _speechError = _speechController.ErrorMessage;
-        _speechErrorTooltip = $"语音输入失败：{_speechError ?? "未知错误"}（Alt+M 开始语音输入，Alt+M 停止语音输入，Alt+N 取消语音输入）";
+        _speechErrorTooltip = $"语音输入失败：{_speechError ?? "未知错误"}（{SpeechToggleKey()} 开始语音输入，{SpeechToggleKey()} 停止语音输入，{SpeechCancelKey()} 取消语音输入）";
         _isVoiceActive = _speechState is ForgeSpeechState.Recording or ForgeSpeechState.Transcribing;
 
         _statusMessage = _speechState switch
         {
-            ForgeSpeechState.Recording => "正在录音… 按 Alt+M 停止并转写，按 Alt+N 取消",
-            ForgeSpeechState.Transcribing => "正在转写语音… 按 Alt+N 可取消",
+            ForgeSpeechState.Recording => $"正在录音… 按 {SpeechToggleKey()} 停止并转写，按 {SpeechCancelKey()} 取消",
+            ForgeSpeechState.Transcribing => $"正在转写语音… 按 {SpeechCancelKey()} 可取消",
             ForgeSpeechState.Error => "语音输入失败：" + (_speechError ?? "未知错误"),
             _ => _statusMessage,
         };
     }
+
+    /// <summary>The chord the speech toggle is bound to right now — the keymap is the only place that knows it.</summary>
+    private string SpeechToggleKey() => _keymap.Format("window.toggleSpeech");
+
+    private string SpeechCancelKey() => _keymap.Format("window.cancelSpeech");
 
     private void OnSpeechTranscriptionCompleted(string text)
     {
@@ -173,10 +178,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private string GetSpeechButtonTooltip() => _speechState switch
     {
-        ForgeSpeechState.Recording => "录音中… Alt+M 停止语音输入，Alt+N 取消语音输入",
-        ForgeSpeechState.Transcribing => "正在转写…（Alt+N 取消语音输入）",
+        ForgeSpeechState.Recording => $"录音中… {SpeechToggleKey()} 停止语音输入，{SpeechCancelKey()} 取消语音输入",
+        ForgeSpeechState.Transcribing => $"正在转写…（{SpeechCancelKey()} 取消语音输入）",
         ForgeSpeechState.Error => _speechErrorTooltip,
-        _ => "Alt+M 开始语音输入，Alt+M 停止语音输入，Alt+N 取消语音输入",
+        _ => $"{SpeechToggleKey()} 开始语音输入，{SpeechToggleKey()} 停止语音输入，{SpeechCancelKey()} 取消语音输入",
     };
 
     [Command]

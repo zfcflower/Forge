@@ -135,7 +135,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         var highlightCurrentLine = preferences.EditorHighlightCurrentLine;
         var scrollBelowDocument = preferences.EditorScrollBelowDocument;
         var hyperlinks = preferences.EditorHyperlinks;
-        var columnRulers = ParseEditorColumnRulers(preferences.EditorColumnRulers);
+        var columnRulers = ForgeSettingsStore.ParseEditorColumnRulers(preferences.EditorColumnRulers);
         var rulersChanged = !_editorColumnRulers.AsSpan().SequenceEqual(columnRulers);
         var displayChanged = showSpaces != _editorShowSpaces
             || showTabs != _editorShowTabs
@@ -230,30 +230,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             Invalidate();
         }
-    }
-
-    private const int MaxEditorColumnRuler = 400;
-
-    private static int[] ParseEditorColumnRulers(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return [];
-        }
-
-        var columns = new List<int>(4);
-        foreach (var part in value.Split([',', ';', ' ', '\t'], StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (!int.TryParse(part, out var column) || column < 1 || column > MaxEditorColumnRuler || columns.Contains(column))
-            {
-                continue;
-            }
-
-            columns.Add(column);
-        }
-
-        columns.Sort();
-        return [.. columns];
     }
 
     private ForgeCodeEditorDisplayOptions EditorDisplayOptions => new(

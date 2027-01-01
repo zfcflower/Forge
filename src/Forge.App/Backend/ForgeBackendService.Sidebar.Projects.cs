@@ -356,9 +356,11 @@ internal sealed partial class ForgeBackendService
     {
         var snapshot = ForgeSettingsStore.LoadPreferencesSnapshot(_paths.SettingsPath);
         var fallback = ForgeProjectCreationRules.ParentDirectoryOf(_paths.GeneralWorkspaceDirectory);
-        var configured = snapshot.ProjectsCloneDirectory;
+        // The settings window refuses anything that is not a full path; a hand-edited relative path is ignored the same
+        // way instead of cloning relative to whatever the process working directory happens to be.
+        var configured = snapshot.ProjectsCloneDirectory.Trim();
         return new ForgeProjectCreationPreferences(
-            string.IsNullOrWhiteSpace(configured) ? fallback : configured,
+            Path.IsPathFullyQualified(configured) ? configured : fallback,
             snapshot.ProjectsCloneTimeoutSeconds);
     }
 

@@ -17,6 +17,7 @@ internal sealed class PrerequisiteService : IDisposable, IEnvironmentStatus
     private readonly DependencyInstaller installer;
     private readonly HttpClient catalogHttp;
     private readonly Func<bool> cjkFontsMatter;
+    private readonly Func<string?> configuredGitHubCli;
 
     /// <summary>
     /// The PATH this process started with, captured <b>after</b> the macOS completion and <b>before</b> any git adoption:
@@ -37,12 +38,14 @@ internal sealed class PrerequisiteService : IDisposable, IEnvironmentStatus
         string dataRoot,
         DependencyInstaller installer,
         HttpClient catalogHttp,
-        Func<bool> cjkFontsMatter)
+        Func<bool> cjkFontsMatter,
+        Func<string?> configuredGitHubCli)
     {
         this.dataRoot = dataRoot;
         this.installer = installer;
         this.catalogHttp = catalogHttp;
         this.cjkFontsMatter = cjkFontsMatter;
+        this.configuredGitHubCli = configuredGitHubCli;
         ProcessPath.EnsureMacEntries();
         originalPathValue = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
         pipeline = new EnvironmentProbePipeline(cjk => Task.Run(() => ProbeOnce(cjk)));
@@ -71,10 +74,12 @@ internal sealed class PrerequisiteService : IDisposable, IEnvironmentStatus
         string dataRoot,
         DependencyInstaller installer,
         HttpClient catalogHttp,
-        Func<bool> cjkFontsMatter)
+        Func<bool> cjkFontsMatter,
+        Func<string?> configuredGitHubCli)
     {
         ArgumentNullException.ThrowIfNull(cjkFontsMatter);
-        var service = new PrerequisiteService(dataRoot, installer, catalogHttp, cjkFontsMatter);
+        ArgumentNullException.ThrowIfNull(configuredGitHubCli);
+        var service = new PrerequisiteService(dataRoot, installer, catalogHttp, cjkFontsMatter, configuredGitHubCli);
         _ = service.Refresh();
         return service;
     }
@@ -209,7 +214,8 @@ internal sealed class PrerequisiteService : IDisposable, IEnvironmentStatus
                 dataRoot,
                 cjk,
                 originalPathValue: originalPathValue,
-                cjkFontsMatter: cjkFontsMatter()));
+                cjkFontsMatter: cjkFontsMatter(),
+                configuredGitHubCli: configuredGitHubCli()));
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {

@@ -203,7 +203,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 && string.Equals(_activeLiveSession.Id, notice.SessionId, StringComparison.Ordinal);
             if (notice.Status is Forge.Core.Tools.ReviewCompletionStatus.Failed or Forge.Core.Tools.ReviewCompletionStatus.Stopped)
             {
-                var subject = notice.StepId is { Length: > 0 } stepId ? "step #" + stepId : "this review";
+                var subject = notice.StepId is { Length: > 0 } stepId
+                    ? "step #" + stepId
+                    : notice.Subject is { Length: > 0 } scope
+                        ? scope
+                        : "this review";
                 var detail = string.IsNullOrWhiteSpace(notice.Detail) ? notice.Status.ToString() : notice.Detail;
                 var message = Loc.Instance.Format("review.status", subject, detail);
                 _statusMessage = message;
@@ -211,7 +215,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     ForgeNotificationLevel.Error,
                     new LocText("notifications.title.reviewFailed"),
                     new LocText("notifications.body.reviewFailed", [subject, detail]),
-                    "review-failed:" + notice.SessionId + ":" + (notice.StepId ?? string.Empty));
+                    "review-failed:" + notice.SessionId + ":" + (notice.StepId ?? notice.Subject));
                 if (isActiveSession && _planOverlayOpen)
                 {
                     SetPlanStatus(message, true);

@@ -223,7 +223,13 @@ public abstract class HttpChatProvider : IChatProvider
         }
         catch (TimeoutException ex)
         {
-            throw new ProviderException(FormatStreamError("stream idle timeout", reader), retryable: true, inner: ex);
+            // Silence with not one byte read is the same outcome as a header phase that never answered: the idle window is
+            // the request's whole allowance for it, so the retry layer must not buy another one on another attempt.
+            var silent = reader.BaseStream is IdleTimeoutStream stats && stats.BytesRead == 0;
+            throw new ProviderException(FormatStreamError("stream idle timeout", reader), retryable: true, inner: ex)
+            {
+                HeaderTimeout = silent,
+            };
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -231,7 +237,7 @@ public abstract class HttpChatProvider : IChatProvider
         }
         catch (Exception ex) when (ex is IOException or HttpRequestException)
         {
-            throw new ProviderException(FormatStreamError("response stream failed", reader, ex.Message, ex), retryable: true, inner: ex);
+            throw new ProviderException(FormatStreamError("response stream failed", reader, DescribeTransportFailure(ex)), retryable: true, inner: ex);
         }
     }
 
@@ -259,30 +265,9 @@ public abstract class HttpChatProvider : IChatProvider
     private protected ProviderException Malformed(ReadOnlySpan<byte> payload) =>
         Malformed(Encoding.UTF8.GetString(payload));
 
-    /// <summary>Reads one SSE event, translating transport failures into retryable provider errors.</summary>
-    protected async ValueTask<SseEvent?> ReadEventAsync(SseReader reader, CancellationToken ct)
+    private string FormatStreamError(string headline, SseReader reader, string? detail = null)
     {
-        try
-        {
-            return await reader.ReadAsync(ct).ConfigureAwait(false);
-        }
-        catch (TimeoutException ex)
-        {
-            throw new ProviderException(FormatStreamError("stream idle timeout", reader), retryable: true, inner: ex);
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            throw new ProviderException(FormatStreamError("response stream timed out", reader), retryable: true);
-        }
-        catch (Exception ex) when (ex is IOException or HttpRequestException)
-        {
-            throw new ProviderException(FormatStreamError("response stream failed", reader, ex.Message, ex), retryable: true, inner: ex);
-        }
-    }
-
-    private string FormatStreamError(string headline, SseReader reader, string? detail = null, Exception? ex = null)
-    {
-        var context = StreamContext(reader, ex);
+        var context = StreamContext(reader);
         if (detail is not null)
         {
             return context.Length > 0
@@ -295,26 +280,57 @@ public abstract class HttpChatProvider : IChatProvider
             : $"{Id}: {headline}.";
     }
 
-    private static string StreamContext(SseReader reader, Exception? ex)
+    private static string StreamContext(SseReader reader)
     {
         if (reader.BaseStream is not IdleTimeoutStream stats)
         {
             return string.Empty;
         }
 
-        var prefix = ex is HttpIOException { HttpRequestError: HttpRequestError.ResponseEnded }
-            ? "upstream closed prematurely "
-            : string.Empty;
         var elapsed = stats.Elapsed.TotalSeconds;
         if (stats.BytesRead == 0)
         {
-            return string.Create(CultureInfo.InvariantCulture, $"{prefix}after {elapsed:0.0}s, 0 bytes");
+            return string.Create(CultureInfo.InvariantCulture, $"after {elapsed:0.0}s, 0 bytes");
         }
 
         var sinceLast = stats.SinceLastRead.TotalSeconds;
         return string.Create(
             CultureInfo.InvariantCulture,
-            $"{prefix}after {elapsed:0.0}s, {sinceLast:0.0}s since last chunk, {stats.BytesRead} bytes");
+            $"after {elapsed:0.0}s, {sinceLast:0.0}s since last chunk, {stats.BytesRead} bytes");
+    }
+
+    /// <summary>The framework's own classification of a transport failure, or null when it carries none.</summary>
+    private static HttpRequestError? TransportError(Exception? ex) => ex switch
+    {
+        HttpIOException io => io.HttpRequestError,
+        HttpRequestException request => request.HttpRequestError,
+        _ => null,
+    };
+
+    /// <summary>
+    /// A transport failure in words that say what happened, because the framework's own message is a resource key in a
+    /// release build (<c>UseSystemResourceKeys</c> strips the texts) and names a resource rather than the cause even
+    /// when it is readable. The framework's code stays on the line so the failure can still be looked up.
+    /// </summary>
+    private static string DescribeTransportFailure(Exception ex)
+    {
+        var error = TransportError(ex) ?? HttpRequestError.Unknown;
+        var words = error switch
+        {
+            HttpRequestError.ResponseEnded => "the endpoint closed the connection before the response was complete",
+            HttpRequestError.NameResolutionError => "the host name could not be resolved",
+            HttpRequestError.ConnectionError => "the connection could not be established",
+            HttpRequestError.SecureConnectionError => "the TLS handshake failed",
+            HttpRequestError.ProxyTunnelError => "the proxy refused the tunnel",
+            HttpRequestError.HttpProtocolError => "the endpoint broke the HTTP protocol",
+            HttpRequestError.VersionNegotiationError => "no HTTP version could be agreed with the endpoint",
+            HttpRequestError.InvalidResponse => "the endpoint sent a malformed response",
+            HttpRequestError.ConfigurationLimitExceeded => "the response exceeded a configured limit",
+            HttpRequestError.UserAuthenticationError => "the proxy rejected the credentials",
+            HttpRequestError.ExtendedConnectNotSupported => "the endpoint does not support extended CONNECT",
+            _ => null,
+        };
+        return words is null ? ex.Message : $"{words} ({error})";
     }
 
     private static TimeSpan ValidateIdleTimeout(TimeSpan value)
@@ -451,7 +467,7 @@ public abstract class HttpChatProvider : IChatProvider
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException)
         {
-            throw new ProviderException($"{Id}: request failed: {ex.Message}", retryable: true, inner: ex);
+            throw new ProviderException($"{Id}: request failed: {DescribeTransportFailure(ex)}", retryable: true, inner: ex);
         }
         finally
         {

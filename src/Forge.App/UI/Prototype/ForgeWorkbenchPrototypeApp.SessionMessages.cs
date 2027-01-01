@@ -400,6 +400,13 @@ public sealed partial class ForgeWorkbenchPrototypeApp : ISessionMessageEndpoint
         }
 
         var sessionId = session.Id;
+        // The round opens in the session's parked view the way a queued prompt's does: without it the view only attaches
+        // at the round's first event, so the receipt's notice - the line naming the background agent or job that started
+        // the round - never lands in it, and the previous round's usage and streaming baselines swallow this round's
+        // first call. A plain message keeps its whole text the way RunActiveDeliveredTurnAsync opens it on screen.
+        var synthetic = ForgeSyntheticNotice.TryCreate(message);
+        var displayText = synthetic is { } notice ? notice.Body : TextOf(message);
+        TryStartParkedBackgroundTurn(sessionId, NextTurnGeneration(), model, displayText, null, null, string.Empty, synthetic);
         _backgroundTurnsRunning.TryAdd(sessionId, 0);
         _turnsInFlight.TryAdd(sessionId, 0);
         var outcome = new SessionTurnOutcome(report.Report, SessionReplyStatus.Failed, "turn aborted");

@@ -82,7 +82,7 @@
     <value>闲置天数</value>
   </data>
   <data name="idleArchive.daysHint" feature="agentSettings" xml:space="preserve">
-    <value>最后一次活动超过这个天数才会归档；正在打开、子会话、以及周任务复用的分支会话永远不归档。</value>
+    <value>最后一次活动超过这个天数才会归档；正在打开、子会话、以及周任务复用的分支会话永远不归档。归档由内置「周期清理」自动化执行，它被暂停或停用时不会归档。</value>
   </data>
   <data name="idleArchive.scope" feature="agentSettings" xml:space="preserve">
     <value>范围</value>
@@ -1055,21 +1055,6 @@
   <data name="chat.settings.sendToolImages" feature="chat" xml:space="preserve">
     <value>把工具图片发送给模型</value>
   </data>
-  <data name="chat.settings.mermaidTypes" feature="chat" xml:space="preserve">
-    <value>Mermaid 图类型</value>
-  </data>
-  <data name="chat.settings.mermaidTypesHint" feature="chat" xml:space="preserve">
-    <value>未勾选的类型按普通代码块显示；改动从下一次渲染生效。</value>
-  </data>
-  <data name="chat.settings.mermaidTypesEmpty" feature="chat" xml:space="preserve">
-    <value>未选择任何类型：mermaid 块按普通代码块显示。</value>
-  </data>
-  <data name="chat.settings.mermaidTypesSearch" feature="chat" xml:space="preserve">
-    <value>筛选类型</value>
-  </data>
-  <data name="chat.settings.mermaidTypesPicker" feature="chat" xml:space="preserve">
-    <value>点一行选中或取消；未选中的类型按普通代码块显示。</value>
-  </data>
   <data name="chat.settings.hint" feature="chat" xml:space="preserve">
     <value>缩略图只约束会话记录里显示时解码的大小,从不重新编码已存储的图片;此开关只决定模型是否收到这些图片,记录始终照常显示。</value>
   </data>
@@ -1096,7 +1081,7 @@
     <value>单次调用结果上限（UTF-8 字节）</value>
   </data>
   <data name="codeMode.settings.innerResultBytesHint" feature="codeMode" xml:space="preserve">
-    <value>脚本内一次内层工具调用的结果最多多少 UTF-8 字节(500–400000),超出部分被截断。控件下限就是会话的内联输出上限:脚本里的 read/grep 本来就按那个上限分页,再砍一刀等于把同一段文本砍两次。只有一个数,也填不进不会生效的值。</value>
+    <value>脚本内一次内层工具调用的结果最多多少 UTF-8 字节（最大 400000），超出部分被截断。真正的下限是内联输出上限与 500 的较大值：脚本里的 read/grep 本来就按那个上限分页，再砍一刀等于把同一段文本砍两次。只有一个数，也填不进不会生效的值。</value>
   </data>
   <data name="codeMode.settings.tools" feature="codeMode" xml:space="preserve">
     <value>可见工具名单</value>
@@ -1193,6 +1178,9 @@
   </data>
   <data name="compaction.settings.summaryModelHint" feature="compaction" xml:space="preserve">
     <value>用于生成压缩摘要和会话标题的模型。不设置则使用会话自身的模型。</value>
+  </data>
+  <data name="compaction.settings.summaryModelAcp" feature="compaction" xml:space="preserve">
+    <value>保存的摘要模型属于 ACP 提供商，ACP 模型不能写摘要，压缩会改用会话自身的模型。</value>
   </data>
   <data name="compaction.settings.summaryModelInherit" feature="compaction" xml:space="preserve">
     <value>使用会话模型</value>
@@ -3577,6 +3565,9 @@
   <data name="keymap.action.window.openCommandPalette" feature="keymap" xml:space="preserve">
     <value>命令面板</value>
   </data>
+  <data name="keymap.action.window.toggleCommandPalette" feature="keymap" xml:space="preserve">
+    <value>开关命令面板</value>
+  </data>
   <data name="keymap.action.window.openSearchPalette" feature="keymap" xml:space="preserve">
     <value>在文件中搜索文本</value>
   </data>
@@ -3991,7 +3982,10 @@
     <value>readOnlyTools（只读工具名，每行一个）</value>
   </data>
   <data name="settings.mcp.editor.timeout" feature="mcpSettings" xml:space="preserve">
-    <value>timeoutSeconds（留空表示不限）</value>
+    <value>timeoutSeconds（留空则用全局请求超时）</value>
+  </data>
+  <data name="settings.mcp.editor.timeoutInvalid" feature="mcpSettings" xml:space="preserve">
+    <value>timeoutSeconds 要填秒数，留空表示用全局请求超时。</value>
   </data>
   <data name="settings.mcp.editor.saveTarget" feature="mcpSettings" xml:space="preserve">
     <value>保存到</value>
@@ -4159,13 +4153,13 @@
     <value>每回合工具数上限</value>
   </data>
   <data name="settings.mcp.pref.toolLimitHint" feature="mcpSettings" xml:space="preserve">
-    <value>0–1000，默认 0 表示不限。</value>
+    <value>0–1000，默认 0 表示不限。run_code 可用且没有配置可见工具时，MCP 工具整批交给脚本调用，这个上限不生效。</value>
   </data>
   <data name="settings.mcp.pref.stderrLines" feature="mcpSettings" xml:space="preserve">
     <value>stderr 显示行数</value>
   </data>
   <data name="settings.mcp.pref.stderrLinesHint" feature="mcpSettings" xml:space="preserve">
-    <value>20–2000，默认 200。</value>
+    <value>20–2000，默认 200。捕获空间按每行 256 字符预留（8 KB 到 512 KB），长行能留下的行数会更少。</value>
   </data>
   <data name="mermaid.rendering" feature="mermaid" xml:space="preserve">
     <value>正在渲染图…</value>
@@ -4270,7 +4264,7 @@
     <value>网络与代理</value>
   </data>
   <data name="network.hint" feature="network" xml:space="preserve">
-    <value>Forge 的所有外连(模型提供商、模型目录、Web 工具、HTTP 方式的 MCP 服务器)都按这里的解析与代理设置建立。应用后对新建立的连接立即生效;已打开的连接最多 5 分钟后换到新路线。</value>
+    <value>Forge 的外连(模型提供商、模型目录、Web 工具)都按这里的解析与代理设置建立。应用后对新建立的连接立即生效;已打开的连接最多 5 分钟后换到新路线。HTTP 方式的 MCP 服务器和 MCP 登录自己建连接,走系统的 DNS 与代理。</value>
   </data>
   <data name="network.dns" feature="network" xml:space="preserve">
     <value>DNS 解析</value>
@@ -5719,8 +5713,8 @@
   <data name="providers.agents.inheritWorker" feature="provider" xml:space="preserve">
     <value>未设置，继承自 {0}</value>
   </data>
-  <data name="providers.agents.inheritMain" feature="provider" xml:space="preserve">
-    <value>未设置，继承自 {0}</value>
+  <data name="providers.agents.newSessionHint" feature="provider" xml:space="preserve">
+    <value>这些默认只对新会话生效；已经打开的会话仍用开始时的模型。</value>
   </data>
   <data name="providers.agents.inheritFirst" feature="provider" xml:space="preserve">
     <value>未设置，继承自首个已连接模型</value>
@@ -6361,6 +6355,12 @@
   </data>
   <data name="providers.meta.source.global" feature="provider" xml:space="preserve">
     <value>来自设置里的全局默认窗口</value>
+  </data>
+  <data name="providers.meta.source.default" feature="provider" xml:space="preserve">
+    <value>目录和提供商都没给出这个模型的窗口，按 {0} 个 token 计算</value>
+  </data>
+  <data name="providers.meta.source.provider" feature="provider" xml:space="preserve">
+    <value>来自这个提供商填的输出上限</value>
   </data>
   <data name="providers.meta.empty" feature="provider" xml:space="preserve">
     <value>这个提供商还没有模型；先在编辑界面刷新一次。</value>
@@ -8035,7 +8035,7 @@
     <value>更新清单地址</value>
   </data>
   <data name="updates.settings.manifestUrlHint" feature="updates" xml:space="preserve">
-    <value>一个描述各渠道最新版本与安装包的 JSON 清单,由发布这个版本的构建决定;更新检查只读它,不能改指向。</value>
+    <value>一个描述各渠道最新版本与安装包的 JSON 清单。默认指向官方发布地址；改 settings.json 里的 updatesManifestUrl 就能指向自己的清单。</value>
   </data>
   <data name="updates.settings.frequency" feature="updates" xml:space="preserve">
     <value>自动检查</value>
@@ -8282,7 +8282,7 @@
     <value>Web 工具</value>
   </data>
   <data name="web.hint" feature="web" xml:space="preserve">
-    <value>web_fetch 始终可用;web_search 默认走 Exa(无需密钥)。下拉里带绿点的后端现在就能用。两个工具都会联网,每次调用默认需要你批准。API 密钥保存在加密密钥库,不写入 settings.json。</value>
+    <value>web_fetch 始终可用;web_search 默认走 Exa(无需密钥)。下拉里带绿点的后端现在就能用。两个工具都会联网,但它们是只读工具,按下面的权限设置直接放行,不会弹批准卡。API 密钥保存在加密密钥库,不写入 settings.json。</value>
   </data>
   <data name="web.backend" feature="web" xml:space="preserve">
     <value>搜索后端</value>
@@ -8938,8 +8938,11 @@
     <comment>Group heading and picker label of the capture device.</comment>
   </data>
   <data name="speech.settings.microphone.hint" feature="speech" xml:space="preserve">
-    <value>语音输入和下面的电平测试都使用这里选择的设备录音。</value>
+    <value>下面的电平测试用这里当前选中的设备录音；语音输入用保存后的设备，改完记得保存。</value>
     <comment>Description under the microphone row.</comment>
+  </data>
+  <data name="speech.settings.microphone.missing" feature="speech" xml:space="preserve">
+    <value>{0}（已保存，当前没找到）</value>
   </data>
   <data name="speech.settings.microphone.system" feature="speech" xml:space="preserve">
     <value>系统默认</value>

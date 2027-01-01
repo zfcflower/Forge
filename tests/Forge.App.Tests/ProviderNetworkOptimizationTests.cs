@@ -161,23 +161,6 @@ public sealed class ProviderNetworkOptimizationTests : IDisposable
         // Event 3
         Assert.Null(events[2].Event);
         Assert.Equal("[DONE]", Encoding.UTF8.GetString(events[2].Data.Span));
-
-        // Now verify ReadAsync matches ReadUtf8Async identically
-        using var chunkedStream2 = new FragmentedStream(rawBytes, chunkSize: 3);
-        var reader2 = new SseReader(chunkedStream2);
-
-        var stringEvents = new List<SseEvent>();
-        while (await reader2.ReadAsync(TestContext.Current.CancellationToken) is { } strEvt)
-        {
-            stringEvents.Add(strEvt);
-        }
-
-        Assert.Equal(events.Count, stringEvents.Count);
-        for (var i = 0; i < events.Count; i++)
-        {
-            Assert.Equal(events[i].Event, stringEvents[i].Event);
-            Assert.Equal(Encoding.UTF8.GetString(events[i].Data.Span), stringEvents[i].Data);
-        }
     }
 
     #endregion

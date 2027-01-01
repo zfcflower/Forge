@@ -882,8 +882,8 @@ internal static partial class Program
                 var renameRes = await backend.RenameSessionAsync(session.Id, "Phase 3.3 重命名验证会话").ConfigureAwait(false);
                 var addProjRes = await backend.AddProjectAsync(tempDir, "TempVerifyProj").ConfigureAwait(false);
                 var remProjOk = addProjRes.Project is not null && (await backend.RemoveProjectAsync(addProjRes.Project.Id).ConfigureAwait(false)).Ok;
-                sb.AppendLine($"[Phase3.3Store] SaveOk={saveRes.Ok}, AfterSaveReady={afterSave.Models.Count(m => m.IsConfigured)}, ThemeDark={loadedPrefs.IsDark}, DelOk={delRes.Ok}, AfterDelReady={afterDel.Models.Count(m => m.IsConfigured)}, RenameOk={renameRes.Ok}, ProjCrudOk={addProjRes.Ok && remProjOk}");
-                if (!saveRes.Ok || afterSave.Models.Count(m => m.IsConfigured) != 3 || !themeSave.Ok || loadedPrefs.IsDark != true || !delRes.Ok || afterDel.Models.Count(m => m.IsConfigured) != 2 || !renameRes.Ok || !addProjRes.Ok || !remProjOk)
+                sb.AppendLine($"[Phase3.3Store] SaveOk={saveRes.Ok}, AfterSaveReady={afterSave.Models.Count(m => m.IsConfigured)}, ThemeMode={loadedPrefs.ThemeMode}, DelOk={delRes.Ok}, AfterDelReady={afterDel.Models.Count(m => m.IsConfigured)}, RenameOk={renameRes.Ok}, ProjCrudOk={addProjRes.Ok && remProjOk}");
+                if (!saveRes.Ok || afterSave.Models.Count(m => m.IsConfigured) != 3 || !themeSave.Ok || loadedPrefs.ThemeMode != 1 || !delRes.Ok || afterDel.Models.Count(m => m.IsConfigured) != 2 || !renameRes.Ok || !addProjRes.Ok || !remProjOk)
                 {
                     sb.AppendLine("  - Expected Phase 3.3 SettingsStore AES-GCM round-trip, Theme persistence, and Project/Session CRUD to succeed");
                     exitCode = 1;
@@ -1751,6 +1751,7 @@ internal static partial class Program
             File.Copy(Path.Combine(tempDir, "provider-secrets.key"), Path.Combine(markdownUiDir, "provider-secrets.key"));
             string reviewActiveSessionId;
             string reviewOwnerSessionId;
+            string receiptTargetSessionId;
             {
                 await using var seedBackend = new ForgeBackendService(ForgeAppPaths.Create(markdownUiDir, repoDir));
                 var seededProject = await seedBackend.AddProjectAsync(repoDir, "Right Panel Verify").ConfigureAwait(false);
@@ -1761,11 +1762,13 @@ internal static partial class Program
 
                 var active = await seedBackend.CreateSessionAsync(seededProject.Project, "Review Active Root").ConfigureAwait(false);
                 var owner = await seedBackend.CreateSessionAsync(seededProject.Project, "Review Archived Owner").ConfigureAwait(false);
+                var receiptTarget = await seedBackend.CreateSessionAsync(seededProject.Project, "Receipt Target Root").ConfigureAwait(false);
                 await seedBackend.ArchiveSessionAsync(owner.Id).ConfigureAwait(false);
                 await seedBackend.AddTodoAsync(active.Id, "Plan steady step").ConfigureAwait(false);
                 await seedBackend.AddTodoAsync(owner.Id, "Plan owner step").ConfigureAwait(false);
                 reviewActiveSessionId = active.Id;
                 reviewOwnerSessionId = owner.Id;
+                receiptTargetSessionId = receiptTarget.Id;
             }
 
             // Give the temp repo a local bare remote and an upstream-tracked branch so compose/PR/MR flows are enabled.
@@ -3132,6 +3135,98 @@ internal static partial class Program
                         sb.AppendLine("  - Expected an automation turn to stream through the window transcript with its origin notice and complete");
                         exitCode = 1;
                     }
+                }
+
+                // Regression: a receipt that becomes a session's next round while that session is off screen opens the
+                // round in the session's parked view. Letting the view attach mid-round instead lost the receipt's notice
+                // - the line naming the background Reviewer or job that started the round - and fed the round's first
+                // call to the previous round's usage and streaming baselines: the round-end row then showed less usage
+                // than the round spent and no tok/s rate.
+                if (receiptTargetSessionId.Length > 0 && inboxSessionId.Length > 0)
+                {
+                    mdApp.OpenLiveSidebarSessionByIdForTest(receiptTargetSessionId);
+                    var receiptTargetOpenDeadline = DateTime.UtcNow.AddSeconds(10);
+                    while (DateTime.UtcNow < receiptTargetOpenDeadline
+                        && (mdApp.IsLiveSessionLoadingForTest
+                            || !string.Equals(mdApp.ActiveLiveSessionIdForTest, receiptTargetSessionId, StringComparison.Ordinal)))
+                    {
+                        mdHost.Advance(0.016);
+                        mdHost.Pump();
+                        await Task.Delay(10).ConfigureAwait(false);
+                    }
+
+                    mdHost.Settle();
+                    // Off screen: both receipts land while another session is on screen, so they become turns of the parked view.
+                    mdApp.OpenLiveSidebarSessionByIdForTest(inboxSessionId);
+                    var receiptParkedDeadline = DateTime.UtcNow.AddSeconds(10);
+                    while (DateTime.UtcNow < receiptParkedDeadline
+                        && (mdApp.IsLiveSessionLoadingForTest
+                            || !string.Equals(mdApp.ActiveLiveSessionIdForTest, inboxSessionId, StringComparison.Ordinal)))
+                    {
+                        mdHost.Advance(0.016);
+                        mdHost.Pump();
+                        await Task.Delay(10).ConfigureAwait(false);
+                    }
+
+                    mdHost.Settle();
+                    var receiptDelivered = true;
+                    for (var round = 1; round <= 2; round++)
+                    {
+                        var receiptText = "<background-result kind=\"subagent\" sessionID=\"verify-reviewer-" + round
+                            + "\" agent=\"Reviewer-2\" state=\"completed\" description=\"Reviewer\">\nverdict: approve\nreviewed: verify\n\nno findings\n</background-result>";
+                        var deliverTask = mdApp.DeliverReceiptForTestAsync(
+                            receiptTargetSessionId,
+                            ChatMessage.Synthetic(receiptText, description: "Reviewer", source: SyntheticSources.Subagent));
+                        var receiptDeliverDeadline = DateTime.UtcNow.AddSeconds(10);
+                        while (!deliverTask.IsCompleted && DateTime.UtcNow < receiptDeliverDeadline)
+                        {
+                            mdHost.Advance(0.016);
+                            mdHost.Pump();
+                            await Task.Delay(10).ConfigureAwait(false);
+                        }
+
+                        receiptDelivered &= deliverTask.IsCompletedSuccessfully && deliverTask.Result;
+                        var receiptRoundDeadline = DateTime.UtcNow.AddSeconds(20);
+                        while (DateTime.UtcNow < receiptRoundDeadline)
+                        {
+                            mdHost.Advance(0.016);
+                            mdHost.Pump();
+                            var stored = await mdApp.LoadSessionMessagesForTestAsync(receiptTargetSessionId).ConfigureAwait(false);
+                            var probe = mdApp.ParkedRoundProbeForTest(receiptTargetSessionId);
+                            if (!mdApp.HasActiveTurnForTest(receiptTargetSessionId)
+                                && stored.Count >= 2 * round
+                                && !probe.EndsWith('|'))
+                            {
+                                break;
+                            }
+
+                            await Task.Delay(10).ConfigureAwait(false);
+                        }
+
+                        mdHost.Settle();
+                    }
+
+                    var receiptRoundProbe = mdApp.ParkedRoundProbeForTest(receiptTargetSessionId);
+                    var receiptMessages = await mdApp.LoadSessionMessagesForTestAsync(receiptTargetSessionId).ConfigureAwait(false);
+                    var lastReply = receiptMessages.LastOrDefault(static message =>
+                        message.Message.Role == MessageRole.Assistant && message.Usage is not null);
+                    var receiptSpend = lastReply?.Usage is { } spent
+                        ? "↑" + TextFormat.Number(spent.InputTokens) + " ↓" + TextFormat.Number(spent.OutputTokens) + " · "
+                        : string.Empty;
+                    var receiptRoundOk = receiptDelivered
+                        && receiptRoundProbe.StartsWith("SyntheticNotice|", StringComparison.Ordinal)
+                        && receiptRoundProbe.Contains("Reviewer-2", StringComparison.Ordinal)
+                        && receiptSpend.Length > 0
+                        && receiptRoundProbe.Contains(receiptSpend, StringComparison.Ordinal)
+                        && receiptRoundProbe.EndsWith("tok/s", StringComparison.Ordinal);
+                    sb.AppendLine($"[ReceiptRoundInParkedSession] Delivered={receiptDelivered}, Spend={receiptSpend}, Probe={receiptRoundProbe}");
+                    if (!receiptRoundOk)
+                    {
+                        sb.AppendLine("  - Expected a receipt that opens a parked session's next round to keep its notice line (naming the background Reviewer) above the round header, and the round's own usage and tok/s rate in the round-end row");
+                        exitCode = 1;
+                    }
+
+                    mdApp.ForgetParkedSessionViewForTest(receiptTargetSessionId);
                 }
 
                 Environment.SetEnvironmentVariable("PATH", mdSavedPath);

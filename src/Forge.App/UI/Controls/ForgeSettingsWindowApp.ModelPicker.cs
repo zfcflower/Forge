@@ -255,16 +255,21 @@ internal sealed partial class ForgeSettingsWindowApp
         return ThinkingToToken(best);
     }
 
-    private static string ModelPickerPriceText(ModelMetadata metadata)
+    private static string ModelPickerPriceText(ForgeEffectiveModel model)
     {
-        var pricing = metadata.Pricing;
+        var pricing = model.Metadata.Pricing;
         var price = pricing is not null && (pricing.Input > 0 || pricing.Output > 0)
             ? string.Format(
                 Loc.Instance["session.composer.modelPrice"],
                 pricing.Input.ToString("0.###", CultureInfo.InvariantCulture),
                 pricing.Output.ToString("0.###", CultureInfo.InvariantCulture))
             : string.Empty;
-        var window = metadata.ContextWindow is { } tokens && tokens > 0 ? ModelPickerWindowText(tokens) : string.Empty;
+        // A window nobody stated is a budget, not a fact about the model: the picker shows no number rather than
+        // presenting the 200k fallback as if the catalogue had said so.
+        var window = model.WindowOrigin != ForgeWindowOrigin.Fallback
+                     && model.Metadata.ContextWindow is { } tokens && tokens > 0
+            ? ModelPickerWindowText(tokens)
+            : string.Empty;
         return price.Length == 0 ? window : window.Length == 0 ? price : price + " · " + window;
     }
 
@@ -277,6 +282,7 @@ internal sealed partial class ForgeSettingsWindowApp
 
     private static ModelPickerSnapshot LoadModelPickerSnapshot(
         string dataDirectory,
+        string settingsPath,
         ForgeEditableProvider[] providers,
         string keepModel,
         string keepProviderId,
@@ -286,6 +292,7 @@ internal sealed partial class ForgeSettingsWindowApp
         snapshot.Pinned.AddRange(ForgeSettingsStore.LoadComposerPinnedModels(dataDirectory));
         var catalogView = LoadModelCatalogViewFor(dataDirectory);
         snapshot.CatalogView = catalogView;
+        var globalWindow = ForgeModelWindow.ReadDefault(settingsPath);
         for (var i = 0; i < providers.Length; i++)
         {
             var provider = providers[i];
@@ -313,7 +320,16 @@ internal sealed partial class ForgeSettingsWindowApp
 
                 var catalogMeta = catalogView.Lookup(provider.PresetId, provider.Id, providerName, model);
                 cachedMetadata.TryGetValue(model, out var providerMeta);
-                var merged = ModelMetadataResolver.Resolve(model, catalogMeta, providerMeta, null);
+                ForgeModelMetaOverride? overridden = null;
+                if (provider.ModelMeta is { } meta && meta.TryGetValue(model, out var stored))
+                {
+                    overridden = stored;
+                }
+
+                var merged = ForgeModelWindow.Apply(
+                    ModelMetadataResolver.Resolve(model, catalogMeta, providerMeta, ForgeModelWindow.OverrideMetadata(overridden)),
+                    overridden?.ContextWindow is > 0,
+                    globalWindow);
                 group.Models.Add(new ModelPickerOption
                 {
                     Name = model,
@@ -372,7 +388,20 @@ internal sealed partial class ForgeSettingsWindowApp
                         var catalogMeta = catalogView.Lookup(optionProvider.PresetId, optionProvider.Id, optionProviderName, keepModel);
                         var cachedMetadata = ForgeProviderProbe.ReadCachedModelMetadata(dataDirectory, optionProvider.Id);
                         cachedMetadata.TryGetValue(keepModel, out var providerMeta);
-                        var merged = ModelMetadataResolver.Resolve(keepModel, catalogMeta, providerMeta, null);
+                        ForgeModelMetaOverride? keepOverride = null;
+                        if (optionProvider.ModelMeta is { } keepMeta && keepMeta.TryGetValue(keepModel, out var keepStored))
+                        {
+                            keepOverride = keepStored;
+                        }
+
+                        var merged = ForgeModelWindow.Apply(
+                            ModelMetadataResolver.Resolve(
+                                keepModel,
+                                catalogMeta,
+                                providerMeta,
+                                ForgeModelWindow.OverrideMetadata(keepOverride)),
+                            keepOverride?.ContextWindow is > 0,
+                            globalWindow);
                         priceText = ModelPickerPriceText(merged);
                     }
 
@@ -613,6 +642,7 @@ internal sealed partial class ForgeSettingsWindowApp
     {
         var version = ++_modelPickerVersion;
         var dataDir = DataDir;
+        var settingsPath = SettingsPath;
         var providers = SnapshotEditableProviders();
         var keepModel = string.Empty;
         var keepProviderId = string.Empty;
@@ -623,7 +653,8 @@ internal sealed partial class ForgeSettingsWindowApp
         }
 
         var allowAcp = _modelPickerFor != ModelPickerCompaction;
-        var snapshot = await Task.Run(() => LoadModelPickerSnapshot(dataDir, providers, keepModel, keepProviderId, allowAcp)).ConfigureAwait(true);
+        var snapshot = await Task.Run(
+            () => LoadModelPickerSnapshot(dataDir, settingsPath, providers, keepModel, keepProviderId, allowAcp)).ConfigureAwait(true);
         if (version != _modelPickerVersion)
         {
             return;
@@ -1011,7 +1042,7 @@ internal sealed partial class ForgeSettingsWindowApp
             return false;
         }
 
-        if (_prefs.ModelsHidden is { } hidden && Array.IndexOf(hidden, option.Name) >= 0)
+        if (ForgeHiddenModels.Contains(_prefs.ModelsHidden, option.ProviderId, option.Name))
         {
             var isCurrent = string.Equals(option.Name, currentModel, StringComparison.Ordinal) &&
                             (currentProviderId.Length == 0 ||

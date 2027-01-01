@@ -199,12 +199,12 @@ internal sealed partial class ForgeSettingsWindowApp
             Invalidate();
         }
 
-        public void SyncVisibility(string[]? hidden)
+        public void SyncVisibility(IReadOnlyDictionary<string, string[]>? hidden)
         {
             var changed = false;
             for (var i = 0; i < _rows.Count; i++)
             {
-                var visible = hidden is null || Array.IndexOf(hidden, _rows[i].Model) < 0;
+                var visible = !ForgeHiddenModels.Contains(hidden, _providerId, _rows[i].Model);
                 if (_rows[i].Visible != visible)
                 {
                     _rows[i].Visible = visible;

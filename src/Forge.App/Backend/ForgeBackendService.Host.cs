@@ -9,6 +9,7 @@ using Forge.Core.Prompts;
 using Forge.Core.Prompts.Templates;
 using Forge.Core.Providers;
 using Forge.Core.Tools;
+using Forge.Editor.Languages;
 using Forge.IO;
 using Forge.IO.Tools;
 using Forge.Logging;
@@ -38,6 +39,9 @@ internal sealed partial class ForgeBackendService
     private readonly CancellationTokenSource _titleLifetime = new();
     private ScriptWorkerSupervisor? _scriptWorkers;
     private RunCodeService? _runCode;
+    private readonly Lock _languagePoolGate = new();
+    private LanguageSessionPool? _languagePool;
+    private IReadOnlyList<ITool>? _codeTools;
     private string? _productSkillsDirectory;
     private Task? _startupRecovery;
     private ITool? _verifySpecsTool;
@@ -169,19 +173,6 @@ internal sealed partial class ForgeBackendService
         return CreateModelRuntime().ResolveSummaryModel();
     }
 
-    private async ValueTask<ApprovalDecision> ApproveScriptToolCallAsync(
-        string sessionId,
-        ApprovalRequest request,
-        CancellationToken ct)
-    {
-        if (!_toolRouter.ContainsSession(sessionId))
-        {
-            return ApprovalDecision.Deny;
-        }
-
-        return await _toolRouter.ApproveAsync(sessionId, request, ct).ConfigureAwait(false);
-    }
-
     private void InitializeHostServices()
     {
         _productSkillsDirectory = ForgeBuiltInSkills.Materialize(_paths.UserDataDirectory);
@@ -194,7 +185,7 @@ internal sealed partial class ForgeBackendService
                     workerPath,
                     Path.Combine(_paths.UserDataDirectory, "extension-host"),
                     gcHeapHardLimitBytes: ScriptWorkerGcHeapLimitBytes);
-                _runCode = new RunCodeService(_scriptWorkers, ApproveScriptToolCallAsync);
+                _runCode = new RunCodeService(_scriptWorkers, _toolRouter.ApproveAsync);
             }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException
@@ -203,6 +194,61 @@ internal sealed partial class ForgeBackendService
         {
             ForgeLog.Warn("codemode", $"run_code is unavailable: {exception.Message}", exception);
         }
+    }
+
+    /// <summary>
+    /// The one language-server pool this installation runs: the code-intelligence tools and the editor's documents ask the
+    /// same servers, so a workspace and language never start two of them. Created on first use - the code tools' availability
+    /// is read while a session's host is built - and disposed with the backend (<see cref="DisposeHostServicesAsync"/>).
+    /// </summary>
+    internal LanguageSessionPool LanguagePool
+    {
+        get
+        {
+            var existing = Volatile.Read(ref _languagePool);
+            if (existing is not null)
+            {
+                return existing;
+            }
+
+            lock (_languagePoolGate)
+            {
+                return _languagePool ??= CreateLanguagePool();
+            }
+        }
+    }
+
+    private static LanguageSessionPool CreateLanguagePool()
+    {
+        IReadOnlyList<DiscoveredLanguageServer> discovered = [];
+        try
+        {
+            discovered = LanguageServerDiscovery.Discover();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            ForgeLog.Warn("lsp", $"language server discovery failed: {exception.Message}", exception);
+        }
+
+        // The user's language table is read here, and each workspace's own .forge/languages.json when its documents or tools
+        // first need it: the same two files, one merge, whoever asks.
+        var pool = new LanguageSessionPool(
+            LanguageRegistry.Load(null).WithDiscoveredServers(discovered),
+            new LanguageSessionPoolOptions
+            {
+                Log = message => ForgeLog.Warn("lsp", message),
+                RegistryForWorkspace = (workspace, ct) => ResolveWorkspaceLanguagesAsync(workspace, discovered, ct),
+            });
+        return pool;
+    }
+
+    private static async ValueTask<LanguageRegistry> ResolveWorkspaceLanguagesAsync(
+        string workspace,
+        IReadOnlyList<DiscoveredLanguageServer> discovered,
+        CancellationToken ct)
+    {
+        var loaded = await LanguageRegistry.LoadAsync(workspace, ct: ct).ConfigureAwait(false);
+        return loaded.WithDiscoveredServers(discovered);
     }
 
     private ForgePluginToolCatalog? EnsurePluginCatalog()
@@ -459,6 +505,8 @@ internal sealed partial class ForgeBackendService
                 "extension" => _extensionTool is not null,
                 "run_code" => RunCodeAvailable(preferences),
                 "git_diff" or "git_commit" or "review_comments" or "review_comment_resolve" => gitEnabled,
+                CodeToolNames.FileSymbols or CodeToolNames.FindSymbol or CodeToolNames.FindReferences =>
+                    CodeIntelligenceTools.Available(LanguagePool, workspaceDir),
                 _ => true,
             };
         }
@@ -478,7 +526,7 @@ internal sealed partial class ForgeBackendService
             SkillTool = new ForgeSkillTool(() => skills),
             ModelsTool = new ForgeModelsTool(
                 () => ForgeProviderConfigReader.Load(_paths.SettingsPath, _paths.UserDataDirectory).Models,
-                () => ForgeSettingsStore.LoadPreferencesSnapshot(_paths.SettingsPath).ModelsHidden ?? [],
+                () => ForgeSettingsStore.LoadPreferencesSnapshot(_paths.SettingsPath).ModelsHidden,
                 ResolveThinkingSteps),
             GitTools = gitEnabled ? new GitTools(_git, BuildGitToolSettings(), _commitScopes, _turnCheckpoints) : null,
             ReviewTools = gitEnabled
@@ -500,8 +548,9 @@ internal sealed partial class ForgeBackendService
 
     /// <summary>
     /// Rebuilds and publishes the session's external tool surface when any input that decides it moved: spec/verification
-    /// presence, web-search availability, MCP selection/adapters, the script visible-tool list or run_code availability.
-    /// An unchanged set is not republished so the cached prompt prefix survives unrelated setting edits.
+    /// presence, web-search availability, code-intelligence availability, MCP selection/adapters, the script visible-tool
+    /// list or run_code availability. An unchanged set is not republished so the cached prompt prefix survives unrelated
+    /// setting edits.
     /// </summary>
     private void RefreshExternalSurface(
         AgentHost host,
@@ -510,6 +559,7 @@ internal sealed partial class ForgeBackendService
     {
         var hasSpecs = ForgeWorkspaceTools.HasSpecs(surface.WorkspaceDir);
         var hasVerification = ForgeWorkspaceTools.HasVerification(surface.WorkspaceDir, hasSpecs);
+        var codeIntelligence = CodeIntelligenceTools.Available(LanguagePool, surface.WorkspaceDir);
         var webTools = _webTools.CreateTools();
         var webSearch = webTools.Count > 1;
 
@@ -535,6 +585,7 @@ internal sealed partial class ForgeBackendService
         var key = BuildToolSurfaceKey(
             hasSpecs,
             hasVerification,
+            codeIntelligence,
             webSearch,
             mcpSelected,
             mcpTruncated,
@@ -574,6 +625,13 @@ internal sealed partial class ForgeBackendService
         {
             conditional.Add(surface.SpecTools.Edit);
             conditional.Add(surface.SpecTools.Validate);
+        }
+
+        // The code-intelligence tools, for a workspace whose language has a server: three definitions that ask the app's
+        // pool a question a lexical search cannot. Absent - not failing - when nothing in this workspace can answer.
+        if (codeIntelligence)
+        {
+            conditional.AddRange(CodeTools());
         }
 
         if (surface.GitTools is { } gitTools)
@@ -664,9 +722,19 @@ internal sealed partial class ForgeBackendService
         _runCode is not null
         && !ForgeToolPreferences.EffectiveDisabled(preferences).Contains("run_code", StringComparer.Ordinal);
 
+    /// <summary>
+    /// The three code-intelligence tools, built once: they are stateless (every call takes the session's workspace from
+    /// its <see cref="ToolContext"/>) and read the inline budget through a factory, so one instance serves every session.
+    /// </summary>
+    private IReadOnlyList<ITool> CodeTools() =>
+        _codeTools ??= CodeIntelligenceTools.Create(
+            LanguagePool,
+            () => ForgeToolPreferences.From(ForgeSettingsStore.LoadPreferencesSnapshot(_paths.SettingsPath)));
+
     private static string BuildToolSurfaceKey(
         bool hasSpecs,
         bool hasVerification,
+        bool codeIntelligence,
         bool webSearch,
         IReadOnlyList<McpToolAdapter> mcpSelected,
         bool mcpTruncated,
@@ -680,6 +748,7 @@ internal sealed partial class ForgeBackendService
         var builder = new StringBuilder(160);
         builder.Append(hasSpecs ? '1' : '0')
             .Append(hasVerification ? '1' : '0')
+            .Append(codeIntelligence ? '1' : '0')
             .Append(webSearch ? '1' : '0')
             .Append(mcpTruncated ? '1' : '0')
             .Append(hasMcpResources ? '1' : '0')
@@ -836,9 +905,9 @@ internal sealed partial class ForgeBackendService
             buffer = null;
         }
 
+        // The one window delegate bounds both the prompt budget and a summary request: the input limit and the context
+        // window, whichever is smaller, 200000 when nobody states one.
         int? ContextWindow(ModelSettings model) => runtime.CompactionWindow(model);
-
-        int? ContextLimit(ModelSettings model) => runtime.ContextLimit(model);
 
         int? OutputLimit(ModelSettings model) => runtime.MaxOutputTokens(model);
 
@@ -868,7 +937,6 @@ internal sealed partial class ForgeBackendService
             IdleCompaction = settings.IdleCompaction,
             CompactionJobs = settings.CompactionJobs,
             ContextWindow = ContextWindow,
-            ContextLimit = ContextLimit,
             OutputLimit = OutputLimit,
             CacheTtl = CacheTtl,
             SummaryModel = SummaryModel,
@@ -882,6 +950,13 @@ internal sealed partial class ForgeBackendService
     public void ReloadCompactionPolicySettings()
     {
         _activeCompactionSeqCache.Clear();
+        lock (_modelCatalogLock)
+        {
+            // A settings save is exactly when an override or the global window changed: drop the model metadata table
+            // here instead of stat-ing settings.json on every GetModelMetadata call.
+            _modelMetadataTable = null;
+        }
+
         var compaction = ForgeSettingsStore.LoadCompactionSettings(_paths.SettingsPath);
         var runtime = CreateModelRuntime();
         var policy = BuildCompactionPolicy(compaction, runtime);

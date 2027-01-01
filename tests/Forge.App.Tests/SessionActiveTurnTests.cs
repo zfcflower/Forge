@@ -53,7 +53,6 @@ public sealed class SessionActiveTurnTests
                 null,
                 null,
                 ThinkingEffort.Off,
-                200_000,
                 IsConfigured: true);
 
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>

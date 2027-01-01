@@ -281,16 +281,6 @@ internal sealed partial class ForgeSettingsWindowApp
 
     private string AgentInheritedLabel(string agentId)
     {
-        if (string.Equals(agentId, "reviewer", StringComparison.OrdinalIgnoreCase))
-        {
-            if (_agentDefaults.ContainsKey("main"))
-            {
-                return string.Format(Loc.Instance["providers.agents.inheritMain"], Loc.Instance["providers.agents.main"]);
-            }
-
-            return HasConnectedProvider() ? Loc.Instance["providers.agents.inheritFirst"] : Loc.Instance["providers.agents.notSet"];
-        }
-
         if (!string.Equals(agentId, "worker", StringComparison.Ordinal) && _agentDefaults.ContainsKey("worker"))
         {
             return string.Format(Loc.Instance["providers.agents.inheritWorker"], Loc.Instance["providers.agents.worker"]);
@@ -399,16 +389,24 @@ internal sealed partial class ForgeSettingsWindowApp
             return;
         }
 
-        var names = new HashSet<string>(StringComparer.Ordinal);
+        var hidden = _prefs.ModelsHidden;
+        var total = 0;
+        var visible = 0;
         for (var i = 0; i < providers.Count; i++)
         {
             var p = providers[i];
             var models = ForgeProviderProbe.EffectiveModels(DataDir, p);
             for (var m = 0; m < models.Count; m++)
             {
-                if (!string.IsNullOrWhiteSpace(models[m]))
+                if (string.IsNullOrWhiteSpace(models[m]))
                 {
-                    names.Add(models[m]);
+                    continue;
+                }
+
+                total++;
+                if (!ForgeHiddenModels.Contains(hidden, p.Id, models[m]))
+                {
+                    visible++;
                 }
             }
 
@@ -420,20 +418,10 @@ internal sealed partial class ForgeSettingsWindowApp
             }
         }
 
-        var hidden = _prefs.ModelsHidden;
-        var visible = 0;
-        foreach (var name in names)
-        {
-            if (hidden is null || Array.IndexOf(hidden, name) < 0)
-            {
-                visible++;
-            }
-        }
-
         _providerModelStatsText = string.Format(
             Loc.Instance["providers.section.modelStats"],
             TextFormat.Number(visible),
-            TextFormat.Number(names.Count));
+            TextFormat.Number(total));
     }
 
     private void ClearProviderForm()
@@ -2109,6 +2097,11 @@ internal sealed partial class ForgeSettingsWindowApp
     private static string ModelMetaSourceServer => Loc.Instance["providers.meta.source.server"];
     private static string ModelMetaSourceCatalog => Loc.Instance["providers.meta.source.catalog"];
     private static string ModelMetaSourceGlobal => Loc.Instance["providers.meta.source.global"];
+    private static string ModelMetaSourceDefault(ModelMetadata inherited) =>
+        string.Format(
+            Loc.Instance["providers.meta.source.default"],
+            FormatModelMetaInteger(ForgeModelWindow.Usable(inherited)));
+    private static string ModelMetaSourceProvider => Loc.Instance["providers.meta.source.provider"];
     private static string ProviderCacheTtlTooltipText => Loc.Instance["providers.cacheTtl.tooltip"];
 
     private enum ProviderRowStatusKind
@@ -2209,48 +2202,6 @@ internal sealed partial class ForgeSettingsWindowApp
         return null;
     }
 
-    private static (int Tokens, int Percent) ParseModelWindowDefault(string? text)
-    {
-        var trimmed = (text ?? string.Empty).Trim();
-        if (trimmed.Length == 0)
-        {
-            return (0, 0);
-        }
-
-        if (trimmed.EndsWith('%'))
-        {
-            var share = trimmed[..^1].TrimEnd();
-            if (int.TryParse(share, NumberStyles.None, CultureInfo.InvariantCulture, out var percent) &&
-                percent is >= 1 and <= 1000)
-            {
-                return (0, percent);
-            }
-
-            return (0, 0);
-        }
-
-        return int.TryParse(trimmed, NumberStyles.None, CultureInfo.InvariantCulture, out var tokens) && tokens > 0
-            ? (tokens, 0)
-            : (0, 0);
-    }
-
-    private static ModelMetadata ApplyGlobalModelWindow((int Tokens, int Percent) global, ModelMetadata merged)
-    {
-        if (global.Tokens > 0)
-        {
-            return merged.ContextWindow == global.Tokens ? merged : merged with { ContextWindow = global.Tokens };
-        }
-
-        if (global.Percent > 0 && merged.ContextWindow is { } window && window > 0)
-        {
-            var scaled = (long)window * global.Percent / 100;
-            var value = scaled < 1 ? 1 : (int)Math.Min(scaled, int.MaxValue);
-            return value == window ? merged : merged with { ContextWindow = value };
-        }
-
-        return merged;
-    }
-
     private ModelCatalogView LoadModelCatalogView() => LoadModelCatalogViewFor(DataDir);
 
     private static double? RoundNullable(double? value) =>
@@ -2279,7 +2230,7 @@ internal sealed partial class ForgeSettingsWindowApp
         var models = ForgeProviderProbe.EffectiveModels(DataDir, provider);
         var cachedMetadata = ForgeProviderProbe.ReadCachedModelMetadata(DataDir, provider.Id);
         var catalogView = LoadModelCatalogView();
-        var globalWindow = ParseModelWindowDefault(_modelCatalog.DefaultContextWindow);
+        var globalWindow = ForgeModelWindow.Parse(_modelCatalog.DefaultContextWindow);
         var hidden = _prefs.ModelsHidden;
         var overrides = ignoreOverrides ? null : provider.ModelMeta;
         var showCacheWrite = string.Equals(provider.Protocol, "anthropic", StringComparison.OrdinalIgnoreCase);
@@ -2301,19 +2252,31 @@ internal sealed partial class ForgeSettingsWindowApp
             var snapshotMetadata = catalogView.Lookup(provider.PresetId, provider.Id, provider.Name, model);
             cachedMetadata.TryGetValue(model, out var report);
             var merged = ModelMetadataResolver.Resolve(model, snapshotMetadata, report, null);
-            var inherited = ApplyGlobalModelWindow(globalWindow, merged);
+            var providerOutput = provider.MaxOutputTokens is > 0 ? provider.MaxOutputTokens : (int?)null;
+            if (providerOutput is { } pinned)
+            {
+                merged = merged with { MaxOutputTokens = pinned };
+            }
+
+            var applied = ForgeModelWindow.Apply(merged, overrideNamesWindow: false, globalWindow);
+            var inherited = applied.Metadata;
             var row = new ModelMetaRowState
             {
                 Model = model,
-                Visible = hidden is null || Array.IndexOf(hidden, model) < 0,
+                Visible = !ForgeHiddenModels.Contains(hidden, provider.Id, model),
                 Override = overrides is not null && overrides.TryGetValue(model, out var stored)
                     ? NormalizeModelMetaOverride(stored)
                     : new ForgeModelMetaOverride(),
                 Inherited = inherited,
-                WindowSourceText = inherited.ContextWindow is > 0 && inherited.ContextWindow != merged.ContextWindow
-                    ? ModelMetaSourceGlobal
-                    : FieldSourceText(merged.ContextWindow is > 0, report?.ContextWindow is > 0),
-                MaxOutputSourceText = FieldSourceText(merged.MaxOutputTokens is > 0, report?.MaxOutputTokens is > 0),
+                WindowSourceText = applied.WindowOrigin switch
+                {
+                    ForgeWindowOrigin.Global => ModelMetaSourceGlobal,
+                    ForgeWindowOrigin.Model => FieldSourceText(true, report?.ContextWindow is > 0),
+                    _ => ModelMetaSourceDefault(inherited),
+                },
+                MaxOutputSourceText = providerOutput is not null
+                    ? ModelMetaSourceProvider
+                    : FieldSourceText(merged.MaxOutputTokens is > 0, report?.MaxOutputTokens is > 0),
                 PricingSourceText = FieldSourceText(merged.Pricing is not null, report?.Pricing is not null),
             };
             if (!showCacheWrite && inherited.Pricing is { CacheWrite: > 0 })
@@ -2500,7 +2463,10 @@ internal sealed partial class ForgeSettingsWindowApp
         row.CacheReadInherited = row.CacheReadText.Length > 0 && !row.CacheReadOwn;
         row.CacheWriteInherited = row.CacheWriteText.Length > 0 && !row.CacheWriteOwn;
 
-        row.ContextTooltip = row.WindowError ?? (row.ContextInherited ? row.WindowSourceText ?? string.Empty : string.Empty);
+        // A window nobody states leaves the cell empty: say why, and what is budgeted instead, rather than showing nothing.
+        row.ContextTooltip = row.WindowError ?? (row.ContextInherited || (row.ContextText.Length == 0 && !row.ContextOwn)
+            ? row.WindowSourceText ?? string.Empty
+            : string.Empty);
         row.MaxOutputTooltip = row.MaxOutputError ?? (row.MaxOutputInherited ? row.MaxOutputSourceText ?? string.Empty : string.Empty);
         var pricingTooltip = row.PricingSourceText ?? string.Empty;
         row.InputTooltip = row.InputError ?? row.PriceSetError ?? (row.InputInherited ? pricingTooltip : string.Empty);
@@ -2860,15 +2826,11 @@ internal sealed partial class ForgeSettingsWindowApp
         }
 
         var hidden = new List<string>();
-        var existing = _prefs.ModelsHidden;
-        if (existing is not null)
+        foreach (var name in ForgeHiddenModels.ForProvider(_prefs.ModelsHidden, providerId))
         {
-            foreach (var name in existing)
+            if (!names.Contains(name))
             {
-                if (!names.Contains(name))
-                {
-                    hidden.Add(name);
-                }
+                hidden.Add(name);
             }
         }
 
@@ -2880,8 +2842,10 @@ internal sealed partial class ForgeSettingsWindowApp
             }
         }
 
-        hidden.Sort(StringComparer.Ordinal);
-        _prefs = _prefs with { ModelsHidden = [.. hidden] };
+        _prefs = _prefs with
+        {
+            ModelsHidden = ForgeHiddenModels.WithProvider(_prefs.ModelsHidden, providerId, hidden),
+        };
         SyncModelMetadataWindowVisibility();
         SavePreferences(string.Empty);
         _host?.OnSettingsRefreshRequested();
@@ -3239,6 +3203,12 @@ internal sealed partial class ForgeSettingsWindowApp
             var catalog = _modelCatalog;
             var res = await Task.Run(() => ForgeSettingsStore.SaveModelCatalogSettings(settingsPath, catalog)).ConfigureAwait(true);
             _agentProblem = res.Ok ? string.Empty : res.Message;
+            if (res.Ok)
+            {
+                // The window every session host budgets against lives in the compaction policy the host was built
+                // with: without this the gauge would show the new window while compaction still used the old one.
+                _host?.OnSettingsRefreshRequested();
+            }
         }
         else
         {
@@ -4508,6 +4478,7 @@ internal sealed partial class ForgeSettingsWindowApp
         using (ui.Column(id: "ag_models_group").FillWidth().Gap(6f))
         {
             ui.Text(Loc.Instance["providers.agents.title"]).FontSize(ForgeMetrics.FontSizeBase).UiBold().TextColor(p.TextPrimary);
+            ui.Text(Loc.Instance["providers.agents.newSessionHint"]).FontSize(ForgeMetrics.FontSizeSm).TextColor(p.TextMuted).Wrap();
             using (ui.Column().FillWidth().Gap(10f))
             {
                 for (var start = 0; start < _agentRows.Count; start += 3)
@@ -4581,8 +4552,6 @@ internal sealed partial class ForgeSettingsWindowApp
 
             RenderGroupDivider(ui, p, 1);
             RenderToggleRow(ui, p, Loc.Instance["chat.settings.sendToolImages"], Loc.Instance["chat.settings.hint"], _prefs.ChatToolImagesToModel, 1, ToggleToolImagesToModelCommand);
-            RenderGroupDivider(ui, p, 2);
-            RenderNumericRow(ui, p, Loc.Instance["tools.limits.spill"], Loc.Instance["tools.limits.spillHint"], _prefs.ChatArtifactSpillBytes, 4000, 256000, 1024, "ag_spill");
         }
 
         using (BeginGroupCard(ui, p, Loc.Instance["compaction.settings.title"], "card_ag_compact"))
@@ -4655,7 +4624,8 @@ internal sealed partial class ForgeSettingsWindowApp
                 }
 
                 var hasCompactionModel = _agentDefaults.TryGetValue("compaction", out var compEntry) && compEntry is not null;
-                var showCompactionModel = hasCompactionModel && !PickerModelUsesAcpProvider(compEntry!.Model, compEntry.ProviderId);
+                var compactionModelIsAcp = hasCompactionModel && PickerModelUsesAcpProvider(compEntry!.Model, compEntry.ProviderId);
+                var showCompactionModel = hasCompactionModel && !compactionModelIsAcp;
                 RenderModelPicker(
                     ui,
                     p,
@@ -4670,6 +4640,16 @@ internal sealed partial class ForgeSettingsWindowApp
                 if (hasCompactionModel)
                 {
                     ui.ForgeIconButton(ForgeIcons.Close, Loc.Instance["providers.agents.clear"], ClearCompactionSummaryModelCommand, size: ForgeIconButtonSize.Small, tooltip: Loc.Instance["providers.agents.clear"], id: "agent_clear_compaction");
+                }
+
+                if (compactionModelIsAcp)
+                {
+                    // The saved choice stays in settings but the runtime refuses an ACP summariser, so say so instead of
+                    // showing the "uses the session model" placeholder as if nothing had been chosen.
+                    ui.Text(Loc.Instance["compaction.settings.summaryModelAcp"])
+                        .FontSize(ForgeMetrics.FontSizeXs)
+                        .TextColor(p.StatusError)
+                        .Wrap();
                 }
             }
         }

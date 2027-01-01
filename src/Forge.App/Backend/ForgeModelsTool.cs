@@ -12,7 +12,7 @@ namespace Forge.App.Backend;
 /// </summary>
 internal sealed class ForgeModelsTool(
     Func<IReadOnlyList<ForgeConfiguredModel>> loadModels,
-    Func<IReadOnlyList<string>> loadHidden,
+    Func<IReadOnlyDictionary<string, string[]>?> loadHidden,
     Func<string?, string?, string?, bool, IReadOnlyList<ThinkingEffort>> resolveSteps) : ITool
 {
     public const string Name = "models";
@@ -77,7 +77,7 @@ internal sealed class ForgeModelsTool(
             var models = new List<string>(provider.Models.Count);
             foreach (var model in provider.Models)
             {
-                if (!hidden.Contains(model, StringComparer.OrdinalIgnoreCase))
+                if (!ForgeHiddenModels.Contains(hidden, provider.ProviderId, model))
                 {
                     models.Add(model);
                 }

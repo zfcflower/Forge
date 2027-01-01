@@ -111,4 +111,33 @@ public sealed class LanguageServerSetupTests : IDisposable
             Assert.Equal(true, (bool?)server.Settings?["implicitProjectConfiguration"]?["checkJs"]);
         }
     }
+
+    /// <summary>
+    /// The app builds its language-server pool on a path that cannot await, so it reads the tables with the synchronous
+    /// overload: the same user file, the same workspace file, the same merge as the async one - a loader that drifts leaves
+    /// the pool's base table (and so the code tools' availability) reading a table nobody else has.
+    /// </summary>
+    [Fact]
+    public async Task The_synchronous_load_reads_the_same_user_and_workspace_tables_as_the_async_one()
+    {
+        var user = Path.Combine(root, "user-languages.json");
+        await File.WriteAllTextAsync(
+            user,
+            """{"typescript":{"server":{"command":"fake-ts","args":["--stdio"]}}}""",
+            TestContext.Current.CancellationToken);
+        Directory.CreateDirectory(Path.Combine(root, ".forge"));
+        await File.WriteAllTextAsync(
+            Path.Combine(root, ".forge", "languages.json"),
+            """{"rust":{"server":{"command":"fake-rust","args":["--stdio"]}}}""",
+            TestContext.Current.CancellationToken);
+
+        var sync = LanguageRegistry.Load(root, user);
+        var async = await LanguageRegistry.LoadAsync(root, user, TestContext.Current.CancellationToken);
+
+        static string[] Summary(LanguageRegistry registry) =>
+            [.. registry.Languages.Select(language => language.Id + ":" + language.Server?.Command).OrderBy(text => text, StringComparer.Ordinal)];
+
+        Assert.Equal(["csharp:roslyn-language-server", "rust:fake-rust", "typescript:fake-ts"], Summary(sync));
+        Assert.Equal(Summary(async), Summary(sync));
+    }
 }

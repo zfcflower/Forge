@@ -256,6 +256,31 @@ public sealed class LanguageRegistry
 
     public string? DetectLanguageId(string? path) => DetectByPath(path)?.Id;
 
+    /// <summary>
+    /// Loads the registry synchronously, with the same files and merge rules as <see cref="LoadAsync"/>: for a caller that
+    /// cannot await (the app's language-server pool is built the first time a session's tool surface asks whether this
+    /// workspace has a server).
+    /// </summary>
+    public static LanguageRegistry Load(string? workspacePath = null, string? userConfigPath = null)
+    {
+        var languages = new Dictionary<string, LanguageDefinition>(StringComparer.OrdinalIgnoreCase)
+        {
+            [DefaultCSharp.Id] = DefaultCSharp,
+        };
+        var errors = new List<string>();
+        var configured = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        ApplyFile(userConfigPath ?? UserConfigPath, languages, errors, configured);
+        if (!string.IsNullOrWhiteSpace(workspacePath))
+        {
+            ApplyFile(WorkspaceConfigPath(workspacePath), languages, errors, configured);
+        }
+
+        var registry = new LanguageRegistry(languages.Values, configured);
+        registry._loadErrors.AddRange(errors);
+        return registry;
+    }
+
     public static async ValueTask<LanguageRegistry> LoadAsync(
         string? workspacePath = null,
         string? userConfigPath = null,
@@ -373,6 +398,27 @@ public sealed class LanguageRegistry
             }
 
             languages[id] = new LanguageDefinition(id, extensions, fileNames, server, initializationOptions, displayName, Settings: settings);
+        }
+    }
+
+    private static void ApplyFile(
+        string path,
+        IDictionary<string, LanguageDefinition> languages,
+        ICollection<string> errors,
+        ICollection<string> configured)
+    {
+        if (!File.Exists(path))
+        {
+            return;
+        }
+
+        try
+        {
+            ApplyJson(JsonNode.Parse(File.ReadAllText(path)), languages, errors, configured);
+        }
+        catch (Exception ex)
+        {
+            errors.Add($"{path}: {ex.Message}");
         }
     }
 

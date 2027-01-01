@@ -65,7 +65,8 @@ internal static class EnvironmentProbe
         bool? cjkFontReady = null,
         Func<string, string?>? readGitVersion = null,
         string? originalPathValue = null,
-        bool cjkFontsMatter = true)
+        bool cjkFontsMatter = true,
+        string? configuredGitHubCli = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(dataRoot);
 
@@ -73,11 +74,14 @@ internal static class EnvironmentProbe
         // anything reads PATH, so the probe and every child process agree.
         ProcessPath.EnsureMacEntries();
         var pathValue = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+        // A gh the user pointed the settings at is the one the git surfaces run, so the probe has to look at it before
+        // falling back to PATH.
+        var configuredGh = TryFullPath(configuredGitHubCli);
         return new ProbeInputs(
             GitDirectories(dataRoot, pathValue),
             originalPathValue ?? pathValue,
             ShellResolver.FindExecutable("pwsh") ?? ProgramFilesPowerShell(),
-            ShellResolver.FindExecutable("gh"),
+            configuredGh is { Length: > 0 } && File.Exists(configuredGh) ? configuredGh : ShellResolver.FindExecutable("gh"),
             cjkFontReady,
             readGitVersion ?? GitLocator.RunVersion,
             cjkFontsMatter);

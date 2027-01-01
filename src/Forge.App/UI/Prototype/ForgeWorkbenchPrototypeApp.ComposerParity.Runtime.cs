@@ -83,17 +83,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private ModelMetadata GetComposerCurrentMetadata() =>
         _backend?.GetModelMetadata(GetComposerCurrentConfiguredModel()) ?? ModelMetadata.Unknown;
 
-    private int? GetComposerCompactionWindow()
-    {
-        var metadata = GetComposerCurrentMetadata();
-        var configured = GetComposerCurrentConfiguredModel();
-        var input = metadata.InputLimit is > 0 ? metadata.InputLimit : null;
-        var context = metadata.ContextWindow is > 0
-            ? metadata.ContextWindow
-            : configured is { ContextWindowTokens: > 0 } ? configured.ContextWindowTokens : null;
-        var resolved = input is { } limit && context is { } window ? Math.Min(limit, window) : input ?? context;
-        return resolved;
-    }
+    private int? GetComposerCompactionWindow() =>
+        ForgeModelWindow.Usable(GetComposerCurrentMetadata());
 
     private void RefreshComposerCompactionBuffer()
     {
@@ -734,15 +725,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         Focus("composer_model_search");
     }
 
-    private void LoadComposerHiddenModelsIntoSet()
-    {
-        var hidden = LoadComposerHiddenModels();
-        _hiddenComposerModels.Clear();
-        foreach (var name in hidden)
-        {
-            _hiddenComposerModels.Add(name);
-        }
-    }
+    private void LoadComposerHiddenModelsIntoSet() => _hiddenComposerModels = LoadComposerHiddenModels();
 
     private void ComposerToggleModePickerCore()
     {

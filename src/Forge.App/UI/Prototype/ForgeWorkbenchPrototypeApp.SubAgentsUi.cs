@@ -72,7 +72,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             OnDismissRowContextMenu: SubAgentDismissRowContextMenuCommand,
             OnCopySelection: CopySelectedTextCommand,
             OnOpenRowContextMenu: SubAgentOpenRowContextMenuCommand,
-            OnToggleTurnSteps: SubAgentPackToggleStepsCommand,
+            OnToggleTurnSteps: SubAgentToggleStepsCommand,
             OnToggleStepDetail: SubAgentPackStepDetailCommand,
             OnCopyRow: SubAgentCopyRowCommand,
             OnEditUserRow: SubAgentIgnoreIntCommand,
@@ -83,7 +83,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             OnToggleApprovalArguments: SubAgentToggleApprovalArgumentsCommand,
             OnToggleCompaction: SubAgentToggleCompactionCommand,
             OnOpenTurnCluster: SubAgentPackOpenClusterCommand,
-            OnDrillClusterStep: SubAgentPackDrillClusterStepCommand,
+            OnDrillClusterStep: SubAgentDrillClusterStepCommand,
             OnBackToCluster: SubAgentBackToClusterCommand,
             OnCloseTurnDrawer: SubAgentCloseTurnDrawerCommand,
             OnRevertUserRow: SubAgentIgnoreIntCommand,
@@ -934,7 +934,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         RefreshSubAgentReadout(sub);
         if (sub.Items.Count > 0)
         {
-            ScrollToRow(SubAgentTranscriptListId, sub.Items.Count - 1);
+            ScrollTo(SubAgentTranscriptListId, float.MaxValue, float.NaN);
         }
     }
 
@@ -1426,7 +1426,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         var sub = GetTargetSubAgent();
         if (sub is not null && sub.Items.Count > 0)
         {
-            ScrollToRow(SubAgentTranscriptListId, sub.Items.Count - 1);
+            ScrollTo(SubAgentTranscriptListId, float.MaxValue, float.NaN);
         }
     }
 
@@ -1605,16 +1605,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         SetSubAgentContextMenuRow(-1);
     }
 
-    private Command SubAgentPackToggleStepsCommand(int row, int stepIndex)
-    {
-        if (row is < 0 or >= 0x7FFFFF || stepIndex is < 0 or >= 256)
-        {
-            return SubAgentToggleStepsCommand(-1);
-        }
-
-        return SubAgentToggleStepsCommand((row << 8) | (stepIndex & 0xFF));
-    }
-
     private void ApplySubAgentToggleSteps(ForgeLiveSubAgent sub, int rowIndex, int stepIndex)
     {
         if (rowIndex < 0 || rowIndex >= sub.Items.Count)
@@ -1642,16 +1632,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     }
 
     [Command]
-    private void SubAgentToggleSteps(int packed)
+    private void SubAgentToggleSteps(int rowIndex, int stepIndex)
     {
-        if (packed < 0)
-        {
-            return;
-        }
-
         if (GetTargetSubAgent() is { } sub)
         {
-            ApplySubAgentToggleSteps(sub, packed >> 8, packed & 0xFF);
+            ApplySubAgentToggleSteps(sub, rowIndex, stepIndex);
         }
     }
 
@@ -1672,14 +1657,17 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         item.ReleaseClosedDrawerDetails();
     }
 
+    // Like the transcript's cluster click, the row, the first merged segment and the merged segment count share one
+    // 64-bit word: 23 bits of row (one sign bit stays free beside the -1 sentinel), 20 of first segment and 20 of merged
+    // segments.
     private Command SubAgentPackOpenClusterCommand(int row, int first, int count)
     {
-        if (row is < 0 or >= 262144 || first is < 0 or >= 128 || count is <= 0 or > 64)
+        if (row is < 0 or >= 0x800000 || first is < 0 or >= 0x100000 || count is <= 0 or > 0x100000)
         {
             return SubAgentOpenClusterCommand(-1);
         }
 
-        return SubAgentOpenClusterCommand((row << 13) | ((first & 0x7F) << 6) | ((count - 1) & 0x3F));
+        return SubAgentOpenClusterCommand(((long)row << 40) | ((long)first << 20) | (uint)(count - 1));
     }
 
     private void ApplySubAgentOpenCluster(ForgeLiveSubAgent sub, int rowIndex, int first, int count)
@@ -1711,7 +1699,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     }
 
     [Command]
-    private void SubAgentOpenCluster(int packed)
+    private void SubAgentOpenCluster(long packed)
     {
         if (packed < 0)
         {
@@ -1720,18 +1708,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         if (GetTargetSubAgent() is { } sub)
         {
-            ApplySubAgentOpenCluster(sub, packed >> 13, (packed >> 6) & 0x7F, (packed & 0x3F) + 1);
+            ApplySubAgentOpenCluster(
+                sub,
+                (int)(packed >> 40),
+                (int)((packed >> 20) & 0xFFFFF),
+                (int)(packed & 0xFFFFF) + 1);
         }
-    }
-
-    private Command SubAgentPackDrillClusterStepCommand(int row, int stepIndex)
-    {
-        if (row is < 0 or >= 0x7FFFFF || stepIndex is < 0 or >= 256)
-        {
-            return SubAgentDrillClusterStepCommand(-1);
-        }
-
-        return SubAgentDrillClusterStepCommand((row << 8) | (stepIndex & 0xFF));
     }
 
     private void ApplySubAgentDrillClusterStep(ForgeLiveSubAgent sub, int rowIndex, int stepIndex)
@@ -1749,16 +1731,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     }
 
     [Command]
-    private void SubAgentDrillClusterStep(int packed)
+    private void SubAgentDrillClusterStep(int rowIndex, int stepIndex)
     {
-        if (packed < 0)
-        {
-            return;
-        }
-
         if (GetTargetSubAgent() is { } sub)
         {
-            ApplySubAgentDrillClusterStep(sub, packed >> 8, packed & 0xFF);
+            ApplySubAgentDrillClusterStep(sub, rowIndex, stepIndex);
         }
     }
 

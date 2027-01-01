@@ -328,7 +328,20 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IForgeSettingsWindowHos
 
     void IForgeSettingsWindowHost.OnSettingsPreferencesChanged(ForgePreferencesSnapshot preferences)
     {
-        ApplyWorkbenchUiPreferences(preferences);
+        // The editor's right-click menu is the only writer of these nine switches, and the settings window keeps the
+        // copy it loaded when it opened: applying its push would revert whatever the editor toggled since.
+        ApplyWorkbenchUiPreferences(preferences with
+        {
+            EditorAutoFolding = _editorAutoFolding,
+            EditorShowInlayHints = _editorShowInlayHints,
+            EditorShowSpaces = _editorShowSpaces,
+            EditorShowTabs = _editorShowTabs,
+            EditorShowEndOfLine = _editorShowEndOfLine,
+            EditorShowControlCharacters = _editorShowControlCharacters,
+            EditorHighlightCurrentLine = _editorHighlightCurrentLine,
+            EditorScrollBelowDocument = _editorScrollBelowDocument,
+            EditorHyperlinks = _editorHyperlinks,
+        });
         ApplyTerminalPreferences(preferences);
     }
 
@@ -341,6 +354,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IForgeSettingsWindowHos
             RefreshTerminalPreferencesFromSettings();
             RefreshGitTooltipPreferences();
             RefreshGitTextCaches();
+            // Closing the non-modal settings window leaves Windows minimizing the main window instead of activating
+            // it (CushtyUI only raises the parent when a modal child closes), so the workbench takes the keyboard back.
+            Window.Raise();
             Invalidate();
         }
     }

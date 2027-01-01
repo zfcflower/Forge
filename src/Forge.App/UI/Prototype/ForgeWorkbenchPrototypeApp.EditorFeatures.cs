@@ -506,7 +506,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             EditorHyperlinks = _editorHyperlinks,
         });
         _backend!.Runtime.UpdatePreferences(preferences);
-        _settingsWindowApp?.SyncEditorPreferencesFromWorkbench(preferences);
         if (!savedOk)
         {
             Forge.Logging.ForgeLog.Warn("settings", "saving editor feature preferences failed: " + savedMessage);

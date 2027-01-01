@@ -18,6 +18,12 @@ public enum ReviewRunStatus
 
     /// <summary>The change set could not be read or the reviewer could not be started; <see cref="ReviewRunResult.Text"/> says why.</summary>
     Failed,
+
+    /// <summary>
+    /// The same content is already being reviewed, so no reviewer was started. Not a failure: the running review's report
+    /// is what the caller wants, and asking again after it lands is the way to a fresh verdict.
+    /// </summary>
+    Busy,
 }
 
 /// <summary>
@@ -96,11 +102,24 @@ public sealed class ReviewRunner
 
     private const string ResultSeparator = "\n\n---\n\n";
 
-    // One review per plan/session at a time (the ThinkRail plan review chain): a second review of another step waits for the
-    // running one, while the pending-step reservation refuses a duplicate review of the same step immediately. Reviewer
-    // runs still go through the scheduler's own parallel-agent slot pool once started.
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> planGates =
-        new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+    /// <summary>
+    /// The reviews reading right now, by their own token. One review per <see cref="ReviewSubject"/> is the only
+    /// serialization there is: a second request for the same content answers
+    /// <see cref="ReviewRunStatus.Busy"/> at once, while reviews of different content (another step, another commit
+    /// set, another scope, even one whose change set overlaps files) run side by side, bounded by the scheduler's own
+    /// run slots. Guarded by <see cref="subjectGate"/>; memory only, so a process that dies takes this table with it
+    /// exactly like the step ledger's pending marks.
+    /// </summary>
+    private readonly Lock subjectGate = new();
+    private readonly Dictionary<string, InFlightReview> inFlight = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Callers waiting for a subject to be released (the host's automatic re-review of a step whose content a scope
+    /// review is reading). Woken all at once on any release and re-checked, so a waiter never has to be matched to an
+    /// entry. Guarded by <see cref="subjectGate"/>.
+    /// </summary>
+    private readonly List<TaskCompletionSource> subjectWaiters = [];
+
     private readonly SubAgentScheduler scheduler;
     private readonly IReviewChangeSetSource changeSets;
     private readonly ITodoStore? todos;
@@ -383,45 +402,79 @@ public sealed class ReviewRunner
     {
         ArgumentNullException.ThrowIfNull(request);
         var context = request.Context;
-        SemaphoreSlim? planGate = null;
-        var planGateHeld = 0;
-        var ended = Once(() =>
-        {
-            if (Interlocked.Exchange(ref planGateHeld, 0) == 1)
-            {
-                planGate!.Release();
-            }
-        });
+        var token = Guid.NewGuid().ToString("n");
+        var ended = Once(() => ReleaseReview(token));
         var running = false;
-        string? token = null;
         try
         {
-            // Atomically reserve the pending slot before any async work (delta lookup, git diff) so two
-            // concurrent calls for the same (session, step) cannot both slip past a check-then-act window.
-            if (request.Step is { } pendingStep && ledger is not null)
+            // A scope review that names checklist steps resolves them here, against the session's plan, before anything is
+            // read: the change set is their commits (or their changed paths when no step has a commit), and the resolved
+            // steps are part of this review's subject - which is what makes `review.steps` and `review.stepId` of one step
+            // the same review.
+            IReadOnlyList<TodoItem>? stepSetSteps = null;
+            if (request.Step is null && request.ChangeSet.Scope is ReviewScope.StepSet stepSet)
             {
-                token = Guid.NewGuid().ToString("n");
-                if (!ledger.TryReserveReviewPending(context.SessionId, pendingStep.Id, token, pendingStep.AllCommitIds()))
+                var (resolved, stepSetError) = await ResolveStepSetStepsAsync(context.SessionId, stepSet.StepIds, request.ChangeSet.WorkingDirectory, ct)
+                    .ConfigureAwait(false);
+                if (stepSetError is { } missingStep)
                 {
-                    token = null;
-                    return new ReviewRunResult(
-                        ReviewRunStatus.Failed,
-                        $"Step '{pendingStep.Id}' already has a review in flight. Wait for its `<background-result kind=\"subagent\">` report before starting another review.");
+                    return new ReviewRunResult(ReviewRunStatus.Failed, missingStep);
                 }
+
+                stepSetSteps = resolved;
+            }
+
+            var subject = SubjectOf(request, stepSetSteps ?? []);
+
+            // Reserve the subject before any async work (delta lookup, git diff) so two concurrent calls for the same
+            // content - a step review and a scope review naming that step, two scope reviews of one commit set - cannot both
+            // slip past a check-then-act window. The step ledger's pending mark is taken under the ledger's own lock and
+            // outside the subject gate: the ledger announces the mark synchronously (the plan row redraws its "Checking…"
+            // on it), and a subscriber must never reach back into a lock this call holds. The in-flight table is the atomic
+            // half of the check then: whichever of two colliding requests enters it first wins, and the other releases the
+            // mark it just took on its way out. A collision answers Busy at once - the review it names is already reading
+            // the same change set, and its report is what the caller wants.
+            var planKey = PlanKey(context.SessionId, context.WorkingDirectory);
+            ReviewRunResult? busy = null;
+            if (request.Step is { } pendingStep
+                && ledger is not null
+                && !ledger.TryReserveReviewPending(context.SessionId, pendingStep.Id, token, pendingStep.AllCommitIds()))
+            {
+                busy = new ReviewRunResult(
+                    ReviewRunStatus.Busy,
+                    $"Step '{pendingStep.Id}' already has a review in flight. Wait for its `&lt;background-result kind=\"subagent\"&gt;` report before starting another review.");
+            }
+
+            if (busy is null)
+            {
+                lock (subjectGate)
+                {
+                    if (InFlightForLocked(planKey, subject) is { } colliding)
+                    {
+                        busy = BusyResult(colliding);
+                    }
+                    else
+                    {
+                        inFlight[token] = new InFlightReview(planKey, subject);
+                    }
+                }
+            }
+
+            if (busy is not null)
+            {
+                return busy;
             }
 
             if (request.Step is { HasReviewableChange: false } noChange)
             {
                 var reason = $"TODO \"{noChange.Id}\" has no change set to review.";
-                NotifyCompleted(context, noChange, ReviewCompletionStatus.Failed, ReviewVerdict.Unstructured, reason);
+                NotifyCompleted(context, noChange, subject, ReviewCompletionStatus.Failed, ReviewVerdict.Unstructured, reason);
                 return new ReviewRunResult(ReviewRunStatus.Failed, reason);
             }
 
-            // A scope review that names checklist steps resolves them here, against the session's plan, before anything is
-            // read: the change set is their commits (or their changed paths when no step has a commit).
-            if (request.Step is null && request.ChangeSet.Scope is ReviewScope.StepSet stepSet)
+            if (stepSetSteps is not null)
             {
-                var resolution = await ResolveStepSetAsync(context.SessionId, stepSet, request.ChangeSet, ct).ConfigureAwait(false);
+                var resolution = ResolveStepSet(stepSetSteps, request.ChangeSet);
                 if (resolution.Error is { } stepSetError)
                 {
                     return new ReviewRunResult(ReviewRunStatus.Failed, stepSetError);
@@ -432,31 +485,6 @@ public sealed class ReviewRunner
                     ChangeSet = resolution.Request,
                     Brief = request.Brief with { CoveredSteps = resolution.Covered },
                 };
-            }
-
-            // One review per plan at a time: both entry points serialize on the plan's chain, so a second step waits for
-            // the running review (and the same step was already refused by its pending reservation above). While actually
-            // queued, yield the caller's parallelism slot so the running reviewer can finish even when the cap is one.
-            planGate = planGates.GetOrAdd(PlanKey(context.SessionId, context.WorkingDirectory), static _ => new SemaphoreSlim(1, 1));
-            if (await planGate.WaitAsync(0, ct).ConfigureAwait(false))
-            {
-                Interlocked.Exchange(ref planGateHeld, 1);
-            }
-            else
-            {
-                var yielded = context.YieldSlot?.Invoke(ct);
-                try
-                {
-                    await planGate.WaitAsync(ct).ConfigureAwait(false);
-                    Interlocked.Exchange(ref planGateHeld, 1);
-                }
-                finally
-                {
-                    if (yielded is not null)
-                    {
-                        await yielded.DisposeAsync().ConfigureAwait(false);
-                    }
-                }
             }
 
             var (brief, wanted, deltaFrom) = await WithDeltaAsync(request, ct).ConfigureAwait(false);
@@ -489,7 +517,7 @@ public sealed class ReviewRunner
             if (result.ChangeSet is not { } changeSet)
             {
                 var reason = "The change set could not be read: " + (result.Error ?? "the change set source returned no change set.");
-                NotifyCompleted(context, request.Step, ReviewCompletionStatus.Failed, ReviewVerdict.Unstructured, reason);
+                NotifyCompleted(context, request.Step, subject, ReviewCompletionStatus.Failed, ReviewVerdict.Unstructured, reason);
                 return new ReviewRunResult(ReviewRunStatus.Failed, reason);
             }
 
@@ -517,7 +545,7 @@ public sealed class ReviewRunner
                 if (result.ChangeSet is not { } fullSet)
                 {
                     var reason = "The change set could not be read: " + (result.Error ?? "the change set source returned no change set.");
-                    NotifyCompleted(context, request.Step, ReviewCompletionStatus.Failed, ReviewVerdict.Unstructured, reason);
+                    NotifyCompleted(context, request.Step, subject, ReviewCompletionStatus.Failed, ReviewVerdict.Unstructured, reason);
                     return new ReviewRunResult(ReviewRunStatus.Failed, reason);
                 }
 
@@ -537,7 +565,7 @@ public sealed class ReviewRunner
                     nothing += " Its last recorded verdict stands: nothing changed since " + ReviewPackageText.ShortSha(deltaFrom) + ".";
                 }
 
-                NotifyCompleted(context, step, ReviewCompletionStatus.NothingToReview, ReviewVerdict.Unstructured, nothing);
+                NotifyCompleted(context, step, subject, ReviewCompletionStatus.NothingToReview, ReviewVerdict.Unstructured, nothing);
                 return new ReviewRunResult(ReviewRunStatus.NothingToReview, nothing, changeSet);
             }
 
@@ -555,13 +583,13 @@ public sealed class ReviewRunner
                         request.Sink,
                         request.ParentAgentId,
                         shapeReport: (outcome, childSessionId) => ReviewReportAsync(
-                            context, request.Step, changeSet, token, outcome, childSessionId, ended),
+                            context, request.Step, changeSet, subject, token, outcome, childSessionId, ended),
 
                         model: request.Model,
 
-                        // The plan gate goes back on the scheduler's own completion path too: a run cancelled before it shaped a
-                        // report never reaches the hook above, and the queue would wait on it forever. `ended` is once-only, so
-                        // whichever path fires first releases it.
+                        // The subject goes back on the scheduler's own completion path too: a run cancelled before it shaped
+                        // a report never reaches the hook above, and the content would stay taken for the rest of the process.
+                        // `ended` is once-only, so whichever path fires first releases it.
                         onCompleted: ended,
                         allowAutoReuse: request.AllowAutoReuse,
                         ct: ct)
@@ -573,6 +601,19 @@ public sealed class ReviewRunner
                 // wait for a report that will never come.
                 ClearReviewPending(ledger, context, request.Step, token);
                 throw;
+            }
+
+            if (started.Instance is not null)
+            {
+                // A later request for the same content names this reviewer, so a Busy answer tells the model whose report to
+                // wait for. Before this point the collision can only say that a review of the same content is in flight.
+                lock (subjectGate)
+                {
+                    if (inFlight.TryGetValue(token, out var own))
+                    {
+                        own.AgentId = started.AgentId;
+                    }
+                }
             }
 
             if (started.Refusal is { } refusal)
@@ -590,7 +631,7 @@ public sealed class ReviewRunner
                 var failed = "The review could not be started: " + refusal.Text;
                 await RecordAsync(context, request.Step, changeSet, ReviewConclusionOutcome.Failed, failed)
                     .ConfigureAwait(false);
-                NotifyCompleted(context, request.Step, ReviewCompletionStatus.Failed, ReviewVerdict.Unstructured, failed);
+                NotifyCompleted(context, request.Step, subject, ReviewCompletionStatus.Failed, ReviewVerdict.Unstructured, failed);
                 return new ReviewRunResult(ReviewRunStatus.Failed, failed);
             }
 
@@ -606,8 +647,8 @@ public sealed class ReviewRunner
         }
         finally
         {
-            // A review that never got a reviewer running owes its caller both the pending-mark and slot release right here;
-            // one that did releases them from the report hook, which every started run reaches.
+            // A review that never got a reviewer running owes its caller both the pending mark and the subject release right
+            // here; one that did releases them from the report hook, which every started run reaches.
             if (!running)
             {
                 ClearReviewPending(ledger, context, request.Step, token);
@@ -648,17 +689,41 @@ public sealed class ReviewRunner
     public bool HasChecklist => todos is not null;
 
     /// <summary>
-    /// Resolves a <see cref="ReviewScope.StepSet"/> against the session's checklist: the commits of the named steps as one
+    /// Resolves the step ids of a <see cref="ReviewScope.StepSet"/> against the session's checklist before anything is read:
+    /// the resolved steps are part of the review's subject (which is what makes <c>review.steps</c> and
+    /// <c>review.stepId</c> of one step the same review), and a missing id fails here with words the caller can act on.
+    /// </summary>
+    private async ValueTask<(IReadOnlyList<TodoItem> Steps, string? Error)> ResolveStepSetStepsAsync(
+        string sessionId,
+        IReadOnlyList<string> stepIds,
+        string workingDirectory,
+        CancellationToken ct)
+    {
+        var steps = new List<TodoItem>(stepIds.Count);
+        foreach (var id in stepIds)
+        {
+            var step = await FindStepAsync(sessionId, id, workingDirectory, ct).ConfigureAwait(false);
+            if (step is null)
+            {
+                return ([], $"No checklist step '{id}' in this session; 'review.steps' must be ids of this session's steps as `todo_list` reports them.");
+            }
+
+            steps.Add(step);
+        }
+
+        return (steps, null);
+    }
+
+    /// <summary>
+    /// Turns a <see cref="ReviewScope.StepSet"/>'s resolved steps into the change set the review reads: their commits as one
     /// <see cref="ReviewScope.CommitSet"/>, or, when no step has a commit, their changed paths in the working tree as a branch
     /// scope narrowed to those paths. Each resolved step is described for the reviewer (title, commits, summary, verification
-    /// claim) so the package states what the range covers. A step that cannot be found, steps with no changes at all, and a
-    /// set that mixes committed and uncommitted steps (no one scope covers both) fail with words the caller can act on.
+    /// claim) so the package states what the range covers. Steps with no changes at all and a set that mixes committed and
+    /// uncommitted steps (no one scope covers both) fail with words the caller can act on.
     /// </summary>
-    private async ValueTask<(ReviewChangeSetRequest Request, IReadOnlyList<ReviewCoveredStep> Covered, string? Error)> ResolveStepSetAsync(
-        string sessionId,
-        ReviewScope.StepSet set,
-        ReviewChangeSetRequest changeSet,
-        CancellationToken ct)
+    private static (ReviewChangeSetRequest Request, IReadOnlyList<ReviewCoveredStep> Covered, string? Error) ResolveStepSet(
+        IReadOnlyList<TodoItem> steps,
+        ReviewChangeSetRequest changeSet)
     {
         var commits = new List<string>();
         var committedSteps = new List<string>();
@@ -667,16 +732,9 @@ public sealed class ReviewRunner
         var uncommittedSteps = new List<string>();
         var seenPaths = new HashSet<string>(StringComparer.Ordinal);
         var seenCommittedWorktreePaths = new HashSet<string>(StringComparer.Ordinal);
-        var covered = new List<ReviewCoveredStep>(set.StepIds.Count);
-        foreach (var id in set.StepIds)
+        var covered = new List<ReviewCoveredStep>(steps.Count);
+        foreach (var step in steps)
         {
-            var step = await FindStepAsync(sessionId, id, changeSet.WorkingDirectory, ct).ConfigureAwait(false);
-            if (step is null)
-            {
-                return (changeSet, [],
-                    $"No checklist step '{id}' in this session; 'review.steps' must be ids of this session's steps as `todo_list` reports them.");
-            }
-
             var stepCommits = step.AllCommitIds();
             var stepChangePaths = ChangePathArtifacts(step);
             if (stepCommits.Count > 0)
@@ -858,11 +916,20 @@ public sealed class ReviewRunner
     }
 
     /// <summary>Hands one finished review to the window without ever letting that hand-off break the report itself.</summary>
-    private void NotifyCompleted(ToolContext context, TodoItem? step, ReviewCompletionStatus status, ReviewVerdict verdict, string? detail = null)
+    private void NotifyCompleted(
+        ToolContext context,
+        TodoItem? step,
+        ReviewSubject subject,
+        ReviewCompletionStatus status,
+        ReviewVerdict verdict,
+        string? detail = null)
     {
         try
         {
-            reviewCompleted?.Invoke(new ReviewCompletion(context.SessionId, step?.Id, status, verdict, detail));
+            reviewCompleted?.Invoke(new ReviewCompletion(context.SessionId, step?.Id, status, verdict, detail)
+            {
+                Subject = subject.Key,
+            });
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -876,6 +943,7 @@ public sealed class ReviewRunner
         ToolContext context,
         TodoItem? step,
         ReviewChangeSet changeSet,
+        ReviewSubject subject,
         string? token,
         SubAgentOutcome outcome,
         string childSessionId,
@@ -884,7 +952,7 @@ public sealed class ReviewRunner
         return await workspaceLock
             .RunAsync(
                 changeSet.WorkingDirectory,
-                () => ReviewReportCoreAsync(context, step, changeSet, token, outcome, childSessionId, ended),
+                () => ReviewReportCoreAsync(context, step, changeSet, subject, token, outcome, childSessionId, ended),
                 CancellationToken.None)
             .ConfigureAwait(false);
     }
@@ -893,6 +961,7 @@ public sealed class ReviewRunner
         ToolContext context,
         TodoItem? step,
         ReviewChangeSet changeSet,
+        ReviewSubject subject,
         string? token,
         SubAgentOutcome outcome,
         string childSessionId,
@@ -917,7 +986,7 @@ public sealed class ReviewRunner
                 await RecordAsync(context, step, changeSet, ReviewConclusionOutcome.Failed, failed)
                     .ConfigureAwait(false);
                 ended();
-                NotifyCompleted(context, step, ReviewCompletionStatus.Failed, ReviewVerdict.Unstructured, failed);
+                NotifyCompleted(context, step, subject, ReviewCompletionStatus.Failed, ReviewVerdict.Unstructured, failed);
                 return "The review could not be run to a verdict: " + outcome.Text;
             }
 
@@ -927,7 +996,7 @@ public sealed class ReviewRunner
                 // quoted from its instructions); reading it would turn an unfinished review into an approval.
                 await RecordAsync(context, step, changeSet, ReviewConclusionOutcome.Stopped, outcome.Text).ConfigureAwait(false);
                 ended();
-                NotifyCompleted(context, step, ReviewCompletionStatus.Stopped, ReviewVerdict.Unstructured, outcome.Text);
+                NotifyCompleted(context, step, subject, ReviewCompletionStatus.Stopped, ReviewVerdict.Unstructured, outcome.Text);
                 return new StringBuilder(160 + Math.Min(outcome.Text.Length, ReviewReportText.MaxReviewChars))
                     .Append("The review was stopped before it finished, so it has no verdict and is not an approval: ask for another review before relying on it.")
                     .Append(ResultSeparator)
@@ -1004,7 +1073,7 @@ public sealed class ReviewRunner
                             ForgeLog.Warn("review", failed);
                             await RecordAsync(context, step, changeSet, ReviewConclusionOutcome.Failed, failed).ConfigureAwait(false);
                             ended();
-                            NotifyCompleted(context, step, ReviewCompletionStatus.Failed, ReviewVerdict.Unstructured, failed);
+                            NotifyCompleted(context, step, subject, ReviewCompletionStatus.Failed, ReviewVerdict.Unstructured, failed);
                             return failed;
                         }
                     }
@@ -1080,7 +1149,7 @@ public sealed class ReviewRunner
 
             if (ownsStep && step is not null)
             {
-                // Release the plan gate before announcing completion so any listener never races the release. `ended` is
+                // Release the subject before announcing completion so any listener never races the release. `ended` is
                 // once-only.
                 ended();
                 // One signal per finished step review, after the ledger is written: the window turns it into a notice, and a
@@ -1092,7 +1161,7 @@ public sealed class ReviewRunner
                         : ReviewCompletionStatus.Finished;
                 var completionVerdict = !readable ? ReviewVerdict.Unstructured : verdict;
                 var completionDetail = !readable ? reportError : null;
-                NotifyCompleted(context, step, completionStatus, completionVerdict, completionDetail);
+                NotifyCompleted(context, step, subject, completionStatus, completionVerdict, completionDetail);
             }
 
             var builder = new StringBuilder(640);
@@ -1477,13 +1546,21 @@ public sealed class ReviewRunner
         _ => string.Empty,
     };
 
-    /// <summary>One key per plan/session and worktree, so every review entry point serializes on the same gate.</summary>
-    private static string PlanKey(string sessionId, string workingDirectory) =>
-        sessionId + "\u001f" + ReviewWorkspaceLock.NormalizeKey(workingDirectory);
+    /// <summary>
+    /// One key per session and worktree: two reviews are compared only when they read the same session's tree. Case-folded
+    /// on Windows, where one directory has as many spellings as the shell and the settings wrote it in; a case-insensitive
+    /// volume elsewhere (macOS by default) keeps the two spellings apart, the same rule the review store and the finding
+    /// paths compare by.
+    /// </summary>
+    private static string PlanKey(string sessionId, string workingDirectory)
+    {
+        var directory = ReviewWorkspaceLock.NormalizeKey(workingDirectory);
+        return sessionId + "\u001f" + (OperatingSystem.IsWindows() ? directory.ToLowerInvariant() : directory);
+    }
 
     /// <summary>
     /// A callback that runs at most once, whatever order the end paths reach it in: a review ends in its report hook, but the
-    /// same run can also end before it started (a refusal, an unreadable change set, a cancelled start) - and the plan gate
+    /// same run can also end before it started (a refusal, an unreadable change set, a cancelled start) - and the subject
     /// must not be released twice for one review.
     /// </summary>
     private static Action Once(Action? action)
@@ -1501,6 +1578,337 @@ public sealed class ReviewRunner
                 action();
             }
         };
+    }
+
+    /// <summary>
+    /// One review reading right now: the session-and-worktree key it belongs to, the content it is reading, and the reviewer
+    /// id once the child exists. Written under <see cref="subjectGate"/>.
+    /// </summary>
+    private sealed class InFlightReview(string planKey, ReviewSubject subject)
+    {
+        public string PlanKey { get; } = planKey;
+
+        public ReviewSubject Subject { get; } = subject;
+
+        public string? AgentId { get; set; }
+    }
+
+    /// <summary>
+    /// What a review is about, normalized to what its request actually names: the checklist steps it answers or names, the
+    /// commits it reads, the revisions that are not shas, the working-tree range, and the paths it is narrowed to. Two
+    /// subjects collide when they are the same content reviewed twice - the one thing a second reviewer must not be spent
+    /// on - and anything short of that (a step review and a branch review sharing files, one commit of a two-commit step, a
+    /// scope review naming another step as well, one scope narrowed to two different paths) runs beside it. The task text
+    /// and the focus are deliberately not part of it: the same change set read twice is the same review however worded. All
+    /// lists are sorted and free of duplicates, so the comparisons are direct.
+    /// <para>Two step reviews of one step never run beside each other, whatever paths either names: the step ledger's
+    /// pending mark is per step (its verdict and rounds are), and it refuses the second one before this table is even
+    /// consulted.</para>
+    /// <para>Known boundary: only a full commit sha (40-64 hex digits) is recognized as a commit, so an abbreviated sha or a
+    /// symbolic ref (<c>HEAD</c>, a branch) stays a literal of its own spelling and does not collide with the same content
+    /// named by full sha or through a step - resolving one would need git before the reservation, which is what the
+    /// reservation exists to precede.</para>
+    /// </summary>
+    private sealed record ReviewSubject(
+        IReadOnlyList<string> StepIds,
+        IReadOnlyList<string> Shas,
+        IReadOnlyList<string> Refs,
+        string Worktree,
+        string Paths)
+    {
+        /// <summary>A short name for the content, for a failure notice's dedupe key across concurrent scope reviews.</summary>
+        public string Key
+        {
+            get
+            {
+                var name = StepIds.Count > 0
+                    ? "steps " + string.Join(",", StepIds)
+                    : Shas.Count > 0
+                        ? "commits " + string.Join(",", Shas.Select(static sha => sha.Length <= 7 ? sha : sha[..7]))
+                        : Refs.Count > 0
+                            ? string.Join(",", Refs)
+                            : Worktree;
+                return Paths.Length > 0 ? name + " (" + Paths + ")" : name;
+            }
+        }
+
+        public bool CollidesWith(ReviewSubject other) =>
+            string.Equals(Paths, other.Paths, StringComparison.Ordinal)
+            && (SameNonEmpty(StepIds, other.StepIds)
+                || SameNonEmpty(Shas, other.Shas)
+                || SameNonEmpty(Refs, other.Refs)
+                || (Worktree.Length > 0 && string.Equals(Worktree, other.Worktree, StringComparison.Ordinal)));
+    }
+
+    /// <summary>
+    /// The subject a request reviews; <paramref name="stepSetSteps"/> are the steps a <see cref="ReviewScope.StepSet"/>
+    /// already resolved to (empty for every other scope).
+    /// </summary>
+    private static ReviewSubject SubjectOf(ReviewRunRequest request, IReadOnlyList<TodoItem> stepSetSteps)
+    {
+        if (request.Step is { } step)
+        {
+            return SubjectOfStep(step, request.ChangeSet.Paths);
+        }
+
+        var stepIds = new List<string>();
+        var shas = new List<string>();
+        var refs = new List<string>();
+        switch (request.ChangeSet.Scope)
+        {
+            case ReviewScope.StepSet:
+                foreach (var named in stepSetSteps)
+                {
+                    stepIds.Add(named.Id);
+                    shas.AddRange(ShasOf(named));
+                }
+
+                break;
+            case ReviewScope.Commit commit:
+                AddRevision(commit.Revision, shas, refs);
+                break;
+            case ReviewScope.CommitSet set:
+                foreach (var revision in set.Revisions)
+                {
+                    AddRevision(revision, shas, refs);
+                }
+
+                break;
+            case ReviewScope.CommitRange range:
+                refs.Add("range:" + RevisionKey(range.From) + ".." + RevisionKey(range.To));
+                break;
+        }
+
+        // Only a working-tree review reads a range of the tree; a commit review's content is its commits, narrowed by the
+        // paths every scope carries (see the paths field the collision compares).
+        var worktree = request.ChangeSet.Scope switch
+        {
+            ReviewScope.Branch branch => "branch:" + RevisionKey(branch.Base ?? "default"),
+            ReviewScope.Uncommitted => "uncommitted",
+            _ => string.Empty,
+        };
+        var paths = request.ChangeSet.Scope is ReviewScope.StepSet
+            ? StepSubjectPaths(stepSetSteps, request.ChangeSet.Paths)
+            : request.ChangeSet.Paths;
+
+        return new ReviewSubject(Sorted(stepIds), Sorted(shas), Sorted(refs), worktree, PathsKey(paths));
+    }
+
+    /// <summary>
+    /// The subject of a step review: the step it answers, the commits it owns and the paths it is narrowed to - which is
+    /// what makes a <c>review.commit</c> or <c>review.steps</c> naming those commits the same content.
+    /// </summary>
+    private static ReviewSubject SubjectOfStep(TodoItem step, IReadOnlyList<string>? paths = null) =>
+        new(Sorted([step.Id]), Sorted([.. ShasOf(step)]), [], string.Empty, PathsKey(StepSubjectPaths([step], paths ?? [])));
+
+    /// <summary>
+    /// The paths a review of <paramref name="steps"/> is narrowed to, derived the one way both of its spellings use: what the
+    /// caller named, or - for a step with no commit of its own - the paths its Change artifacts record, which is the
+    /// narrowing <c>StepChangeSetRequest</c> and <c>ResolveStepSet</c> build the change set with. So
+    /// <c>review.stepId</c> and <c>review.steps</c> of one commitless step read the same files and stay one review.
+    /// </summary>
+    private static IReadOnlyList<string> StepSubjectPaths(IReadOnlyList<TodoItem> steps, IReadOnlyList<string> requested)
+    {
+        if (requested.Count > 0)
+        {
+            return requested;
+        }
+
+        var paths = new List<string>();
+        foreach (var step in steps)
+        {
+            if (step.AllCommitIds().Count == 0)
+            {
+                paths.AddRange(ChangePathArtifacts(step));
+            }
+        }
+
+        return paths;
+    }
+
+    /// <summary>A step's own commits as the subject compares them: trimmed, lowercased hex.</summary>
+    private static List<string> ShasOf(TodoItem step)
+    {
+        var commits = step.AllCommitIds();
+        var shas = new List<string>(commits.Count);
+        foreach (var sha in commits)
+        {
+            if (!string.IsNullOrWhiteSpace(sha))
+            {
+                shas.Add(sha.Trim().ToLowerInvariant());
+            }
+        }
+
+        return shas;
+    }
+
+    /// <summary>One named revision: a commit sha joins the commits, anything else (`HEAD`, a branch) stays a literal key.</summary>
+    private static void AddRevision(string revision, List<string> shas, List<string> refs)
+    {
+        var trimmed = revision.Trim();
+        if (IsCommitSha(trimmed))
+        {
+            shas.Add(trimmed.ToLowerInvariant());
+        }
+        else
+        {
+            refs.Add("commit:" + trimmed);
+        }
+    }
+
+    private static string RevisionKey(string revision)
+    {
+        var trimmed = revision.Trim();
+        return IsCommitSha(trimmed) ? trimmed.ToLowerInvariant() : trimmed;
+    }
+
+    private static bool IsCommitSha(string revision) =>
+        revision.Length is >= 40 and <= 64 && revision.All(static c => char.IsAsciiHexDigit(c));
+
+    private static string PathsKey(IReadOnlyList<string> paths)
+    {
+        if (paths.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var normalized = new List<string>(paths.Count);
+        foreach (var path in paths)
+        {
+            normalized.Add(NormalizeReviewPath(path));
+        }
+
+        return string.Join(",", Sorted(normalized));
+    }
+
+    /// <summary>
+    /// One review path in the one spelling the in-flight table compares: forward slashes, no leading <c>./</c>, no trailing
+    /// slash and case-folded on Windows, so <c>src\A.cs</c>, <c>./src/a.cs</c> and <c>src/A.cs</c> name one file and one review.
+    /// </summary>
+    private static string NormalizeReviewPath(string path)
+    {
+        var normalized = path.Trim().Replace('\\', '/');
+        while (normalized.StartsWith("./", StringComparison.Ordinal))
+        {
+            normalized = normalized[2..];
+        }
+
+        normalized = normalized.TrimEnd('/');
+        return OperatingSystem.IsWindows() ? normalized.ToLowerInvariant() : normalized;
+    }
+
+    /// <summary>A sorted, duplicate-free copy: the shape every <see cref="ReviewSubject"/> list is compared in.</summary>
+    private static IReadOnlyList<string> Sorted(List<string> values)
+    {
+        if (values.Count == 0)
+        {
+            return [];
+        }
+
+        values.Sort(StringComparer.Ordinal);
+        var sorted = new List<string>(values.Count);
+        foreach (var value in values)
+        {
+            if (sorted.Count == 0 || !string.Equals(sorted[^1], value, StringComparison.Ordinal))
+            {
+                sorted.Add(value);
+            }
+        }
+
+        return sorted;
+    }
+
+    private static bool SameNonEmpty(IReadOnlyList<string> left, IReadOnlyList<string> right) =>
+        left.Count > 0 && left.Count == right.Count && left.SequenceEqual(right, StringComparer.Ordinal);
+
+    /// <summary>The review already reading this content, if any; a different session or worktree never collides.</summary>
+    private InFlightReview? InFlightForLocked(string planKey, ReviewSubject subject)
+    {
+        foreach (var entry in inFlight.Values)
+        {
+            if (string.Equals(entry.PlanKey, planKey, StringComparison.Ordinal) && entry.Subject.CollidesWith(subject))
+            {
+                return entry;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The answer a second request for content already being read gets: not a failure, and never a second reviewer.</summary>
+    private static ReviewRunResult BusyResult(InFlightReview colliding)
+    {
+        var who = string.IsNullOrEmpty(colliding.AgentId)
+            ? "This change set already has"
+            : "Reviewer '" + colliding.AgentId + "' has";
+        return new ReviewRunResult(
+            ReviewRunStatus.Busy,
+            who + " a review in flight. Wait for its `&lt;background-result kind=\"subagent\"&gt;` report before starting another review.");
+    }
+
+    /// <summary>
+    /// Hands one review's subject back and wakes everyone waiting for a subject to clear. Called from the report hook and, for
+    /// a review that never got a reviewer running, from the start path's own cleanup - <see cref="Once"/> keeps it to one.
+    /// </summary>
+    private void ReleaseReview(string token)
+    {
+        List<TaskCompletionSource>? wake = null;
+        lock (subjectGate)
+        {
+            if (inFlight.Remove(token) && subjectWaiters.Count > 0)
+            {
+                wake = [.. subjectWaiters];
+                subjectWaiters.Clear();
+            }
+        }
+
+        if (wake is null)
+        {
+            return;
+        }
+
+        foreach (var waiter in wake)
+        {
+            waiter.TrySetResult();
+        }
+    }
+
+    /// <summary>
+    /// Waits until no in-flight review holds <paramref name="step"/>'s subject - a scope review naming that step is reading
+    /// right now, say. The host's automatic re-review asks this after a <see cref="ReviewRunStatus.Busy"/> answer: the step
+    /// review it is about to start would be refused until then, and dropping it would lose a re-review a completed fix earned.
+    /// </summary>
+    internal async Task WaitForStepFreeAsync(string sessionId, string workingDirectory, TodoItem step, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(step);
+        var planKey = PlanKey(sessionId, workingDirectory);
+        var subject = SubjectOfStep(step);
+        while (true)
+        {
+            TaskCompletionSource waiter;
+            lock (subjectGate)
+            {
+                if (InFlightForLocked(planKey, subject) is null)
+                {
+                    return;
+                }
+
+                waiter = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                subjectWaiters.Add(waiter);
+            }
+
+            try
+            {
+                await waiter.Task.WaitAsync(ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                lock (subjectGate)
+                {
+                    subjectWaiters.Remove(waiter);
+                }
+            }
+        }
     }
 }
 
@@ -1537,4 +1945,12 @@ public sealed record ReviewCompletion(
     string? StepId,
     ReviewCompletionStatus Status,
     ReviewVerdict Verdict,
-    string? Detail = null);
+    string? Detail = null)
+{
+    /// <summary>
+    /// The content this review read, as the pipeline normalized it (its steps, its commits, or its scope and paths). A window
+    /// keys its failure notice on it when the review answers no step, so two different scope reviews failing at the same time
+    /// are two notices instead of one collapsed into whichever arrived first.
+    /// </summary>
+    public string Subject { get; init; } = string.Empty;
+}

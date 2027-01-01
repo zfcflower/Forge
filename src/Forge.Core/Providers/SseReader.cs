@@ -3,8 +3,6 @@ using System.Text;
 
 namespace Forge.Core.Providers;
 
-public readonly record struct SseEvent(string? Event, string Data);
-
 /// <summary>
 /// A dispatched SSE event whose <see cref="Data"/> slice points directly into <see cref="SseReader"/>'s
 /// internal UTF-8 buffer and remains valid until the next read call on the same reader.
@@ -12,7 +10,7 @@ public readonly record struct SseEvent(string? Event, string Data);
 internal readonly record struct SseUtf8Event(string? Event, ReadOnlyMemory<byte> Data);
 
 /// <summary>
-/// Incremental server-sent-events parser. One <see cref="ReadAsync"/> call yields one dispatched
+/// Incremental server-sent-events parser. One <see cref="ReadUtf8Async"/> call yields one dispatched
 /// event, so callers can consume a response body without materialising lines.
 /// </summary>
 public sealed class SseReader
@@ -45,14 +43,6 @@ public sealed class SseReader
     }
 
     internal Stream BaseStream => _stream;
-
-    public async ValueTask<SseEvent?> ReadAsync(CancellationToken ct)
-    {
-        var evt = await ReadUtf8Async(ct).ConfigureAwait(false);
-        return evt is { } utf8
-            ? new SseEvent(utf8.Event, utf8.Data.IsEmpty ? string.Empty : Encoding.UTF8.GetString(utf8.Data.Span))
-            : null;
-    }
 
     internal async ValueTask<SseUtf8Event?> ReadUtf8Async(CancellationToken ct)
     {

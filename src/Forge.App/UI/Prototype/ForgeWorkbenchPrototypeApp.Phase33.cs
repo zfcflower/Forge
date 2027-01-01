@@ -26,9 +26,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         var prefs = ForgeSettingsStore.LoadPreferences(_backend.Paths.SettingsPath);
-        if (prefs.IsDark.HasValue)
+        if (prefs.ThemeMode is { } themeMode)
         {
-            _isDark = prefs.IsDark.Value;
+            // "Follow the system" is a stored choice, not a resolved colour: ask the OS, the same way the settings
+            // window does, or the main window comes up light while the settings window is dark.
+            _isDark = ForgeTheme.ResolveIsDark(themeMode, _isDark);
             Theme = _isDark ? ForgeTheme.Dark : ForgeTheme.Light;
         }
 

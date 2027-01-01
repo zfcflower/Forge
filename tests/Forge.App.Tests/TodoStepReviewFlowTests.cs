@@ -273,10 +273,31 @@ public sealed class TodoStepReviewFlowTests : IDisposable
 
     private static string ReviewNudgeOf(TodoItem step) =>
         $"review: step {step.Id} changed files — request its step review with spawn_agent " +
-        $"(kind: \"Reviewer\", review.stepId: \"{step.Id}\").";
+        $"(kind: \"Reviewer\", task: \"review step {step.Id}'s change set\", review.stepId: \"{step.Id}\").";
+
+    private static Task<ToolResult> InvokeAsync(ITool tool, string json, ToolContext context, CancellationToken ct) =>
+        tool.InvokeAsync(new ToolCall("c", tool.Definition.Name, json), context, ct).AsTask();
+
+    /// <summary>A root agent that holds <see cref="SpawnAgentTool.Name"/>; the reminder is silent without it.</summary>
+    private static ToolContext ReviewableContext(bool withSpawnAgent = true) =>
+        new(Session, "wd")
+        {
+            Tools = withSpawnAgent ? new ToolRegistry([new NamedTool(SpawnAgentTool.Name)]) : new ToolRegistry([]),
+        };
+
+    /// <summary>One external tool whose only contribution is its name in the caller's registry.</summary>
+    private sealed class NamedTool(string name) : ITool
+    {
+        public ToolDefinition Definition { get; } = new(name, "tool", "{}");
+
+        public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
+
+        public ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct) =>
+            ValueTask.FromResult(new ToolResult("ok"));
+    }
 
     [Fact]
-    public async Task The_review_reminder_follows_the_agent_step_review_switch()
+    public async Task The_review_reminder_follows_the_agent_step_review_switch_and_the_agent_s_tools()
     {
         var ct = TestContext.Current.CancellationToken;
         var (todos, step) = await StepAsync("nudge-switch", ct);
@@ -284,15 +305,20 @@ public sealed class TodoStepReviewFlowTests : IDisposable
         var ledger = new StepReviewLedger();
         var enabled = false;
         var committer = new ScriptedCommitter(todos, _ => new StepCommitResult(StepCommitOutcome.Committed, Sha1, "Committed."));
-        var tool = new TodoUpdateTool(todos, committer, ledger, stepReviews: () => enabled);
-        await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"in_progress"}""", ct);
+        var tool = new TodoUpdateTool(todos, committer, ledger, stepReviewsEnabled: () => enabled);
+        await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"in_progress"}""", ReviewableContext(), ct);
 
-        var off = await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"done"}""", ct);
+        var off = await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"done"}""", ReviewableContext(), ct);
         Assert.False(off.IsError, off.Content);
         Assert.Equal($"Updated: [x] Implement change — {step.Id}", off.Content);
 
+        // Switch on, but an agent whose spawn_agent is switched off must not be sent after a tool it does not hold.
         enabled = true;
-        var on = await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"done"}""", ct);
+        var noSpawn = await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"done"}""", ReviewableContext(withSpawnAgent: false), ct);
+        Assert.False(noSpawn.IsError, noSpawn.Content);
+        Assert.Equal($"Updated: [x] Implement change — {step.Id}", noSpawn.Content);
+
+        var on = await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"done"}""", ReviewableContext(), ct);
         Assert.False(on.IsError, on.Content);
         Assert.Equal($"Updated: [x] Implement change — {step.Id}\n{ReviewNudgeOf(step)}", on.Content);
     }
@@ -304,10 +330,10 @@ public sealed class TodoStepReviewFlowTests : IDisposable
         var (todos, step) = await StepAsync("nudge-no-change", ct);
         await using var _ = todos;
         var committer = new ScriptedCommitter(todos, _ => new StepCommitResult(StepCommitOutcome.NoChanges, null, "No changes."));
-        var tool = new TodoUpdateTool(todos, committer, new StepReviewLedger(), stepReviews: () => true);
-        await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"in_progress"}""", ct);
+        var tool = new TodoUpdateTool(todos, committer, new StepReviewLedger(), stepReviewsEnabled: () => true);
+        await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"in_progress"}""", ReviewableContext(), ct);
 
-        var done = await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"done"}""", ct);
+        var done = await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"done"}""", ReviewableContext(), ct);
 
         Assert.False(done.IsError, done.Content);
         Assert.Equal($"Updated: [x] Implement change — {step.Id}", done.Content);
@@ -322,13 +348,33 @@ public sealed class TodoStepReviewFlowTests : IDisposable
         var ledger = new StepReviewLedger();
         ledger.Record(Session, step.Id, ReviewVerdict.Approve, Sha1, [Sha1]);
         var committer = new ScriptedCommitter(todos, _ => new StepCommitResult(StepCommitOutcome.Committed, Sha1, "Committed."));
-        var tool = new TodoUpdateTool(todos, committer, ledger, stepReviews: () => true);
-        await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"in_progress"}""", ct);
+        var tool = new TodoUpdateTool(todos, committer, ledger, stepReviewsEnabled: () => true);
+        await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"in_progress"}""", ReviewableContext(), ct);
 
-        var done = await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"done"}""", ct);
+        var done = await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"done"}""", ReviewableContext(), ct);
 
         Assert.False(done.IsError, done.Content);
         Assert.Equal($"Updated: [x] Implement change — {step.Id}", done.Content);
+    }
+
+    [Fact]
+    public async Task A_terminal_auto_fix_history_is_not_nudged_into_another_review()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (todos, step) = await StepAsync("nudge-terminal", ct);
+        await using var _ = todos;
+        var ledger = new StepReviewLedger();
+        ledger.Record(Session, step.Id, ReviewVerdict.RequestChanges, Sha1, [Sha1]);
+        ledger.MarkTerminal(Session, step.Id);
+        var committer = new ScriptedCommitter(todos, _ => new StepCommitResult(StepCommitOutcome.Committed, Sha2, "Committed."));
+        var tool = new TodoUpdateTool(todos, committer, ledger, stepReviewsEnabled: () => true);
+        await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"in_progress"}""", ReviewableContext(), ct);
+
+        var done = await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"done"}""", ReviewableContext(), ct);
+
+        Assert.False(done.IsError, done.Content);
+        Assert.Equal($"Updated: [x] Implement change — {step.Id}", done.Content);
+        Assert.Equal(StepReviewLedger.TerminalRounds, ledger.Rounds(Session, step.Id));
     }
 
     [Fact]
@@ -340,10 +386,10 @@ public sealed class TodoStepReviewFlowTests : IDisposable
         var ledger = new StepReviewLedger();
         ledger.Record(Session, step.Id, ReviewVerdict.RequestChanges, Sha1, [Sha1]);
         var committer = new ScriptedCommitter(todos, _ => new StepCommitResult(StepCommitOutcome.Committed, Sha2, "Committed."));
-        var tool = new TodoUpdateTool(todos, committer, ledger, stepReviews: () => true);
-        await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"in_progress"}""", ct);
+        var tool = new TodoUpdateTool(todos, committer, ledger, stepReviewsEnabled: () => true);
+        await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"in_progress"}""", ReviewableContext(), ct);
 
-        var done = await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"done"}""", ct);
+        var done = await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"done"}""", ReviewableContext(), ct);
 
         Assert.False(done.IsError, done.Content);
         Assert.Equal($"Updated: [x] Implement change — {step.Id}", done.Content);

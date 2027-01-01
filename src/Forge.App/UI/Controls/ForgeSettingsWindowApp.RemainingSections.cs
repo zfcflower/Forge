@@ -608,9 +608,9 @@ internal sealed partial class ForgeSettingsWindowApp
         {
             RenderToggleRow(ui, p, Loc.Instance["idleArchive.enabled"], Loc.Instance["idleArchive.enabledHint"], _prefs.IdleArchiveEnabled, 1, ToggleIdleArchiveEnabledCommand);
             RenderGroupDivider(ui, p, 1);
-            RenderNumericRow(ui, p, Loc.Instance["idleArchive.days"], string.Empty, _prefs.IdleArchiveDays, 1, 365, 1, "idle_archive_days", disabled: !_prefs.IdleArchiveEnabled);
+            RenderNumericRow(ui, p, Loc.Instance["idleArchive.days"], Loc.Instance["idleArchive.daysHint"], _prefs.IdleArchiveDays, 1, 365, 1, "idle_archive_days", disabled: !_prefs.IdleArchiveEnabled);
             RenderGroupDivider(ui, p, 2);
-            RenderDropdownRow(ui, p, Loc.Instance["idleArchive.scope"], string.Empty, IdleArchiveScopeLabels.Value, IdleArchiveScopeIndex(_prefs.IdleArchiveScope), 41, SelectIdleArchiveScopeCommand, minWidth: 180f, disabled: !_prefs.IdleArchiveEnabled);
+            RenderDropdownRow(ui, p, Loc.Instance["idleArchive.scope"], Loc.Instance["idleArchive.scopeHint"], IdleArchiveScopeLabels.Value, IdleArchiveScopeIndex(_prefs.IdleArchiveScope), 41, SelectIdleArchiveScopeCommand, minWidth: 180f, disabled: !_prefs.IdleArchiveEnabled);
         }
     }
 
@@ -1455,12 +1455,15 @@ internal sealed partial class ForgeSettingsWindowApp
 
         if (!string.IsNullOrWhiteSpace(SettingsPath))
         {
+            // _mcpServers is only filled while the MCP section is open (and is cleared at startup under a host), so the
+            // environment page reads the files itself instead of reporting an empty list.
+            var mcp = _host is null ? null : LoadMcpListSnapshot(DataDir, WorkspaceDir);
             _environmentPaths.Add(new EnvPathView(
                 Loc.Instance["settings.path.mcp"],
                 string.Format(
                     Loc.Instance["diag.mcpDetail"],
-                    TextFormat.Number(_mcpServers.Count),
-                    TextFormat.Number(_mcpDiagnostics.Count))));
+                    TextFormat.Number(mcp?.Servers.Count ?? _mcpServers.Count),
+                    TextFormat.Number(mcp?.FileDiagnostics.Count ?? _mcpDiagnostics.Count))));
         }
 
         if (_editorPathAvailable)
@@ -1578,7 +1581,7 @@ internal sealed partial class ForgeSettingsWindowApp
         };
         _prerequisiteHttp = http;
         var installer = new DependencyInstaller(http, root);
-        var service = PrerequisiteService.Start(root, installer, http, UiUsesCjkGlyphs);
+        var service = PrerequisiteService.Start(root, installer, http, UiUsesCjkGlyphs, () => _prefs.GitGhPath);
         service.Changed += OnEnvironmentReportChanged;
         _prerequisiteService = service;
         _ownsPrerequisiteService = true;
@@ -2298,11 +2301,13 @@ internal sealed partial class ForgeSettingsWindowApp
 
     private async Task<bool> PersistAutomationConfigAsync()
     {
-        if (CanPersist && !string.IsNullOrWhiteSpace(DataDir) && _automationRuntime is not null)
+        if (CanPersist && !string.IsNullOrWhiteSpace(DataDir))
         {
             try
             {
-                await _automationRuntime.UpdateConfigAsync(_automationConfig, CancellationToken.None).ConfigureAwait(true);
+                // Through the one automation runtime: it persists the file and tells the running scheduler, so an edit
+                // cannot land in settings that the engine still ignores.
+                await EnsureAutomationRuntime().UpdateConfigAsync(_automationConfig, CancellationToken.None).ConfigureAwait(true);
                 _automationProblem = string.Empty;
                 return true;
             }
@@ -2469,7 +2474,7 @@ internal sealed partial class ForgeSettingsWindowApp
 
     private void SyncAutomationStateFromRuntime()
     {
-        if (_automationRuntime is not { IsStarted: true } runtime)
+        if (_automationRuntime is not { } runtime)
         {
             return;
         }
@@ -3329,11 +3334,11 @@ internal sealed partial class ForgeSettingsWindowApp
         _automationEditorWindowApp?.Invalidate();
         try
         {
-            if (CanPersist && !string.IsNullOrWhiteSpace(DataDir) && _automationRuntime is not null)
+            if (CanPersist && !string.IsNullOrWhiteSpace(DataDir))
             {
                 try
                 {
-                    await _automationRuntime.UpdateConfigAsync(nextConfig, CancellationToken.None).ConfigureAwait(true);
+                    await EnsureAutomationRuntime().UpdateConfigAsync(nextConfig, CancellationToken.None).ConfigureAwait(true);
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {

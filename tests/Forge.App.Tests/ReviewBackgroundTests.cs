@@ -744,16 +744,16 @@ public sealed class ReviewBackgroundTests : IDisposable
     }
 
     /// <summary>
-    /// ThinkRail's one-review-per-plan chain: a second step's review queues behind the reviewer already reading the same
-    /// plan, starts only once the first report finished, and the same step is refused while its pending mark is taken.
+    /// Reviews of two different steps read different content, so both start at once: the second call answers while the first
+    /// reviewer is still reading, and each verdict lands when its own report does.
     /// </summary>
     [Fact]
-    public async Task Reviews_of_two_different_steps_are_serialized_on_the_plan_chain()
+    public async Task Reviews_of_two_different_steps_start_and_run_side_by_side()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos-parallel"));
         var first = await AddReviewableStepAsync(todos, ct);
-        var second = await AddReviewableStepAsync(todos, ct);
+        var second = await AddReviewableStepAsync(todos, ct, "3333333333333333333333333333333333333333");
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var scheduler = Scheduler(reply);
         var ledger = new StepReviewLedger();
@@ -771,20 +771,17 @@ public sealed class ReviewBackgroundTests : IDisposable
         var tool = Tool(scheduler, new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger));
 
         var firstStarted = await Review(tool, first.Id, ct);
+        var secondStarted = await Review(tool, second.Id, ct);
+
+        // Both calls answered with a reviewer reading at once: the second was not parked behind the first.
         Assert.False(firstStarted.IsError, firstStarted.Content);
-        Assert.Contains("Review started", firstStarted.Content, StringComparison.Ordinal);
-
-        // Calling the tool starts synchronously up to the plan gate: its pending mark is reserved, but no second reviewer
-        // exists while the first one is still reading.
-        var secondTask = Review(tool, second.Id, ct);
-        Assert.False(secondTask.IsCompleted);
-        Assert.True(ledger.TryGetReviewPending(Session, second.Id, out _));
-        Assert.Single(scheduler.Instances);
-
-        reply.SetResult("```json\n{\"verdict\":\"approve\",\"summary\":\"Nothing to fix.\",\"findings\":[]}\n```");
-        var secondStarted = await secondTask.WaitAsync(TimeSpan.FromMinutes(1), ct);
         Assert.False(secondStarted.IsError, secondStarted.Content);
         Assert.Contains("is reading 1 file", secondStarted.Content, StringComparison.Ordinal);
+        Assert.Equal(2, scheduler.Instances.Count);
+        Assert.True(ledger.TryGetReviewPending(Session, first.Id, out _));
+        Assert.True(ledger.TryGetReviewPending(Session, second.Id, out _));
+
+        reply.SetResult("```json\n{\"verdict\":\"approve\",\"summary\":\"Nothing to fix.\",\"findings\":[]}\n```");
         await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
 
         Assert.Equal(2, reportCount);
@@ -794,85 +791,238 @@ public sealed class ReviewBackgroundTests : IDisposable
         Assert.Equal(ReviewVerdict.Approve, ledger.Find(Session, second.Id)?.Verdict);
     }
 
+    /// <summary>
+    /// A scope review has no pending mark of its own, so its content is what refuses a second one: the same range and paths
+    /// are one review however the task and the focus are worded, and <c>./src/A.cs</c> names the file <c>src/A.cs</c> does.
+    /// </summary>
     [Fact]
-    public async Task A_queued_review_yields_the_parent_slot_so_the_running_reviewer_can_finish_under_a_cap_of_one()
+    public async Task A_scope_review_of_the_same_content_is_refused_while_the_first_is_in_flight()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos-one-slot"));
-        var first = await AddReviewableStepAsync(todos, ct);
-        var second = await AddReviewableStepAsync(todos, ct);
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var scheduler = Scheduler(reply);
-        var pool = new AgentSlotPool(1);
-        var parentSlot = pool.TryAcquire();
-        Assert.NotNull(parentSlot);
-        var firstReviewerEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var runnerCalls = 0;
-        var waitingRunner = scheduler.Runner;
-        // Every reviewer needs the one run slot, exactly as AgentLoop acquires it for a child run.
-        scheduler.Runner = async (instance, message, sink, token) =>
-        {
-            if (Interlocked.Increment(ref runnerCalls) == 1)
-            {
-                firstReviewerEntered.TrySetResult();
-            }
+        var tool = Tool(scheduler, new ReviewRunner(scheduler, new ChangeSets()));
 
-            using var slot = await pool.AcquireAsync(token).ConfigureAwait(false);
-            return await waitingRunner(instance, message, sink, token).ConfigureAwait(false);
-        };
+        var firstStarted = await SpawnReviewer(
+            tool,
+            "{\"kind\":\"Reviewer\",\"task\":\"Review the uncommitted work\",\"review\":{\"uncommitted\":true,\"paths\":[\"src/A.cs\"]}}",
+            ct);
+        var second = await SpawnReviewer(
+            tool,
+            "{\"kind\":\"Reviewer\",\"task\":\"Another look\",\"review\":{\"uncommitted\":true,\"focus\":\"the badge\",\"paths\":[\"./src/A.cs\"]}}",
+            ct);
+
+        Assert.False(firstStarted.IsError, firstStarted.Content);
+        Assert.True(second.IsError, second.Content);
+        Assert.Contains("has a review in flight", second.Content, StringComparison.Ordinal);
+        Assert.Contains(Assert.Single(scheduler.Instances).Id, second.Content, StringComparison.Ordinal);
+        Assert.Single(scheduler.Instances);
+    }
+
+    /// <summary>
+    /// Different scope content runs side by side: a branch review and a commit review read two different change sets and
+    /// neither waits for the other.
+    /// </summary>
+    [Fact]
+    public async Task Reviews_of_two_different_scopes_start_and_run_side_by_side()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        var tool = Tool(scheduler, new ReviewRunner(scheduler, new ChangeSets()));
+
+        var branch = await SpawnReviewer(
+            tool,
+            "{\"kind\":\"Reviewer\",\"task\":\"Review the branch\",\"review\":{}}",
+            ct);
+        var commit = await SpawnReviewer(
+            tool,
+            "{\"kind\":\"Reviewer\",\"task\":\"Review one commit\",\"review\":{\"commit\":\"4444444444444444444444444444444444444444\"}}",
+            ct);
+
+        Assert.False(branch.IsError, branch.Content);
+        Assert.False(commit.IsError, commit.Content);
+        Assert.Equal(2, scheduler.Instances.Count);
+    }
+
+    /// <summary>
+    /// <c>review.steps</c> names the same step a <c>review.stepId</c> review answers, so the two are one review: the step
+    /// review is refused while the scope review reads that step, and the refused call leaves no pending mark behind.
+    /// </summary>
+    [Fact]
+    public async Task A_step_review_is_refused_while_a_scope_review_of_that_step_is_in_flight()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos-step-in-scope"));
+        var step = await AddReviewableStepAsync(todos, ct);
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
         var ledger = new StepReviewLedger();
         var tool = Tool(scheduler, new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger));
-        var reported = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var reportCount = 0;
-        scheduler.BackgroundReports = _ =>
-        {
-            if (Interlocked.Increment(ref reportCount) == 2)
-            {
-                reported.TrySetResult();
-            }
 
-            return ValueTask.CompletedTask;
-        };
-        var yields = 0;
-        var context = new ToolContext(Session, "wd")
-        {
-            AgentId = "main",
-            AgentName = "main",
-            YieldSlot = _ =>
-            {
-                Interlocked.Increment(ref yields);
-                return (IAsyncDisposable)parentSlot.Detach(ct);
-            },
-        };
-        using var scope = AgentScope.Enter(NoOpAgentEventSink.Instance, "main", parentSlot);
-
-        var firstStarted = await tool.InvokeAsync(
-            new ToolCall("r1", SpawnAgentTool.Name, "{\"kind\":\"Reviewer\",\"task\":\"Review\",\"review\":{\"stepId\":\"" + first.Id + "\"}}"),
-            context,
+        var scope = await SpawnReviewer(
+            tool,
+            "{\"kind\":\"Reviewer\",\"task\":\"Review what the step changed\",\"review\":{\"steps\":[\"" + step.Id + "\"]}}",
             ct);
-        Assert.False(firstStarted.IsError, firstStarted.Content);
-        await firstReviewerEntered.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
-        Assert.Equal(0, yields);
+        var stepReview = await Review(tool, step.Id, ct);
 
-        // The second review queues on the plan gate; while it waits, the parent's only slot is handed back so the
-        // first reviewer can finish and release the gate (the deadlock under MaxParallel=1 without the yield).
-        reply.SetResult("```json\n{\"verdict\":\"approve\",\"summary\":\"Nothing to fix.\",\"findings\":[]}\n```");
-        var secondTask = tool.InvokeAsync(
-            new ToolCall("r2", SpawnAgentTool.Name, "{\"kind\":\"Reviewer\",\"task\":\"Review\",\"review\":{\"stepId\":\"" + second.Id + "\"}}"),
-            context,
-            ct).AsTask();
-        var secondStarted = await secondTask.WaitAsync(TimeSpan.FromMinutes(1), ct);
-        Assert.False(secondStarted.IsError, secondStarted.Content);
-        Assert.Contains("is reading", secondStarted.Content, StringComparison.Ordinal);
-        Assert.True(yields >= 1);
+        Assert.False(scope.IsError, scope.Content);
+        Assert.True(stepReview.IsError, stepReview.Content);
+        Assert.Contains("has a review in flight", stepReview.Content, StringComparison.Ordinal);
+        Assert.Contains(Assert.Single(scheduler.Instances).Id, stepReview.Content, StringComparison.Ordinal);
+        Assert.False(ledger.TryGetReviewPending(Session, step.Id, out _));
+    }
 
-        parentSlot.Dispose();
-        await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
-        Assert.Equal(2, reportCount);
-        Assert.False(ledger.TryGetReviewPending(Session, first.Id, out _));
-        Assert.False(ledger.TryGetReviewPending(Session, second.Id, out _));
-        Assert.Equal(ReviewVerdict.Approve, ledger.Find(Session, first.Id)?.Verdict);
-        Assert.Equal(ReviewVerdict.Approve, ledger.Find(Session, second.Id)?.Verdict);
+    /// <summary>The other direction: a scope review naming a step waits for nothing either - it is refused while that step's own review reads it.</summary>
+    [Fact]
+    public async Task A_scope_review_naming_a_step_is_refused_while_that_step_is_being_reviewed()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos-step-reviewed"));
+        var step = await AddReviewableStepAsync(todos, ct);
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        var ledger = new StepReviewLedger();
+        var tool = Tool(scheduler, new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger));
+
+        var stepReview = await Review(tool, step.Id, ct);
+        var scope = await SpawnReviewer(
+            tool,
+            "{\"kind\":\"Reviewer\",\"task\":\"Review what the step changed\",\"review\":{\"steps\":[\"" + step.Id + "\"]}}",
+            ct);
+
+        Assert.False(stepReview.IsError, stepReview.Content);
+        Assert.True(scope.IsError, scope.Content);
+        Assert.Contains("has a review in flight", scope.Content, StringComparison.Ordinal);
+        Assert.Single(scheduler.Instances);
+    }
+
+    /// <summary>
+    /// A commit named by <c>review.commit</c> is the commit the owning step's review reads, so the second request is refused
+    /// rather than spending a reviewer on the same diff.
+    /// </summary>
+    [Fact]
+    public async Task A_commit_review_is_refused_while_the_step_that_owns_that_commit_is_being_reviewed()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos-commit-owner"));
+        var step = await AddReviewableStepAsync(todos, ct, "4444444444444444444444444444444444444444");
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        var ledger = new StepReviewLedger();
+        var tool = Tool(scheduler, new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger));
+
+        var stepReview = await Review(tool, step.Id, ct);
+        var commit = await SpawnReviewer(
+            tool,
+            "{\"kind\":\"Reviewer\",\"task\":\"Review that commit\",\"review\":{\"commit\":\"4444444444444444444444444444444444444444\"}}",
+            ct);
+
+        Assert.False(stepReview.IsError, stepReview.Content);
+        Assert.True(commit.IsError, commit.Content);
+        Assert.Contains("has a review in flight", commit.Content, StringComparison.Ordinal);
+        Assert.Single(scheduler.Instances);
+    }
+
+    /// <summary>
+    /// The paths a review is narrowed to are part of its content: one commit narrowed to two different paths is two reviews
+    /// and both run, while the same commit narrowed to the same paths again is refused.
+    /// </summary>
+    [Fact]
+    public async Task A_commit_review_narrowed_to_another_path_runs_side_by_side()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        var tool = Tool(scheduler, new ReviewRunner(scheduler, new ChangeSets()));
+        const string commit = "4444444444444444444444444444444444444444";
+
+        var left = await SpawnReviewer(
+            tool,
+            "{\"kind\":\"Reviewer\",\"task\":\"Review the left path\",\"review\":{\"commit\":\"" + commit + "\",\"paths\":[\"src/A.cs\"]}}",
+            ct);
+        var right = await SpawnReviewer(
+            tool,
+            "{\"kind\":\"Reviewer\",\"task\":\"Review the right path\",\"review\":{\"commit\":\"" + commit + "\",\"paths\":[\"src/B.cs\"]}}",
+            ct);
+        var again = await SpawnReviewer(
+            tool,
+            "{\"kind\":\"Reviewer\",\"task\":\"Review the left path again\",\"review\":{\"commit\":\"" + commit + "\",\"paths\":[\"src/A.cs\"]}}",
+            ct);
+
+        Assert.False(left.IsError, left.Content);
+        Assert.False(right.IsError, right.Content);
+        Assert.Equal(2, scheduler.Instances.Count);
+        Assert.True(again.IsError, again.Content);
+        Assert.Contains("has a review in flight", again.Content, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// One worktree has as many spellings as the shell and the settings wrote it in. On Windows two spellings of one
+    /// directory are one tree (the fold is Windows-only, so this case exists there and nowhere else), so the second review
+    /// of the same content is refused instead of spending a second reviewer on it.
+    /// </summary>
+    [Fact]
+    public async Task The_same_worktree_spelled_in_another_case_is_the_same_content()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var ct = TestContext.Current.CancellationToken;
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        var tool = Tool(scheduler, new ReviewRunner(scheduler, new ChangeSets()));
+
+        var first = await SpawnReviewer(
+            tool,
+            "{\"kind\":\"Reviewer\",\"task\":\"Review the branch\",\"review\":{}}",
+            ct,
+            "D:\\FORGE\\forge");
+        var second = await SpawnReviewer(
+            tool,
+            "{\"kind\":\"Reviewer\",\"task\":\"Review the branch again\",\"review\":{}}",
+            ct,
+            "d:\\forge\\forge");
+
+        Assert.False(first.IsError, first.Content);
+        Assert.True(second.IsError, second.Content);
+        Assert.Contains("has a review in flight", second.Content, StringComparison.Ordinal);
+        Assert.Single(scheduler.Instances);
+    }
+
+    /// <summary>
+    /// A step with no commit of its own is narrowed to the paths it recorded, and both spellings of its review - the step
+    /// review and a scope review naming that step - derive that narrowing the same way, so the second one is refused.
+    /// </summary>
+    [Fact]
+    public async Task A_scope_review_of_a_step_without_its_own_commit_is_the_same_review_as_the_step_review()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos-commitless-step"));
+        var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
+        step = (await todos.SetStepArtifactsAsync(
+            step.Id,
+            [new TodoArtifact(TodoArtifactKind.Change, "src/a.cs")],
+            null,
+            null,
+            ct))!;
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        var ledger = new StepReviewLedger();
+        var tool = Tool(scheduler, new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger));
+
+        var scope = await SpawnReviewer(
+            tool,
+            "{\"kind\":\"Reviewer\",\"task\":\"Review what the step changed\",\"review\":{\"steps\":[\"" + step.Id + "\"]}}",
+            ct);
+        var stepReview = await Review(tool, step.Id, ct);
+
+        Assert.False(scope.IsError, scope.Content);
+        Assert.True(stepReview.IsError, stepReview.Content);
+        Assert.Contains("has a review in flight", stepReview.Content, StringComparison.Ordinal);
+        Assert.Single(scheduler.Instances);
     }
 
     [Fact]
@@ -938,27 +1088,37 @@ public sealed class ReviewBackgroundTests : IDisposable
         Assert.Equal([laterSha], ledger.UnreviewedShas(Session, updated!));
     }
 
-    private static async Task<TodoItem> AddReviewableStepAsync(SqliteTodoStore todos, CancellationToken ct)
+    private static async Task<TodoItem> AddReviewableStepAsync(
+        SqliteTodoStore todos,
+        CancellationToken ct,
+        string commit = "1111111111111111111111111111111111111111")
     {
         var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
-        return (await todos.SetCommitResultAsync(step.Id, "1111111111111111111111111111111111111111", null, ct))!;
+        return (await todos.SetCommitResultAsync(step.Id, commit, null, ct))!;
     }
 
     private static SpawnAgentTool Tool(SubAgentScheduler scheduler, ReviewRunner runner) =>
         new(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: runner, stepReviews: true);
 
-    private static async Task<ToolResult> Review(SpawnAgentTool tool, string stepId, CancellationToken ct)
+    private static Task<ToolResult> Review(SpawnAgentTool tool, string stepId, CancellationToken ct) =>
+        SpawnReviewer(
+            tool,
+            "{\"kind\":\"Reviewer\",\"task\":\"Finish the badge fix\",\"review\":{\"stepId\":\"" + stepId + "\"}}",
+            ct);
+
+    private static async Task<ToolResult> SpawnReviewer(
+        SpawnAgentTool tool,
+        string argumentsJson,
+        CancellationToken ct,
+        string workingDirectory = "wd")
     {
         // One permit for the parent turn and one for the background reviewer: the parent keeps its own while the child runs.
         var pool = new AgentSlotPool(2);
         using var permit = pool.TryAcquire();
         Assert.NotNull(permit);
         using var scope = AgentScope.Enter(NoOpAgentEventSink.Instance, "main", permit!);
-        var context = new ToolContext(Session, "wd") { AgentId = "main", AgentName = "main" };
-        return await tool.InvokeAsync(
-            new ToolCall("review", SpawnAgentTool.Name, "{\"kind\":\"Reviewer\",\"task\":\"Finish the badge fix\",\"review\":{\"stepId\":\"" + stepId + "\"}}"),
-            context,
-            ct);
+        var context = new ToolContext(Session, workingDirectory) { AgentId = "main", AgentName = "main" };
+        return await tool.InvokeAsync(new ToolCall("review", SpawnAgentTool.Name, argumentsJson), context, ct);
     }
 
     private static SubAgentScheduler Scheduler(TaskCompletionSource<string> reply)

@@ -359,7 +359,8 @@ internal sealed class ForgeAppRuntime : IDisposable
                 _paths.UserDataDirectory,
                 installer,
                 http,
-                () => UiUsesCjkGlyphs(CurrentPreferences.Language));
+                () => UiUsesCjkGlyphs(CurrentPreferences.Language),
+                () => CurrentPreferences.GitGhPath);
             _prerequisiteService = service;
             return service;
         }
@@ -444,6 +445,7 @@ internal sealed class ForgeAppRuntime : IDisposable
                 DefaultWorkingDirectory = workspace,
                 RequestTimeout = TimeSpan.FromSeconds(preferences.McpRequestTimeoutSeconds),
                 InitialReconnectDelay = TimeSpan.FromSeconds(preferences.McpReconnectInitialDelaySeconds),
+                StderrCapacityChars = McpServerManagerOptions.StderrCapacityForLines(preferences.McpStderrTailLines),
                 Roots = McpRootsFor(workspace),
             };
         });

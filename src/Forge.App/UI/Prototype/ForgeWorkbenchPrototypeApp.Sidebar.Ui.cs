@@ -748,9 +748,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 {
                     using (ui.Row().Width(22f).FillHeight().MinHeight(0f).KeepSize().ItemsCenter().Justify(Justify.Center))
                     {
-                        ui.Spinner()
-                            .Size(12f)
-                            .TextColor(p.BrandAction);
+                        ui.ForgeSpinner(12f, p.BrandAction);
                     }
                 }
 
@@ -847,7 +845,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                         else if (ShowsSidebarAgentSpinner(node))
                         {
                             // The parent session row's running indicator: a spinner only for a child that is running now.
-                            ui.Spinner().Size(12f).TextColor(p.BrandAction);
+                            ui.ForgeSpinner(12f, p.BrandAction);
                         }
                         else
                         {

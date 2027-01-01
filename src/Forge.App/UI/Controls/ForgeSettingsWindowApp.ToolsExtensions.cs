@@ -1317,6 +1317,7 @@ internal sealed partial class ForgeSettingsWindowApp
             DefaultWorkingDirectory = workspace,
             RequestTimeout = TimeSpan.FromSeconds(_prefs.McpRequestTimeoutSeconds),
             InitialReconnectDelay = TimeSpan.FromSeconds(_prefs.McpReconnectInitialDelaySeconds),
+            StderrCapacityChars = McpServerManagerOptions.StderrCapacityForLines(_prefs.McpStderrTailLines),
             Roots = ForgeAppRuntime.McpRootsFor(workspace),
         });
         AttachMcpManager(manager, owned: true);
@@ -2295,8 +2296,9 @@ internal sealed partial class ForgeSettingsWindowApp
         return list;
     }
 
-    private double? ParseMcpEditorTimeout()
+    private double? ParseMcpEditorTimeout(out bool invalid)
     {
+        invalid = false;
         var text = _mcpTimeoutEditor.Text.ToString().Trim();
         if (text.Length == 0)
         {
@@ -2306,6 +2308,7 @@ internal sealed partial class ForgeSettingsWindowApp
         if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
             || !double.IsFinite(value))
         {
+            invalid = true;
             return null;
         }
 
@@ -2314,7 +2317,7 @@ internal sealed partial class ForgeSettingsWindowApp
 
     private McpServerEntry BuildMcpEditorEntry()
     {
-        var timeout = ParseMcpEditorTimeout();
+        var timeout = ParseMcpEditorTimeout(out _);
         var args = SplitMcpTextLines(_mcpArgsEditor.Text.ToString());
         var readOnly = SplitMcpTextLines(_mcpReadOnlyToolsEditor.Text.ToString());
         var env = new List<KeyValuePair<string, string>>();
@@ -2362,6 +2365,13 @@ internal sealed partial class ForgeSettingsWindowApp
         foreach (var issue in entry.Validate())
         {
             _mcpEditorIssues.Add(ForgeSettingsStore.FormatMcpIssue(issue));
+        }
+
+        ParseMcpEditorTimeout(out var timeoutInvalid);
+        if (timeoutInvalid)
+        {
+            // A typo in timeoutSeconds used to read as "no timeout" and silently dropped the stored value.
+            _mcpEditorIssues.Add(Loc.Instance["settings.mcp.editor.timeoutInvalid"]);
         }
 
         _mcpEditorShadowWarning = string.Empty;
@@ -2671,7 +2681,7 @@ internal sealed partial class ForgeSettingsWindowApp
             return;
         }
 
-        var timeout = ParseMcpEditorTimeout();
+        var timeout = ParseMcpEditorTimeout(out _);
         var item = new ForgeMcpServerItem(
             Name: _mcpNameEditor.Text.ToString().Trim(),
             IsProject: _mcpEditorIsProject,
@@ -3466,6 +3476,8 @@ internal sealed partial class ForgeSettingsWindowApp
 
             RenderGroupDivider(ui, p, 3);
             RenderNumericRow(ui, p, Loc.Instance["tools.shell.timeout"], Loc.Instance["tools.shell.timeoutHint"], _prefs.ToolsBashTimeoutSeconds, 1, 600, 1, "tools_bash_to");
+            RenderGroupDivider(ui, p, 4);
+            RenderNumericRow(ui, p, Loc.Instance["tools.limits.spill"], Loc.Instance["tools.limits.spillHint"], _prefs.ChatArtifactSpillBytes, 4000, 256000, 1024, "tools_spill");
         }
 
         using (BeginGroupCard(ui, p, Loc.Instance["codeMode.settings.heading"], "card_tools_rc"))

@@ -11,29 +11,28 @@ namespace Forge.Core.Providers;
 /// output. Every attempt also spends the provider's local budget first (<see cref="ProviderRateLimiter"/>), which is the one
 /// place in the request path where the budget can be charged exactly once per attempt — a retry is another request.
 /// <para>
-/// The ladder depends on why the attempt failed, because the two cases have nothing in common: a dropped connection comes
-/// back in milliseconds, while an endpoint that answers 429 "overloaded" is shedding load for tens of seconds and a
-/// half-second of backoff only burns the attempts. So a transport or server-side failure keeps a short ladder (three
-/// attempts), and a 429 walks <see cref="OverloadDelays"/> (five attempts, about half a minute), with one cap on the total
-/// wait a request may spend between attempts (<see cref="MaxRetryBudget"/>) so the retry path is never frozen longer than
-/// that. Every wait is announced as a <see cref="RetryWait"/> before it is slept; the caller gives up loudly instead of
-/// sleeping past the cap. (A wait on our own budget is a different delay with its own, longer ceiling —
-/// <c>_maxRetryAfter</c>: a refilling bucket is not the endpoint refusing us.)
+/// Every retryable failure walks the same ladder (<see cref="LadderDelays"/>): five attempts, about half a minute of
+/// waiting. One ladder, not one per cause, because what the endpoint is doing looks the same from here — shedding load
+/// behind a 429, answering 5xx while a worker restarts, or dropping the connection before answering — and a short
+/// backoff only burns the attempts it was given. One cap bounds the total wait a request may spend between attempts
+/// (<see cref="MaxRetryBudget"/>) so the retry path is never frozen longer than that. Every wait is announced as a
+/// <see cref="RetryWait"/> before it is slept; the caller gives up loudly instead of sleeping past the cap. (A wait on
+/// our own budget is a different delay with its own, longer ceiling — <c>_maxRetryAfter</c>: a refilling bucket is not
+/// the endpoint refusing us.)
 /// </para>
 /// </summary>
 public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvider
 {
-    private static readonly TimeSpan DefaultBaseDelay = TimeSpan.FromMilliseconds(500);
-    private static readonly TimeSpan DefaultMaxDelay = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan DefaultMaxRetryAfter = TimeSpan.FromMinutes(5);
 
     /// <summary>
-    /// The wait before each further attempt after a 429, in order: 1s, 3s, 8s, 20s. Chosen against what the endpoint actually
-    /// does — a gateway shedding load recovers in seconds to tens of seconds, so the ladder has to outlast the first few
-    /// seconds instead of spending every attempt inside them, and its last step still has to fit under
-    /// <see cref="MaxRetryBudget"/> together with the ones before it.
+    /// The wait before each further attempt, in order: 1s, 3s, 8s, 20s. Chosen against what the endpoint actually does —
+    /// a gateway shedding load recovers in seconds to tens of seconds, and one that dropped an HTTP/2 connection is
+    /// often the same gateway a few seconds later — so the ladder has to outlast the first few seconds instead of
+    /// spending every attempt inside them, and its last step still has to fit under <see cref="MaxRetryBudget"/>
+    /// together with the ones before it.
     /// </summary>
-    private static readonly TimeSpan[] OverloadDelays =
+    private static readonly TimeSpan[] LadderDelays =
     [
         TimeSpan.FromSeconds(1),
         TimeSpan.FromSeconds(3),
@@ -56,9 +55,6 @@ public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvi
     private static readonly TimeSpan MinReportedBudgetWait = TimeSpan.FromSeconds(3);
 
     private readonly IChatProvider _inner;
-    private readonly int _maxAttempts;
-    private readonly TimeSpan _baseDelay;
-    private readonly TimeSpan _maxDelay;
     private readonly TimeSpan _maxRetryAfter;
     private readonly Func<TimeSpan, CancellationToken, ValueTask> _delay;
     private readonly Func<TimeSpan, TimeSpan> _jitter;
@@ -79,9 +75,6 @@ public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvi
     public RetryingChatProvider(
         IChatProvider inner,
         ProviderRateLimiter? rateLimiter,
-        int maxAttempts = 3,
-        TimeSpan? baseDelay = null,
-        TimeSpan? maxDelay = null,
         Func<TimeSpan, CancellationToken, ValueTask>? delayAsync = null,
         Func<TimeSpan, TimeSpan>? jitter = null,
         TimeSpan? maxRetryAfter = null,
@@ -89,12 +82,8 @@ public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvi
         ITokenCounter? tokenCounter = null)
     {
         ArgumentNullException.ThrowIfNull(inner);
-        ArgumentOutOfRangeException.ThrowIfLessThan(maxAttempts, 1);
 
         _inner = inner;
-        _maxAttempts = maxAttempts;
-        _baseDelay = baseDelay ?? DefaultBaseDelay;
-        _maxDelay = maxDelay ?? DefaultMaxDelay;
         _maxRetryAfter = maxRetryAfter ?? DefaultMaxRetryAfter;
         _time = timeProvider ?? TimeProvider.System;
         _rateLimiter = rateLimiter;
@@ -104,8 +93,6 @@ public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvi
     }
 
     public string Id => _inner.Id;
-
-    public int MaxAttempts => _maxAttempts;
 
     public bool SupportsNativeCompaction(bool trigger) =>
         _inner is INativeCompactionProvider provider && provider.SupportsNativeCompaction(trigger);
@@ -182,7 +169,7 @@ public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvi
                     _rateLimiter?.Observe(_inner.Id, reading, _time.GetUtcNow());
                 }
 
-                var attempts = request.CallerHandlesRetries ? 1 : Attempts(failure);
+                var attempts = request.CallerHandlesRetries ? 1 : Attempts();
                 if (attempt >= attempts || !IsRetryable(failure, ct) || IsQuota(failure))
                 {
                     throw Rethrow(GiveUp(failure));
@@ -342,13 +329,13 @@ public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvi
                 _rateLimiter?.Observe(_inner.Id, reading, _time.GetUtcNow());
             }
 
-            var attempts = request.CallerHandlesRetries ? 1 : Attempts(failure);
+            var attempts = request.CallerHandlesRetries ? 1 : Attempts();
 
-            // The header phase is the one wait that answers nothing: no status, no stream, only silence. It is therefore the one
-            // failure this layer does not pay for twice. The provider's idle window is the whole request's allowance for silence,
-            // not each attempt's, so an endpoint that thinks past it costs that window once and the turn says so at once - instead
-            // of three attempts buying three windows and ending with a turn that learnt nothing. Every other failure answered
-            // something - a refused status, a dropped stream - and keeps its normal ladder.
+            // Silence is the one outcome that answers nothing - no status, no stream, not a byte - so it is the one failure
+            // this layer does not pay for twice: the provider's idle window is the whole request's allowance for it, not
+            // each attempt's, and an endpoint that thinks past it costs that window once and the turn says so at once
+            // instead of every attempt buying its own window and ending with a turn that learnt nothing. Every other
+            // failure answered something - a refused status, a dropped stream - and keeps its normal ladder.
             if (failure is null
                 || yielded
                 || attempt >= attempts
@@ -393,15 +380,8 @@ public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvi
         _ => false,
     };
 
-    /// <summary>
-    /// How many attempts this failure is worth: a 429 walks the whole overload ladder, everything else keeps the short one
-    /// the caller configured.
-    /// </summary>
-    private int Attempts(Exception? failure) =>
-        failure is not null && IsOverload(ReasonOf(failure)) ? OverloadDelays.Length + 1 : _maxAttempts;
-
-    /// <summary>Server-side load shedding and per-minute limits share the long ladder; both are the same problem to us.</summary>
-    private static bool IsOverload(RetryReason reason) => reason is RetryReason.Overloaded or RetryReason.RateLimited;
+    /// <summary>How many attempts one request gets: the ladder's waits plus the first try.</summary>
+    private static int Attempts() => LadderDelays.Length + 1;
 
     /// <summary>
     /// Reads a failure into the four words the caller shows. The 429 split is the provider's own wording (`ProviderQuota`
@@ -485,8 +465,8 @@ public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvi
     /// <para>
     /// The server's own <c>Retry-After</c> wins over any ladder — it is the only number that is not a guess — but it is also
     /// subject to the budget: asking for two minutes is not jitter, so the request gives up instead of going quiet for that
-    /// long. Without one, a 429 walks <see cref="OverloadDelays"/> and everything else doubles from the base delay, both
-    /// jittered so two sessions refused in the same instant do not come back in the same instant.
+    /// long. Without one, the attempt waits the next step of <see cref="LadderDelays"/>, jittered so two sessions refused
+    /// in the same instant do not come back in the same instant.
     /// </para>
     /// </summary>
     private bool TryDelay(int attempt, Exception failure, TimeSpan slept, out TimeSpan delay)
@@ -499,25 +479,9 @@ public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvi
             return delay <= MaxRetryBudget - slept;
         }
 
-        var reason = ReasonOf(failure);
-        var ceiling = IsOverload(reason)
-            ? OverloadDelays[Math.Min(attempt - 1, OverloadDelays.Length - 1)]
-            : Exponential(attempt);
+        var ceiling = LadderDelays[Math.Min(attempt - 1, LadderDelays.Length - 1)];
         delay = _jitter(ceiling);
         return delay <= MaxRetryBudget - slept;
-    }
-
-    private TimeSpan Exponential(int attempt)
-    {
-        var baseMilliseconds = _baseDelay.TotalMilliseconds;
-        var maxMilliseconds = _maxDelay.TotalMilliseconds;
-        var milliseconds = baseMilliseconds * Math.Pow(2, attempt - 1);
-        if (double.IsNaN(milliseconds) || milliseconds > maxMilliseconds)
-        {
-            milliseconds = maxMilliseconds;
-        }
-
-        return milliseconds < 0 ? TimeSpan.Zero : TimeSpan.FromMilliseconds(milliseconds);
     }
 
     /// <summary>
@@ -535,13 +499,15 @@ public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvi
     /// <summary>
     /// The one line a request that finally failed leaves behind. Retries announce themselves through <see cref="RetryWait"/>,
     /// so this is the only provider-side record of why a turn stopped; the session column comes from <see cref="ForgeLog.Scope"/>.
+    /// The failure itself rides along: the message a turn shows is a sentence, and what the transport actually said (host,
+    /// port, socket error) lives further down the inner chain, where only the log can still reach it.
     /// A cancellation is the caller's own stop rather than a provider failure, so it is not logged.
     /// </summary>
     private static Exception GiveUp(Exception failure)
     {
         if (failure is not OperationCanceledException)
         {
-            ForgeLog.Warn("provider", failure.Message);
+            ForgeLog.Warn("provider", failure.Message, failure);
         }
 
         return failure;

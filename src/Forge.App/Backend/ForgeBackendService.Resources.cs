@@ -136,8 +136,7 @@ internal sealed partial class ForgeBackendService
                 : [];
             if (root is not null)
             {
-                chatRendering = ForgeChatRenderingPrompt.Build(
-                    ForgeSettingsStore.LoadPreferencesSnapshot(_paths.SettingsPath).ChatMermaidDiagramTypes);
+                chatRendering = ForgeChatRenderingPrompt.Build();
                 (roleText, roleLabel) = BuildResourceRolePrompt(root, surface, snapshotSkills, chatRendering);
             }
 

@@ -64,7 +64,7 @@ public sealed class ModelsThinkingStepsTests
         var asked = new List<bool>();
         var tool = new ForgeModelsTool(
             () => configured,
-            () => [],
+            () => new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase),
             (model, providerId, providerLabel, isAcp) =>
             {
                 asked.Add(isAcp);
@@ -135,7 +135,6 @@ public sealed class ModelsThinkingStepsTests
         ApiKey: null,
         ApiKeyEnv: null,
         DefaultThinking: ThinkingEffort.Off,
-        ContextWindowTokens: 0,
         IsConfigured: true,
         Acp: isAcp
             ? new ForgeAcpRuntimeConfig("acp-agent", [], new Dictionary<string, string?>(), null, null, null)

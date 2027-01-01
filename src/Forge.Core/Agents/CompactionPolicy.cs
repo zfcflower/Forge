@@ -123,10 +123,12 @@ public sealed partial record CompactionPolicy
 
     public CompactionBuffer? Buffer { get; init; }
 
-    /// <summary>The model's input window in tokens; null or non-positive when unknown.</summary>
+    /// <summary>
+    /// The model's budgeted window in tokens — its input limit and context window, whichever is smaller; null when
+    /// unknown. This one delegate bounds both the prompt budget (<see cref="Ceiling(ModelSettings)"/>) and the reply
+    /// allowance a summary request is fitted into.
+    /// </summary>
     public Func<ModelSettings, int?>? ContextWindow { get; init; }
-
-    public Func<ModelSettings, int?>? ContextLimit { get; init; }
 
     /// <summary>The model's catalogue output limit in tokens; null uses the 32k fallback.</summary>
     public Func<ModelSettings, int?>? OutputLimit { get; init; }
@@ -169,21 +171,6 @@ public sealed partial record CompactionPolicy
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             ForgeLog.Warn("compaction", $"context window resolver failed: {exception.Message}");
-            return null;
-        }
-    }
-
-    public int? ContextLimitFor(ModelSettings model)
-    {
-        ArgumentNullException.ThrowIfNull(model);
-        try
-        {
-            var window = ContextLimit is null ? InputWindow(model) : ContextLimit.Invoke(model);
-            return window is > 0 ? window : null;
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            ForgeLog.Warn("compaction", $"context limit resolver failed: {exception.Message}");
             return null;
         }
     }

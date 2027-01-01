@@ -146,21 +146,23 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         base.ScrollToRow(id, row, center);
     }
 
-    private new void ScrollTo(ElementId id, float x, float y)
+    // As UiApp.ScrollTo, with its vertical, horizontal order and its optional horizontal amount, so a scroll of a
+    // floating surface is forwarded whoever asks for it.
+    private new void ScrollTo(ElementId id, float y, float x = float.NaN)
     {
         if (_activeFloatingBottomTabUiApp is { } tabApp)
         {
-            tabApp.ScrollTo(id, x, y);
+            tabApp.ScrollTo(id, y, x);
             return;
         }
 
         if (_activeFloatingUiApp is { } app)
         {
-            app.ScrollTo(id, x, y);
+            app.ScrollTo(id, y, x);
             return;
         }
 
-        base.ScrollTo(id, x, y);
+        base.ScrollTo(id, y, x);
     }
 
     private new System.Numerics.Vector2 ScrollOffsetOf(ElementId id)

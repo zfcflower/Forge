@@ -64,7 +64,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             null,
             null,
             ThinkingEffort.Off,
-            200_000,
             true);
 
         // Regression: a session parked behind another tab keeps its own view, so a chatty background job behind another tab
@@ -269,6 +268,97 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             HandleLiveAgentEvent(new AgentThinkingDelta("root", "stray"), null);
             Check(_liveTurn is null && _transcriptItems.Count == 0,
                 $"Expected no live turn to be attached when the session has no running turn [rows={_transcriptItems.Count}]");
+
+            _activeLiveSession = savedActiveSession;
+            _liveTurn = savedTurn;
+            _isRunning = savedRunning;
+            _runningLiveSessionId = savedRunningId;
+            _liveTurnNumber = savedTurnNumber;
+        }
+
+        // Regression: a round opened by a synthetic notice (a resume after a restart, a receipt) is replayed as a standalone
+        // notice row without a round of its own, with the round opened by the output after it - while the backend's turn
+        // number counts checkpoints. The attach used to label its header with that checkpoint number when the notice row
+        // carried no round, colliding with the finished round before it and leaving two headers with one round number.
+        {
+            var savedActiveSession = _activeLiveSession;
+            var savedTurn = _liveTurn;
+            var savedRunning = _isRunning;
+            var savedRunningId = _runningLiveSessionId;
+            var savedTurnNumber = _liveTurnNumber;
+            var session = new SessionInfo("verify-bar-notice-round", TranscriptWorkspaceRoot, "NoticeRound", DateTimeOffset.UtcNow);
+
+            _transcriptItems.Clear();
+            _transcriptRows.Reset(0);
+            var firstRoundMeta = new ForgeTranscriptItem
+            {
+                Id = "meta_1",
+                Kind = ForgeTranscriptRowKind.TurnMeta,
+                Round = 1,
+                Seq = 10,
+                TurnStatus = ForgeTurnStatus.Completed,
+                TurnStatusBadge = ForgeTranscriptLocalization.TurnBadge(ForgeTurnStatus.Completed),
+                TurnHeaderMeta = "第 1 轮 · 10:00:00",
+            };
+            firstRoundMeta.SetRefresh(
+                ForgeTranscriptRefreshKind.TurnMeta,
+                new ForgeTurnMetaRefresh(false, 1, null, "10:00:00", 3, 1, 2, 0.3));
+            var notice = new ForgeTranscriptItem
+            {
+                Id = "msg_30_notice",
+                Kind = ForgeTranscriptRowKind.SyntheticNotice,
+                Seq = 30,
+                Round = 0,
+                Text = "The previous run was interrupted because the application closed or crashed.",
+            };
+            var secondRoundMeta = new ForgeTranscriptItem
+            {
+                Id = "meta_2",
+                Kind = ForgeTranscriptRowKind.TurnMeta,
+                Round = 2,
+                Seq = 31,
+                TurnStatus = ForgeTurnStatus.Completed,
+                TurnStatusBadge = ForgeTranscriptLocalization.TurnBadge(ForgeTurnStatus.Completed),
+                TurnHeaderMeta = "第 2 轮 · 10:00:09",
+            };
+            secondRoundMeta.SetRefresh(
+                ForgeTranscriptRefreshKind.TurnMeta,
+                new ForgeTurnMetaRefresh(false, 2, null, "10:00:09", 1, 1, 1, 1.0));
+            var secondRoundStage = new ForgeTranscriptItem
+            {
+                Id = "stage_2_1",
+                Kind = ForgeTranscriptRowKind.TurnProcess,
+                Seq = 31,
+                Round = 0,
+                TurnStatus = ForgeTurnStatus.Completed,
+            };
+            _transcriptItems.Add(firstRoundMeta);
+            _transcriptItems.Add(notice);
+            _transcriptItems.Add(secondRoundMeta);
+            _transcriptItems.Add(secondRoundStage);
+            _transcriptRows.Reset(4);
+
+            ClearLiveSessionTranscriptState();
+            _liveTurn = null;
+            _liveTurnNumber = 2;
+            _activeLiveSession = session;
+            _isRunning = false;
+            _runningLiveSessionId = null;
+            var noticeTurn = _backend?.BeginActiveTurnForTest(session.Id, userSeq: 30);
+            var noticeStartedAt = DateTimeOffset.UtcNow.AddSeconds(-3);
+            // The checkpoint counter is one behind the transcript's rounds here: the crashed turn took a checkpoint without
+            // the transcript ever giving it a round of its own.
+            _backend?.AttachLiveTurnForTest(session.Id, turnNumber: 1, noticeStartedAt, new ForgeTurnStepTracker(noticeStartedAt));
+
+            AttachBackendLiveState(session);
+            var noticeHeaders = _transcriptItems.Count(static row => row.Kind == ForgeTranscriptRowKind.TurnMeta);
+            Check(_liveTurn is { TurnNumber: 2 } && ReferenceEquals(_liveTurn?.MetaRow, secondRoundMeta),
+                $"Expected the attached turn to take over the round the replay opened for it, not the backend's checkpoint number [turn={_liveTurn?.TurnNumber}; adopted={ReferenceEquals(_liveTurn?.MetaRow, secondRoundMeta)}]");
+            Check(noticeHeaders == 2 && secondRoundMeta.TurnStatus == ForgeTurnStatus.Running &&
+                  firstRoundMeta.TurnStatus == ForgeTurnStatus.Completed,
+                $"Expected one header per round with the finished round left alone [headers={noticeHeaders}; running={secondRoundMeta.TurnStatus}; first={firstRoundMeta.TurnStatus}]");
+
+            noticeTurn?.Dispose();
 
             _activeLiveSession = savedActiveSession;
             _liveTurn = savedTurn;

@@ -82,7 +82,7 @@
     <value>Idle days</value>
   </data>
   <data name="idleArchive.daysHint" feature="agentSettings" xml:space="preserve">
-    <value>A session is archived once its last activity is older than this; open sessions, sub-sessions and the branches a weekly automation reuses are never archived.</value>
+    <value>A session is archived once its last activity is older than this; open sessions, sub-sessions and the branches a weekly automation reuses are never archived. Archiving runs inside the built-in "Housekeeping" automation, so nothing is archived while it is paused or disabled.</value>
   </data>
   <data name="idleArchive.scope" feature="agentSettings" xml:space="preserve">
     <value>Scope</value>
@@ -1070,21 +1070,6 @@
   <data name="chat.settings.sendToolImages" feature="chat" xml:space="preserve">
     <value>Send tool images to the model</value>
   </data>
-  <data name="chat.settings.mermaidTypes" feature="chat" xml:space="preserve">
-    <value>Mermaid diagram types</value>
-  </data>
-  <data name="chat.settings.mermaidTypesHint" feature="chat" xml:space="preserve">
-    <value>Types left unchecked stay ordinary code blocks; a change applies to the next render.</value>
-  </data>
-  <data name="chat.settings.mermaidTypesEmpty" feature="chat" xml:space="preserve">
-    <value>No type chosen: a mermaid block stays an ordinary code block.</value>
-  </data>
-  <data name="chat.settings.mermaidTypesSearch" feature="chat" xml:space="preserve">
-    <value>Filter types</value>
-  </data>
-  <data name="chat.settings.mermaidTypesPicker" feature="chat" xml:space="preserve">
-    <value>Click a row to turn a type on or off; a type left off stays an ordinary code block.</value>
-  </data>
   <data name="chat.settings.hint" feature="chat" xml:space="preserve">
     <value>The thumbnail size only bounds the decode done for a row, never a re-encode of the stored image; the switch only decides whether the model receives those images, and the transcript always shows them.</value>
   </data>
@@ -1110,7 +1095,7 @@
     <value>Per-call result bytes</value>
   </data>
   <data name="codeMode.settings.innerResultBytesHint" feature="codeMode" xml:space="preserve">
-    <value>How many UTF-8 bytes one inner tool call result inside the script may hold (500-400000); anything beyond is cut off. The field starts at the session's inline output limit - read and grep inside a script page themselves at that budget, so a smaller bound would cut the same text twice. One number, and the field cannot name a value that would not run.</value>
+    <value>How many UTF-8 bytes one inner tool call result inside the script may hold (up to 400000); anything beyond is cut off. The real floor is the larger of 500 and the session's inline output limit - read and grep inside a script page themselves at that budget, so a smaller bound would cut the same text twice. One number, and the field cannot name a value that would not run.</value>
   </data>
   <data name="codeMode.settings.tools" feature="codeMode" xml:space="preserve">
     <value>Visible tools</value>
@@ -1207,6 +1192,9 @@
   </data>
   <data name="compaction.settings.summaryModelHint" feature="compaction" xml:space="preserve">
     <value>Model that writes compaction summaries and session titles. Leave unset to use the session's own model.</value>
+  </data>
+  <data name="compaction.settings.summaryModelAcp" feature="compaction" xml:space="preserve">
+    <value>The saved summary model belongs to an ACP provider, which cannot write summaries: compaction uses the session's own model.</value>
   </data>
   <data name="compaction.settings.summaryModelInherit" feature="compaction" xml:space="preserve">
     <value>Use session model</value>
@@ -3569,6 +3557,9 @@ Try again once it is idle.</value>
   <data name="keymap.action.window.openCommandPalette" feature="keymap" xml:space="preserve">
     <value>Command palette</value>
   </data>
+  <data name="keymap.action.window.toggleCommandPalette" feature="keymap" xml:space="preserve">
+    <value>Toggle the command palette</value>
+  </data>
   <data name="keymap.action.window.openSearchPalette" feature="keymap" xml:space="preserve">
     <value>Search text in files</value>
   </data>
@@ -3982,7 +3973,10 @@ Try again once it is idle.</value>
     <value>readOnlyTools (read-only tool names, one per line)</value>
   </data>
   <data name="settings.mcp.editor.timeout" feature="mcpSettings" xml:space="preserve">
-    <value>timeoutSeconds (blank = no limit)</value>
+    <value>timeoutSeconds (blank falls back to the global request timeout)</value>
+  </data>
+  <data name="settings.mcp.editor.timeoutInvalid" feature="mcpSettings" xml:space="preserve">
+    <value>timeoutSeconds must be a number of seconds, or empty to fall back to the global request timeout.</value>
   </data>
   <data name="settings.mcp.editor.saveTarget" feature="mcpSettings" xml:space="preserve">
     <value>Save to</value>
@@ -4150,13 +4144,13 @@ Try again once it is idle.</value>
     <value>Tool limit per turn</value>
   </data>
   <data name="settings.mcp.pref.toolLimitHint" feature="mcpSettings" xml:space="preserve">
-    <value>0-1000, default 0 = unlimited.</value>
+    <value>0-1000, default 0 = unlimited. When run_code is available and no visible tool is configured, the MCP tools go to the script as one batch and this limit does not apply.</value>
   </data>
   <data name="settings.mcp.pref.stderrLines" feature="mcpSettings" xml:space="preserve">
     <value>stderr lines shown</value>
   </data>
   <data name="settings.mcp.pref.stderrLinesHint" feature="mcpSettings" xml:space="preserve">
-    <value>20-2000, default 200.</value>
+    <value>20-2000, default 200. The capture reserves 256 characters per requested line (8 KB to 512 KB), so long lines mean fewer lines fit.</value>
   </data>
   <data name="mermaid.rendering" feature="mermaid" xml:space="preserve">
     <value>Rendering the diagram…</value>
@@ -4261,7 +4255,7 @@ Try again once it is idle.</value>
     <value>Network &amp; proxy</value>
   </data>
   <data name="network.hint" feature="network" xml:space="preserve">
-    <value>Every outbound connection Forge makes (model providers, the model catalog, web tools, MCP servers over HTTP) is resolved and proxied as set here. Applying takes effect for new connections at once; open connections move to the new route within 5 minutes.</value>
+    <value>Every outbound connection Forge makes (model providers, the model catalog, web tools) is resolved and proxied as set here. Applying takes effect for new connections at once; open connections move to the new route within 5 minutes. MCP servers over HTTP and the MCP sign-in build their own connections and follow the system DNS and proxy instead.</value>
   </data>
   <data name="network.dns" feature="network" xml:space="preserve">
     <value>DNS resolution</value>
@@ -5722,8 +5716,8 @@ Try again once it is idle.</value>
   <data name="providers.agents.inheritWorker" feature="provider" xml:space="preserve">
     <value>Not set, inherits from {0}</value>
   </data>
-  <data name="providers.agents.inheritMain" feature="provider" xml:space="preserve">
-    <value>Not set, inherits from {0}</value>
+  <data name="providers.agents.newSessionHint" feature="provider" xml:space="preserve">
+    <value>These defaults apply to new sessions; a session that is already open keeps the model it started with.</value>
   </data>
   <data name="providers.agents.inheritFirst" feature="provider" xml:space="preserve">
     <value>Not set, inherits from the first connected model</value>
@@ -6391,6 +6385,12 @@ Try again once it is idle.</value>
   </data>
   <data name="providers.meta.source.global" feature="provider" xml:space="preserve">
     <value>From the global default window setting</value>
+  </data>
+  <data name="providers.meta.source.default" feature="provider" xml:space="preserve">
+    <value>Nothing states this model's window; {0} tokens is budgeted</value>
+  </data>
+  <data name="providers.meta.source.provider" feature="provider" xml:space="preserve">
+    <value>From this provider's output cap setting</value>
   </data>
   <data name="providers.meta.empty" feature="provider" xml:space="preserve">
     <value>This provider has no models yet; refresh once in the editor.</value>
@@ -8071,7 +8071,7 @@ This folder is not a git repository. Run git init here?</value>
     <value>Update manifest URL</value>
   </data>
   <data name="updates.settings.manifestUrlHint" feature="updates" xml:space="preserve">
-    <value>A JSON manifest describing the latest version and packages of each channel, fixed by the build that ships this app. Update checks read it and cannot be pointed elsewhere.</value>
+    <value>A JSON manifest describing the latest version and packages of each channel. It defaults to the official release address; editing updatesManifestUrl in settings.json points update checks at your own manifest.</value>
   </data>
   <data name="updates.settings.frequency" feature="updates" xml:space="preserve">
     <value>Check automatically</value>
@@ -8317,7 +8317,7 @@ This folder is not a git repository. Run git init here?</value>
     <value>Web tools</value>
   </data>
   <data name="web.hint" feature="web" xml:space="preserve">
-    <value>web_fetch is always available; web_search defaults to Exa, which needs no key. An entry with a green dot can search right now. Both tools use the network and ask for approval by default. API keys go to the encrypted secret store, never to settings.json.</value>
+    <value>web_fetch is always available; web_search defaults to Exa, which needs no key. An entry with a green dot can search right now. Both tools use the network but are read-only, so the permission setting below lets them run without an approval card. API keys go to the encrypted secret store, never to settings.json.</value>
   </data>
   <data name="web.backend" feature="web" xml:space="preserve">
     <value>Search backend</value>
@@ -8969,8 +8969,11 @@ Workspace: {1}</value>
     <comment>Group heading and picker label of the capture device.</comment>
   </data>
   <data name="speech.settings.microphone.hint" feature="speech" xml:space="preserve">
-    <value>Speech input and the level test below both record from this device.</value>
+    <value>The level test below records from the device selected here right now; speech input records from the saved choice, so save after changing it.</value>
     <comment>Description under the microphone row.</comment>
+  </data>
+  <data name="speech.settings.microphone.missing" feature="speech" xml:space="preserve">
+    <value>{0} (saved, not found right now)</value>
   </data>
   <data name="speech.settings.microphone.system" feature="speech" xml:space="preserve">
     <value>System default</value>

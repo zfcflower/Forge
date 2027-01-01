@@ -150,9 +150,8 @@ internal sealed partial class ForgeBackendService
             selected = ForgeSkillPrompt.DecorateRoot(selected, skills);
         }
 
-        var chatRendering = ForgeChatRenderingPrompt.Build(
-            ForgeSettingsStore.LoadPreferencesSnapshot(_paths.SettingsPath).ChatMermaidDiagramTypes);
-        if (chatRendering.Length > 0 && !selected.Prompt.Contains("<chat-rendering>", StringComparison.Ordinal))
+        var chatRendering = ForgeChatRenderingPrompt.Build();
+        if (!selected.Prompt.Contains("<chat-rendering>", StringComparison.Ordinal))
         {
             selected = selected with
             {

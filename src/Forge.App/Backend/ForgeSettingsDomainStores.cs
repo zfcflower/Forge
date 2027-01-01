@@ -171,7 +171,6 @@ internal sealed record ForgePreferencesSnapshot(
     int FilesCsvMaxRows = 1000,
     int FilesNotebookOutputKilobytes = 20,
     int FilesImagePreviewMaxMegabytes = 20,
-    string ChatMermaidDiagramTypes = "flowchart,sequence,state,class,er",
     int PalettePerSourceLimit = 50,
     // Terminal
     string TerminalFontFamily = "",
@@ -230,8 +229,8 @@ internal sealed record ForgePreferencesSnapshot(
     string UpdatesChannel = "stable",
     // Environment
     int InspectorLogTailLines = 200,
-    // Models hidden
-    string[]? ModelsHidden = null);
+    // Models hidden: provider id → the model ids the user hid on that provider
+    IReadOnlyDictionary<string, string[]>? ModelsHidden = null);
 
 internal sealed record ForgeSpeechSettings(
     string Protocol = "openai-transcriptions",
@@ -405,6 +404,28 @@ internal static partial class ForgeSettingsStore
     public static ForgePreferencesSnapshot CreateDefaultPreferencesSnapshot() =>
         new(UiFontFamily: DefaultUiFontFamily, CodeFontFamily: DefaultCodeFontFamily);
 
+    /// <summary>
+    /// Copies the nine editor display switches from <paramref name="live"/> into <paramref name="snapshot"/>. The editor's
+    /// right-click menu is the only writer of those switches, so a snapshot taken anywhere else — the settings window's
+    /// copy loaded when it opened, or a push coming back from it — must defer to the live values instead of reverting
+    /// them.
+    /// </summary>
+    public static ForgePreferencesSnapshot WithEditorOwnedSwitches(
+        ForgePreferencesSnapshot snapshot,
+        ForgePreferencesSnapshot live) =>
+        snapshot with
+        {
+            EditorAutoFolding = live.EditorAutoFolding,
+            EditorShowInlayHints = live.EditorShowInlayHints,
+            EditorShowSpaces = live.EditorShowSpaces,
+            EditorShowTabs = live.EditorShowTabs,
+            EditorShowEndOfLine = live.EditorShowEndOfLine,
+            EditorShowControlCharacters = live.EditorShowControlCharacters,
+            EditorHighlightCurrentLine = live.EditorHighlightCurrentLine,
+            EditorScrollBelowDocument = live.EditorScrollBelowDocument,
+            EditorHyperlinks = live.EditorHyperlinks,
+        };
+
     public static string? ProbePreferencesFile(string settingsPath)
     {
         if (string.IsNullOrWhiteSpace(settingsPath) || !File.Exists(settingsPath))
@@ -505,7 +526,6 @@ internal static partial class ForgeSettingsStore
                 FilesCsvMaxRows: Math.Clamp(ReadInt(p, "filesCsvMaxRows", def.FilesCsvMaxRows), 100, 100000),
                 FilesNotebookOutputKilobytes: Math.Clamp(ReadInt(p, "filesNotebookOutputKilobytes", def.FilesNotebookOutputKilobytes), 1, 1024),
                 FilesImagePreviewMaxMegabytes: Math.Clamp(ReadInt(p, "filesImagePreviewMaxMegabytes", def.FilesImagePreviewMaxMegabytes), 1, 256),
-                ChatMermaidDiagramTypes: ReadStringAllowEmpty(p, "chatMermaidDiagramTypes", def.ChatMermaidDiagramTypes),
                 PalettePerSourceLimit: Math.Clamp(ReadInt(p, "palettePerSourceLimit", def.PalettePerSourceLimit), 10, 500),
                 TerminalFontFamily: ReadStringAllowEmpty(p, "terminalFontFamily", def.TerminalFontFamily),
                 TerminalFontSize: termSize,
@@ -553,7 +573,7 @@ internal static partial class ForgeSettingsStore
                 UpdatesCheckFrequency: NormalizeToken(ReadString(p, "updatesCheckFrequency"), ["daily", "weekly", "never"], "daily"),
                 UpdatesChannel: NormalizeToken(ReadString(p, "updatesChannel"), ["stable", "beta"], "stable"),
                 InspectorLogTailLines: Math.Clamp(ReadInt(p, "inspectorLogTailLines", def.InspectorLogTailLines), 20, 1000),
-                ModelsHidden: NormalizeNames(ReadStringArrayOrNull(p, "modelsHidden")));
+                ModelsHidden: ReadHiddenModels(p));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -622,7 +642,6 @@ internal static partial class ForgeSettingsStore
             p["filesCsvMaxRows"] = s.FilesCsvMaxRows;
             p["filesNotebookOutputKilobytes"] = s.FilesNotebookOutputKilobytes;
             p["filesImagePreviewMaxMegabytes"] = s.FilesImagePreviewMaxMegabytes;
-            p["chatMermaidDiagramTypes"] = s.ChatMermaidDiagramTypes;
             p["palettePerSourceLimit"] = s.PalettePerSourceLimit;
             p["terminalFontFamily"] = (s.TerminalFontFamily ?? string.Empty).Trim();
             if (s.TerminalFontSize is { } tf)
@@ -676,7 +695,7 @@ internal static partial class ForgeSettingsStore
             p["updatesCheckFrequency"] = NormalizeToken(s.UpdatesCheckFrequency, ["daily", "weekly", "never"], "daily");
             p["updatesChannel"] = NormalizeToken(s.UpdatesChannel, ["stable", "beta"], "stable");
             p["inspectorLogTailLines"] = s.InspectorLogTailLines;
-            SetStringArrayOrRemove(p, "modelsHidden", NormalizeNames(s.ModelsHidden));
+            WriteHiddenModels(p, s.ModelsHidden);
             WriteRootObject(settingsPath, root);
 
             return (true, Loc.Instance["backend.settings.savedToSettings"]);
@@ -1347,12 +1366,24 @@ internal static partial class ForgeSettingsStore
     private static string JoinProblems(string first, string second) =>
         first.Length == 0 ? second : second.Length == 0 ? first : first + " " + second;
 
+    /// <summary>Whether this workspace carries its own <c>.forge/verification.json</c>.</summary>
+    public static bool HasWorkspaceVerificationOverride(string? workspaceDirectory) =>
+        !string.IsNullOrWhiteSpace(workspaceDirectory)
+        && File.Exists(Path.Combine(workspaceDirectory, ".forge", "verification.json"));
+
     public static (bool Ok, string Message) SaveVerificationSettings(string settingsPath, string? workspaceDirectory, bool workspaceScope, ForgeVerificationSettings s)
     {
         try
         {
             var mode = string.Equals(s.Mode, "formal-e2e", StringComparison.OrdinalIgnoreCase) ? "formal-e2e" : "hybrid";
-            if (workspaceScope && !string.IsNullOrWhiteSpace(workspaceDirectory))
+            if (workspaceScope && string.IsNullOrWhiteSpace(workspaceDirectory))
+            {
+                // Without a workspace "this workspace" has nowhere to write: refusing beats silently saving the
+                // workspace's values into the global settings file.
+                return (false, Loc.Instance["backend.settings.noWorkspaceLinked"]);
+            }
+
+            if (workspaceScope)
             {
                 if (!Directory.Exists(workspaceDirectory))
                 {
@@ -3238,6 +3269,73 @@ internal static partial class ForgeSettingsStore
         {
             obj[key] = value.Trim();
         }
+    }
+
+    /// <summary>Reads <c>preferences.modelsHidden</c>: one array per provider id, models hidden on that provider only.</summary>
+    private static Dictionary<string, string[]>? ReadHiddenModels(JsonElement preferences)
+    {
+        if (!preferences.TryGetProperty("modelsHidden", out var element) || element.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        Dictionary<string, string[]>? result = null;
+        foreach (var provider in element.EnumerateObject())
+        {
+            var providerId = provider.Name.Trim();
+            if (providerId.Length == 0 || provider.Value.ValueKind != JsonValueKind.Array)
+            {
+                continue;
+            }
+
+            var models = new List<string>();
+            foreach (var model in provider.Value.EnumerateArray())
+            {
+                if (model.ValueKind == JsonValueKind.String && model.GetString() is { } name &&
+                    !string.IsNullOrWhiteSpace(name) && !models.Contains(name.Trim(), StringComparer.OrdinalIgnoreCase))
+                {
+                    models.Add(name.Trim());
+                }
+            }
+
+            if (models.Count == 0)
+            {
+                continue;
+            }
+
+            result ??= new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+            result[providerId] = [.. models];
+        }
+
+        return result;
+    }
+
+    private static void WriteHiddenModels(JsonObject preferences, IReadOnlyDictionary<string, string[]>? hidden)
+    {
+        if (hidden is null)
+        {
+            preferences.Remove("modelsHidden");
+            return;
+        }
+
+        var node = new JsonObject();
+        foreach (var (providerId, models) in hidden)
+        {
+            if (string.IsNullOrWhiteSpace(providerId) || models.Length == 0)
+            {
+                continue;
+            }
+
+            node[providerId] = ToJsonArray(models);
+        }
+
+        if (node.Count == 0)
+        {
+            preferences.Remove("modelsHidden");
+            return;
+        }
+
+        preferences["modelsHidden"] = node;
     }
 
     private static void SetStringArrayOrRemove(JsonObject obj, string key, string[]? values)

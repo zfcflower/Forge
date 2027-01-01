@@ -4,6 +4,7 @@ using CushtyUI.Hosting;
 using CushtyUI.Platform;
 using Forge.Abstractions;
 using Forge.App.Backend;
+using Forge.App.Localization;
 using Forge.App.Models;
 using Forge.App.UI.Controls;
 using Forge.App.UI.Prototype;
@@ -489,6 +490,69 @@ internal static partial class Program
                        ask.TurnSteps == 1 && ask.TurnStages == 1 && ask.TurnTools == 1,
                     $"Expected one answered question card and no ask stage, step or timing block [requestFirst={requestFirst}; cards={ask.Cards}; askStages={ask.AskStages}; askSteps={ask.AskSteps}; askSegments={ask.AskSegments}; seq={ask.CardSeq}; state={ask.CardState}; steps={ask.TurnSteps}; stages={ask.TurnStages}; tools={ask.TurnTools}]");
             }
+
+            // Duration bar clicks in a long stage: 400 steps split into two single blocks (#1 and #301) and two merged
+            // clusters (299 and 99 steps), so the blocks sit past step 256, segment 128 and 64 merged segments - every
+            // block still opens the drawer of the steps it covers. One step inside the first cluster owns no segment, as
+            // a replayed background call has it, so a block's segment range and its step range are not the same.
+            app.SeedWideStageForBarClickTest(400);
+            host.Settle();
+            app.ShowTranscriptRowAtTopForTest(1);
+            host.Settle();
+            CheckState(host, "Wide Stage Bar");
+
+            var wideStage = app.WideStageForTest;
+            var blockPrefix = $"{ForgeTranscriptLocalization.RoundLabel(3)} · {Loc.Instance.Format("turn.stage", "1")}";
+            host.Click(
+                $"{blockPrefix} · #2–#300 {Loc.Instance.Format("turn.clusterTooltip", "299")}",
+                Role.Button);
+            host.Settle();
+            Expect(
+                wideStage is { IsStepsExpanded: true, ActiveClusterFirst: 1, ActiveClusterCount: 299 } &&
+                host.FindAll("#2–#300", Role.Text).Count > 0,
+                $"Expected the 299-step cluster block to open its drawer [expanded={wideStage?.IsStepsExpanded}; first={wideStage?.ActiveClusterFirst}; count={wideStage?.ActiveClusterCount}]");
+            CheckState(host, "Wide Stage Cluster Drawer");
+
+            // The cluster's own step list drills beyond step 256 too.
+            host.Click("step-258", Role.Button);
+            host.Settle();
+            Expect(
+                wideStage is { IsStepsExpanded: true, ActiveSegmentIndex: 257, DrilledFromCluster: true, ActiveClusterFirst: 1, ActiveClusterCount: 299 },
+                $"Expected the cluster drawer's step row past step 256 to drill into that step [expanded={wideStage?.IsStepsExpanded}; step={wideStage?.ActiveSegmentIndex}; drilled={wideStage?.DrilledFromCluster}]");
+            CheckState(host, "Wide Stage Cluster Drill");
+
+            host.Click($"{blockPrefix} · #301 step-301", Role.Button);
+            host.Settle();
+            Expect(
+                wideStage is { IsStepsExpanded: true, ActiveSegmentIndex: 300, ActiveClusterFirst: -1 } &&
+                wideStage.DrilledFromCluster == false,
+                $"Expected the single block past step 256 to open its drawer [expanded={wideStage?.IsStepsExpanded}; step={wideStage?.ActiveSegmentIndex}; clusterFirst={wideStage?.ActiveClusterFirst}]");
+            CheckState(host, "Wide Stage Single Drawer");
+
+            host.Click(
+                $"{blockPrefix} · #302–#400 {Loc.Instance.Format("turn.clusterTooltip", "99")}",
+                Role.Button);
+            host.Settle();
+            Expect(
+                wideStage is { IsStepsExpanded: true, ActiveClusterFirst: 301, ActiveClusterCount: 99 } &&
+                host.FindAll("#302–#400", Role.Text).Count > 0,
+                $"Expected the cluster block past segment 128 to open its drawer [expanded={wideStage?.IsStepsExpanded}; first={wideStage?.ActiveClusterFirst}; count={wideStage?.ActiveClusterCount}]");
+            CheckState(host, "Wide Stage Late Cluster Drawer");
+
+            // A language switch relabels the segments, so the cached block names have to go with them.
+            app.ApplyLanguageForTest("en");
+            host.Settle();
+            var englishPrefix = $"{ForgeTranscriptLocalization.RoundLabel(3)} · {Loc.Instance.Format("turn.stage", "1")}";
+            host.Click(
+                $"{englishPrefix} · #2–#300 {Loc.Instance.Format("turn.clusterTooltip", "299")}",
+                Role.Button);
+            host.Settle();
+            Expect(
+                wideStage is { IsStepsExpanded: true, ActiveClusterFirst: 1, ActiveClusterCount: 299 },
+                $"Expected the block names to follow a language switch [expanded={wideStage?.IsStepsExpanded}; first={wideStage?.ActiveClusterFirst}; count={wideStage?.ActiveClusterCount}]");
+            CheckState(host, "Wide Stage Language Switch");
+            app.ApplyLanguageForTest("zh-Hans");
+            host.Settle();
         }
         catch (Exception ex)
         {

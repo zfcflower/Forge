@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Forge.Abstractions;
+using Forge.App.Backend;
 using Forge.Core.Agents;
 using Forge.IO.Tools;
 using Forge.PluginRuntime;
@@ -59,6 +60,37 @@ public sealed class RunCodeEndToEndTests : IDisposable
         Assert.Equal("[--- result ---]\ndone", result.Content);
         Assert.Equal("[--- calls 1 total ---]\n#1 echo \u00b7 ok", result.Footer);
         Assert.Equal(["""{"text":"hi"}"""], echo.Calls);
+    }
+
+    [Fact]
+    public async Task A_sub_agents_script_call_is_approved_by_the_session_that_owns_its_agent_tree()
+    {
+        // A sub-agent (Reviewer and the like) runs on its own session id, so the app's tool router - which registers the
+        // session that owns the tree - only knows the owning session. A script's inner call asking for the child session
+        // found no scope at all and was denied before the policy was ever read: a read-only git_diff included.
+        var echo = new RecordingTool("echo", ToolSideEffect.ReadOnly, arguments => "echo:" + arguments);
+        var registry = new Registry(echo);
+        var router = new ForgeSessionToolRouter();
+        router.Register("root-session", new RegisteredScope(new DefaultApprovalPolicy(), echo));
+        await using var host = new RunCodeTestHost(
+            workspace,
+            (sessionId, request, ct) => router.ApproveAsync(sessionId, request, ct));
+        var tool = host.CreateTool(registry);
+        var context = new ToolContext("child-session", host.Workspace)
+        {
+            OwnerSessionId = "root-session",
+            Tools = registry,
+        };
+
+        var result = await tool.InvokeAsync(
+            new ToolCall("call-1", "run_code", """{"code":"return (await Tools.CallExternalAsync(\"echo\")).ValueOrThrow();"}"""),
+            context,
+            TestContext.Current.CancellationToken);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal("[--- result ---]\necho:{}", result.Content);
+        Assert.Equal("[--- calls 1 total ---]\n#1 echo \u00b7 ok", result.Footer);
+        Assert.Equal(["{}"], echo.Calls);
     }
 
     [Fact]
@@ -510,6 +542,17 @@ public sealed class RunCodeEndToEndTests : IDisposable
             ct.ThrowIfCancellationRequested();
             return new ToolResult("ok");
         }
+    }
+
+    /// <summary>One registered session in the app's tool router: its policy and the tools its host resolves.</summary>
+    private sealed class RegisteredScope(IApprovalPolicy policy, params ITool[] tools) : IForgeSessionToolScope
+    {
+        public IApprovalPolicy Policy { get; } = policy;
+
+        public IApprovalHandler? ApprovalHandler => null;
+
+        public ITool? FindTool(string toolName) =>
+            tools.FirstOrDefault(tool => string.Equals(tool.Definition.Name, toolName, StringComparison.Ordinal));
     }
 
     /// <summary>A tool that declares Execute and answers per call, the way shell does.</summary>

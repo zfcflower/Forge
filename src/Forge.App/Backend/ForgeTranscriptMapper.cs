@@ -1012,6 +1012,7 @@ internal static class ForgeTranscriptMapper
                 var stageName = PickDominantStageName(stage.Steps);
                 row.Steps = stage.Steps;
                 row.Segments = BuildSegmentsFromSteps(stage.Steps, stageElapsedSec);
+                row.Round = Number;
                 row.StepSummaryText = BuildStageHeaderText(stage.StageIndex, stageName, stage.Steps.Count, stage.ToolCount, stageElapsedSec);
                 row.StageElapsedSeconds = stageElapsedSec;
                 row.ElapsedText = FormatElapsed(stageElapsedSec);

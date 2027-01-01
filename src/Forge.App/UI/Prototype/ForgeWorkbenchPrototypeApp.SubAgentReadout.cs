@@ -35,14 +35,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
     }
 
-    private static int? GetSubAgentCompactionWindow(ModelMetadata metadata, ForgeConfiguredModel? configured)
-    {
-        var input = metadata.InputLimit is > 0 ? metadata.InputLimit : null;
-        var context = metadata.ContextWindow is > 0
-            ? metadata.ContextWindow
-            : configured is { ContextWindowTokens: > 0 } ? configured.ContextWindowTokens : null;
-        return input is { } limit && context is { } window ? Math.Min(limit, window) : input ?? context;
-    }
+    private static int? GetSubAgentCompactionWindow(ModelMetadata metadata) => ForgeModelWindow.Usable(metadata);
 
     private void RefreshSubAgentReadout(ForgeLiveSubAgent sub)
     {
@@ -68,7 +61,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         var configured = FindConfiguredModel(sub.ProviderId, sub.Model);
         var metadata = _backend?.GetModelMetadata(configured) ?? ModelMetadata.Unknown;
-        var modelWindow = GetSubAgentCompactionWindow(metadata, configured);
+        var modelWindow = GetSubAgentCompactionWindow(metadata);
         var cost = SessionUsageMath.Cost(usage, metadata.Pricing);
         var usable = sub.UsableTokens is > 0 ? sub.UsableTokens : modelWindow;
         sub.UsageTooltip = BuildComposerUsageTooltip(usage, metadata, cost, usable);

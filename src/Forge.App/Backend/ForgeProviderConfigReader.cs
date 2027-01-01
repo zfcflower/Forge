@@ -20,7 +20,6 @@ internal sealed record ForgeConfiguredModel(
     string? ApiKey,
     string? ApiKeyEnv,
     ThinkingEffort DefaultThinking,
-    int ContextWindowTokens,
     bool IsConfigured,
     ProviderAuthStyle AuthStyle = ProviderAuthStyle.Default,
     IReadOnlyDictionary<string, string>? Headers = null,
@@ -63,8 +62,6 @@ internal static class ForgeProviderConfigReader
     private const int KeyLength = 32;
     private const int NonceLength = 12;
     private const int TagLength = 16;
-    private const int DefaultContextWindowTokens = 200_000;
-    private static readonly Dictionary<string, ModelMetadata> NoCachedMetadata = new(StringComparer.OrdinalIgnoreCase);
 
     public static ForgeProviderLoadResult Load(string settingsPath, string? dataDirectory = null)
     {
@@ -82,7 +79,6 @@ internal static class ForgeProviderConfigReader
 
         var secrets = ReadEncryptedSecrets(dir);
         var cachedModelsByProvider = ReadCachedModelLists(dir);
-        var modelCatalogView = ReadModelCatalogView(dir);
 
         try
         {
@@ -99,7 +95,6 @@ internal static class ForgeProviderConfigReader
                 return new ForgeProviderLoadResult([], 0, Loc.Instance["backend.providerConfig.rootNotObject"]);
             }
 
-            var defaultContextWindow = ReadContextWindow(root);
             var models = new List<ForgeConfiguredModel>();
 
             string? defaultProviderId = null;
@@ -117,10 +112,8 @@ internal static class ForgeProviderConfigReader
                         {
                             ExtractProviderEntry(
                                 item,
-                                defaultContextWindow,
                                 defaultProviderId,
                                 dir,
-                                modelCatalogView,
                                 secrets,
                                 cachedModelsByProvider,
                                 models);
@@ -135,10 +128,8 @@ internal static class ForgeProviderConfigReader
             {
                 ExtractProviderEntry(
                     legacy,
-                    defaultContextWindow,
                     defaultProviderId: null,
                     dir,
-                    modelCatalogView,
                     secrets,
                     cachedModelsByProvider,
                     models);
@@ -204,10 +195,8 @@ internal static class ForgeProviderConfigReader
 
     private static void ExtractProviderEntry(
         JsonElement entry,
-        (int Tokens, int Percent) defaultContextWindow,
         string? defaultProviderId,
         string dataDirectory,
-        ModelCatalogView modelCatalogView,
         IReadOnlyDictionary<string, string> secrets,
         IReadOnlyDictionary<string, List<string>> cachedModelsByProvider,
         List<ForgeConfiguredModel> sink)
@@ -228,10 +217,8 @@ internal static class ForgeProviderConfigReader
                 id,
                 label,
                 presetId,
-                defaultContextWindow,
                 defaultProviderId,
                 dataDirectory,
-                modelCatalogView,
                 secrets,
                 cachedModelsByProvider,
                 sink);
@@ -376,8 +363,6 @@ internal static class ForgeProviderConfigReader
         var factoryKind = ProtocolToFactoryKind(protocol);
         var isDefaultProvider = !string.IsNullOrWhiteSpace(defaultProviderId) &&
                                 string.Equals(id, defaultProviderId, StringComparison.OrdinalIgnoreCase);
-        var cachedMetadata = ForgeProviderProbe.ReadCachedModelMetadata(dataDirectory, id);
-
         foreach (var modelId in modelIds)
         {
             sink.Add(new ForgeConfiguredModel(
@@ -390,15 +375,6 @@ internal static class ForgeProviderConfigReader
                 ApiKey: apiKey,
                 ApiKeyEnv: apiKeyEnv,
                 DefaultThinking: thinking,
-                ContextWindowTokens: ResolveContextWindowTokens(
-                    entry,
-                    presetId,
-                    id,
-                    label,
-                    modelId,
-                    defaultContextWindow,
-                    modelCatalogView,
-                    cachedMetadata),
                 IsConfigured: isConfigured,
                 AuthStyle: authStyle,
                 Headers: headers,
@@ -415,10 +391,8 @@ internal static class ForgeProviderConfigReader
         string id,
         string label,
         string? presetId,
-        (int Tokens, int Percent) defaultContextWindow,
         string? defaultProviderId,
         string dataDirectory,
-        ModelCatalogView modelCatalogView,
         IReadOnlyDictionary<string, string> secrets,
         IReadOnlyDictionary<string, List<string>> cachedModelsByProvider,
         List<ForgeConfiguredModel> sink)
@@ -511,15 +485,6 @@ internal static class ForgeProviderConfigReader
                 ApiKey: null,
                 ApiKeyEnv: null,
                 DefaultThinking: thinking,
-                ContextWindowTokens: ResolveContextWindowTokens(
-                    entry,
-                    presetId,
-                    id,
-                    label,
-                    modelId,
-                    defaultContextWindow,
-                    modelCatalogView,
-                    NoCachedMetadata),
                 IsConfigured: isConfigured,
                 AuthStyle: ProviderAuthStyle.Default,
                 Headers: null,
@@ -816,117 +781,6 @@ internal static class ForgeProviderConfigReader
         }
 
         return uri.IsLoopback || string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static (int Tokens, int Percent) ReadContextWindow(JsonElement root)
-    {
-        if (root.TryGetProperty("modelCatalog", out var cat) &&
-            cat.ValueKind == JsonValueKind.Object &&
-            cat.TryGetProperty("defaultContextWindow", out var cw))
-        {
-            if (cw.ValueKind == JsonValueKind.Number && cw.TryGetInt32(out var count) && count > 0)
-            {
-                return (count, 0);
-            }
-
-            if (cw.ValueKind == JsonValueKind.String &&
-                ForgeSettingsStore.TryParseContextWindowDefaultText(cw.GetString(), out var tokens, out var percent))
-            {
-                return (tokens, percent);
-            }
-        }
-
-        return (0, 0);
-    }
-
-    private static int ResolveContextWindowTokens(
-        JsonElement entry,
-        string? presetId,
-        string providerId,
-        string providerLabel,
-        string modelId,
-        (int Tokens, int Percent) global,
-        ModelCatalogView modelCatalogView,
-        IReadOnlyDictionary<string, ModelMetadata> cachedMetadata)
-    {
-        var overrideWindow = ReadModelContextWindowOverride(entry, modelId);
-        cachedMetadata.TryGetValue(modelId, out var reported);
-        var overrideMetadata = overrideWindow is > 0 ? new ModelMetadata(overrideWindow, null) : null;
-        var resolved = ModelMetadataResolver.Resolve(
-            modelId,
-            modelCatalogView.Lookup(presetId, providerId, providerLabel, modelId),
-            reported,
-            overrideMetadata);
-        var baseWindow = resolved.ContextWindow is > 0 ? resolved.ContextWindow : (int?)null;
-
-        if (global.Tokens > 0)
-        {
-            // Old ProviderCatalog.WithGlobalWindow: an absolute global count sits above catalog/provider values but below a
-            // per-model override that names its own window.
-            return overrideWindow ?? global.Tokens;
-        }
-
-        if (global.Percent > 0 && baseWindow is { } window)
-        {
-            var scaled = (long)window * global.Percent / 100;
-            return scaled < 1 ? 1 : (int)Math.Min(scaled, int.MaxValue);
-        }
-
-        return baseWindow ?? DefaultContextWindowTokens;
-    }
-
-    private static int? ReadModelContextWindowOverride(JsonElement entry, string modelId)
-    {
-        if (!entry.TryGetProperty("modelMeta", out var meta) || meta.ValueKind != JsonValueKind.Object)
-        {
-            return null;
-        }
-
-        var target = modelId.Trim();
-        foreach (var prop in meta.EnumerateObject())
-        {
-            if (!string.Equals(prop.Name.Trim(), target, StringComparison.Ordinal) ||
-                prop.Value.ValueKind != JsonValueKind.Object)
-            {
-                continue;
-            }
-
-            if (prop.Value.TryGetProperty("contextWindow", out var cw) &&
-                cw.ValueKind == JsonValueKind.Number &&
-                cw.TryGetInt32(out var window) &&
-                window > 0)
-            {
-                return window;
-            }
-        }
-
-        return null;
-    }
-
-    private static ModelCatalogView ReadModelCatalogView(string dataDirectory)
-    {
-        if (string.IsNullOrWhiteSpace(dataDirectory))
-        {
-            return ModelCatalogView.Empty;
-        }
-
-        var path = Path.Combine(dataDirectory, "model-catalog.json");
-        if (!File.Exists(path))
-        {
-            return ModelCatalogView.Empty;
-        }
-
-        try
-        {
-            return ModelCatalogJson.TryRead(File.ReadAllBytes(path), out var snapshot, out _) && snapshot is not null
-                ? ModelCatalogView.Create(snapshot)
-                : ModelCatalogView.Empty;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            ForgeLog.Warn("providers", "reading model-catalog.json failed: " + ex.Message, ex);
-            return ModelCatalogView.Empty;
-        }
     }
 
     private static string? ParsePromptCacheTtl(string? value) => value?.Trim().ToLowerInvariant() switch

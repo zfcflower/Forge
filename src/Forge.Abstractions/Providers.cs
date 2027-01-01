@@ -221,11 +221,12 @@ public sealed class ProviderException(string message, bool retryable, int? statu
     public int? StatusCode { get; } = statusCode;
 
     /// <summary>
-    /// The request was sent and no response header arrived before the idle window ran out. Set by <c>HttpChatProvider</c> for this
-    /// failure only — never for a refused status, a dropped stream or a body read — because silence is the one outcome that says
-    /// nothing: the idle window is the whole request's allowance for it, not each attempt's, so the retry layer does not pay for
-    /// the same silence three times (that used to mean three full windows and a turn that still produced nothing). Every other
-    /// failure answered something, so it keeps its normal ladder.
+    /// The request (or the body read) produced no byte at all before the idle window ran out: the headers never arrived, or
+    /// the stream answered headers and then stayed silent. Set by <c>HttpChatProvider</c> for that silence only — never for a
+    /// refused status, a dropped stream or a body read that had already received bytes — because silence is the one outcome
+    /// that says nothing: the idle window is the whole request's allowance for it, not each attempt's, so the retry layer
+    /// does not pay for the same silence on every attempt (that used to mean a full window per attempt and a turn that still
+    /// produced nothing). Every other failure answered something, so it keeps its normal ladder.
     /// </summary>
     public bool HeaderTimeout { get; init; }
 

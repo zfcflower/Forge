@@ -118,7 +118,7 @@ public sealed partial class RunCodeService
                 try
                 {
                     var approvalTask = approval(
-                        run.Context.SessionId,
+                        run.Context.ResolvedOwnerSessionId,
                         new ApprovalRequest(
                             call.ToolName, argumentsJson, sideEffect, run.Context.WorkingDirectory, scope)
                         {

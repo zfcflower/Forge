@@ -586,6 +586,10 @@ internal static class ForgeTranscriptLocalization
                 };
             }
         }
+
+        // The bar blocks are named from this row's stage, round and segment labels, so a language switch has to drop
+        // those names with the segments they were built from.
+        item.CachedBarLabels = null;
     }
 
     public static string StepState(ForgeStepItem step) => step.IsDenied

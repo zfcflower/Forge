@@ -82,6 +82,13 @@ public sealed class McpServerManagerOptions
 
     public int StderrCapacityChars { get; init; } = 8192;
 
+    /// <summary>
+    /// The stderr capture worth keeping for a requested tail of <paramref name="lines"/> lines: 256 characters a line,
+    /// never under the 8 KB default and never over 512 KB — a capture smaller than the requested line count could never
+    /// show them.
+    /// </summary>
+    public static int StderrCapacityForLines(int lines) => Math.Clamp(lines * 256, 8192, 512 * 1024);
+
     /// <summary>Replaces the built-in transport creation (a custom socket).</summary>
     public Func<McpServerConfig, IMcpTransport>? TransportFactory { get; init; }
 

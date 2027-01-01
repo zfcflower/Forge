@@ -753,14 +753,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
                     _liveSessionMetrics = _liveHasOlderMessages ? pageLoad.Metrics : null;
                     _liveOlderLoadFailed = false;
                     if (TryTakeEvictedScrollPosition(session.Id, out var savedTopRow, out var savedTopWithin, out var savedWasAtEnd) &&
+                        !savedWasAtEnd &&
                         _transcriptItems.Count > 0)
                     {
-                        var restoreRow = savedWasAtEnd
-                            ? _transcriptItems.Count - 1
-                            : Math.Clamp(savedTopRow, 0, _transcriptItems.Count - 1);
-                        var restoreWithin = savedWasAtEnd ? 0f : Math.Max(0f, savedTopWithin);
-                        _transcriptRows.ShowAtTop(restoreRow, restoreWithin);
-                        ScrollToRow(TranscriptListId, restoreRow);
+                        // Read at its end, the list starts there by itself (fresh rows that stick to their end); a place
+                        // inside it is asked for by its row and how far into it the view started.
+                        _transcriptRows.ShowAtTop(Math.Clamp(savedTopRow, 0, _transcriptItems.Count - 1), Math.Max(0f, savedTopWithin));
                     }
 
                     LoadLiveArtifactsTree(session.WorkspacePath);

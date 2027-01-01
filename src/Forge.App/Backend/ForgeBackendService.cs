@@ -203,7 +203,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
     private readonly record struct ModelCatalogKey(string ProviderId, string ProviderLabel, string ModelId);
 
     private readonly Lock _modelCatalogLock = new();
-    private readonly Dictionary<ModelCatalogKey, ModelMetadata> _resolvedModelMetadata = [];
+    private ModelMetadataTable? _modelMetadataTable;
     private DateTime _modelCatalogWriteTimeUtc = DateTime.MinValue;
     private ModelCatalogSnapshot? _modelCatalogSnapshot;
     private ModelCatalogView? _modelCatalogView;
@@ -1529,6 +1529,13 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         return lazy.Value;
     }
 
+    /// <summary>
+    /// The metadata every surface budgets and displays a model with: the catalogue snapshot, what the provider reported,
+    /// the user's per-model override (window, output cap, prices) and the global
+    /// <c>modelCatalog.defaultContextWindow</c>, resolved by the same rule the agent runtime uses. The answer is cached
+    /// per catalogue write time and dropped by <see cref="ReloadCompactionPolicySettings"/> when a settings edit lands,
+    /// so an edit reaches the composer gauge and the cost readout without waiting for another catalogue refresh.
+    /// </summary>
     public ModelMetadata GetModelMetadata(ForgeConfiguredModel? model)
     {
         if (model is null || string.IsNullOrWhiteSpace(model.ModelId))
@@ -1540,61 +1547,117 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             model.ProviderId ?? string.Empty,
             model.ProviderLabel ?? string.Empty,
             model.ModelId);
-        var (writeTime, snapshot, view) = GetCachedModelCatalog();
+        var (catalogWriteTime, _, view) = GetCachedModelCatalog();
+        var table = CurrentModelMetadataTable(catalogWriteTime, view);
         lock (_modelCatalogLock)
         {
-            if (writeTime == _modelCatalogWriteTimeUtc && _resolvedModelMetadata.TryGetValue(key, out var cached))
+            if (table.Resolved.TryGetValue(key, out var cached))
             {
                 return cached;
             }
         }
 
-        var resolved = ModelMetadataResolver.Resolve(
-            model.ModelId,
-            view is not null ? view.Lookup(null, model.ProviderId, model.ProviderLabel, model.ModelId) : ModelMetadata.Unknown,
-            null,
-            null);
-
-        List<KeyValuePair<ModelCatalogKey, ModelMetadata>>? extraResolved = null;
-        if (view is not null)
-        {
-            var configuredModels = LoadProviders().Models;
-            extraResolved = new List<KeyValuePair<ModelCatalogKey, ModelMetadata>>(configuredModels.Count);
-            for (var i = 0; i < configuredModels.Count; i++)
-            {
-                var configured = configuredModels[i];
-                if (string.IsNullOrWhiteSpace(configured.ModelId))
-                {
-                    continue;
-                }
-
-                var otherKey = new ModelCatalogKey(
-                    configured.ProviderId ?? string.Empty,
-                    configured.ProviderLabel ?? string.Empty,
-                    configured.ModelId);
-                var otherMeta = view.Lookup(null, configured.ProviderId, configured.ProviderLabel, configured.ModelId);
-                extraResolved.Add(new KeyValuePair<ModelCatalogKey, ModelMetadata>(
-                    otherKey,
-                    ModelMetadataResolver.Resolve(configured.ModelId, otherMeta, null, null)));
-            }
-        }
-
+        var resolved = table.Resolve(model.ProviderId ?? string.Empty, model.ProviderLabel ?? string.Empty, model.ModelId);
         lock (_modelCatalogLock)
         {
-            if (writeTime == _modelCatalogWriteTimeUtc)
-            {
-                _resolvedModelMetadata[key] = resolved;
-                if (extraResolved is not null)
-                {
-                    for (var i = 0; i < extraResolved.Count; i++)
-                    {
-                        _resolvedModelMetadata[extraResolved[i].Key] = extraResolved[i].Value;
-                    }
-                }
-            }
+            table.Resolved[key] = resolved;
         }
 
         return resolved;
+    }
+
+    private ModelMetadataTable CurrentModelMetadataTable(DateTime catalogWriteTime, ModelCatalogView? view)
+    {
+        // Nothing here stats a file per call: the catalogue's write time and view come from the cache the caller has
+        // already refreshed, and an edit to settings.json or provider-models.json arrives through
+        // ReloadCompactionPolicySettings (the settings window's save path), which drops this table outright.
+        lock (_modelCatalogLock)
+        {
+            if (_modelMetadataTable is { } current && current.CatalogWriteTimeUtc == catalogWriteTime)
+            {
+                return current;
+            }
+        }
+
+        var providers = new Dictionary<string, ForgeEditableProvider>(StringComparer.OrdinalIgnoreCase);
+        foreach (var provider in ForgeSettingsStore.ListEditableProviders(_paths.SettingsPath, _paths.UserDataDirectory))
+        {
+            providers[provider.Id] = provider;
+        }
+
+        var table = new ModelMetadataTable(
+            catalogWriteTime,
+            view,
+            providers,
+            _paths.UserDataDirectory,
+            ForgeModelWindow.ReadDefault(_paths.SettingsPath));
+        lock (_modelCatalogLock)
+        {
+            _modelMetadataTable = table;
+        }
+
+        return table;
+    }
+
+    /// <summary>
+    /// The inputs the model metadata rule reads, snapshotted together so one (catalogue, settings, probe) state answers
+    /// every model question instead of re-reading files per model.
+    /// </summary>
+    private sealed class ModelMetadataTable(
+        DateTime catalogWriteTimeUtc,
+        ModelCatalogView? catalog,
+        Dictionary<string, ForgeEditableProvider> providers,
+        string dataDirectory,
+        ForgeWindowDefault defaultWindow)
+    {
+        private readonly Dictionary<string, IReadOnlyDictionary<string, ModelMetadata>> _probed = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Lock _probedLock = new();
+
+        public DateTime CatalogWriteTimeUtc { get; } = catalogWriteTimeUtc;
+
+        public Dictionary<ModelCatalogKey, ModelMetadata> Resolved { get; } = [];
+
+        public ModelMetadata Resolve(string providerId, string providerLabel, string modelId)
+        {
+            providers.TryGetValue(providerId, out var provider);
+            ForgeModelMetaOverride? overridden = null;
+            if (provider?.ModelMeta is { } meta && meta.TryGetValue(modelId, out var entry))
+            {
+                overridden = entry;
+            }
+
+            var snapshot = catalog is null
+                ? ModelMetadata.Unknown
+                : catalog.Lookup(provider?.PresetId, providerId, providerLabel, modelId);
+            Probed(providerId).TryGetValue(modelId, out var reported);
+            var resolved = ModelMetadataResolver.Resolve(
+                modelId,
+                snapshot,
+                reported,
+                ForgeModelWindow.OverrideMetadata(overridden));
+            return ForgeModelWindow.Apply(resolved, overridden?.ContextWindow is > 0, defaultWindow).Metadata;
+        }
+
+        private IReadOnlyDictionary<string, ModelMetadata> Probed(string providerId)
+        {
+            if (string.IsNullOrWhiteSpace(providerId))
+            {
+                return EmptyProbe;
+            }
+
+            lock (_probedLock)
+            {
+                if (!_probed.TryGetValue(providerId, out var table))
+                {
+                    table = ForgeProviderProbe.ReadCachedModelMetadata(dataDirectory, providerId);
+                    _probed[providerId] = table;
+                }
+
+                return table;
+            }
+        }
+
+        private static readonly Dictionary<string, ModelMetadata> EmptyProbe = new(StringComparer.Ordinal);
     }
 
     /// <summary>
@@ -1856,11 +1919,6 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         var view = snapshot is not null ? ModelCatalogView.Create(snapshot) : null;
         lock (_modelCatalogLock)
         {
-            if (writeTime != _modelCatalogWriteTimeUtc)
-            {
-                _resolvedModelMetadata.Clear();
-            }
-
             _modelCatalogWriteTimeUtc = writeTime;
             _modelCatalogSnapshot = snapshot;
             _modelCatalogView = view;
@@ -6835,6 +6893,11 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         if (_scriptWorkers is not null)
         {
             await _scriptWorkers.DisposeAsync().ConfigureAwait(false);
+        }
+
+        if (Interlocked.Exchange(ref _languagePool, null) is { } languagePool)
+        {
+            await languagePool.DisposeAsync().ConfigureAwait(false);
         }
 
         _webTools.Dispose();

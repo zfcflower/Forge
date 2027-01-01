@@ -23,6 +23,7 @@ internal static class ForgeKeymapCatalog
         new("window.newTerminal", "keymap.scope.window", "keymap.action.window.newTerminal", "Ctrl+OemTilde", false),
         new("window.openFilePalette", "keymap.scope.window", "keymap.action.window.openFilePalette", "Ctrl+P", false),
         new("window.openCommandPalette", "keymap.scope.window", "keymap.action.window.openCommandPalette", "Ctrl+Shift+P", false),
+        new("window.toggleCommandPalette", "keymap.scope.window", "keymap.action.window.toggleCommandPalette", "Ctrl+K", false),
         new("window.openSearchPalette", "keymap.scope.window", "keymap.action.window.openSearchPalette", "Ctrl+Shift+F", false),
         new("window.toggleSpeech", "keymap.scope.window", "keymap.action.window.toggleSpeech", "Alt+M", false),
         new("window.cancelSpeech", "keymap.scope.window", "keymap.action.window.cancelSpeech", "Alt+N", false),

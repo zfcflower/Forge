@@ -209,6 +209,91 @@ public sealed class ReviewAutoRereviewTests : IDisposable
         Assert.Equal(0, seed.Entries[step.Id].Rounds);
     }
 
+    /// <summary>
+    /// The step's own automatic re-review collides with a scope review naming that step, which takes no pending mark of its
+    /// own: it waits for that content to be released and then really runs, instead of being dropped as a failure.
+    /// </summary>
+    [Fact]
+    public async Task A_re_review_waits_for_a_scope_review_of_the_same_step_and_still_runs()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(directory);
+        await using var todos = new SqliteTodoStore(Path.Combine(directory, "todos-step-in-scope"));
+        var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
+        step = (await todos.UpdateAsync(step.Id, null, TodoStatus.Done, null, null, ct))!.Item;
+        step = (await todos.SetStepArtifactsAsync(
+            step.Id,
+            [new TodoArtifact(TodoArtifactKind.Commit, Sha1), new TodoArtifact(TodoArtifactKind.Commit, Sha2)],
+            Sha2,
+            null,
+            ct))!;
+
+        var seed = new SeedStepReviewStore();
+        // A delivered request-changes round whose commit delta is still unreviewed: the step earned an automatic re-review.
+        seed.Entries[step.Id] = new StepReviewEntry(
+            step.Id,
+            new StepReviewRecord(ReviewVerdict.RequestChanges, Sha1, DateTimeOffset.UtcNow, [Sha1]),
+            Rounds: 1);
+        var changeSets = new CountingChangeSets(directory);
+        var conclusions = new RecordingConclusions();
+        var endpoint = new CollectingEndpoint();
+        var provider = new SequencedReviewProvider();
+        var stepReviewed = new TaskCompletionSource<ReviewCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [],
+            Layers = new PromptLayers(BuiltInPrompts.System, null, null),
+            Todos = todos,
+            SessionMessages = () => endpoint,
+            Reviews = changeSets,
+            ReviewConclusions = conclusions,
+            StepReviewStore = seed,
+            ReviewFix = () => new ReviewFixPolicy(AutoFix: true, MaxRounds: 3),
+            ReviewCompleted = notice =>
+            {
+                if (string.Equals(notice.StepId, step.Id, StringComparison.Ordinal))
+                {
+                    stepReviewed.TrySetResult(notice);
+                }
+            },
+            Options = new AgentOptions { DefaultModel = new ModelSettings("model") },
+        });
+        host.CreateRoot(Session, directory);
+
+        Assert.True(host.Tools.TryGet(SpawnAgentTool.Name, out var spawnAgent));
+        var pool = new AgentSlotPool(2);
+        using var permit = pool.TryAcquire();
+        Assert.NotNull(permit);
+        ToolResult started;
+        using (AgentScope.Enter(NoOpAgentEventSink.Instance, "root", permit!))
+        {
+            started = await spawnAgent.InvokeAsync(
+                new ToolCall(
+                    "scope",
+                    SpawnAgentTool.Name,
+                    "{\"kind\":\"Reviewer\",\"task\":\"Review what the step changed\",\"review\":{\"steps\":[\"" + step.Id + "\"]}}"),
+                new ToolContext(Session, directory) { AgentId = "root", AgentName = "root" },
+                ct);
+        }
+
+        Assert.False(started.IsError, started.Content);
+        await provider.FirstEntered.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+
+        var reReview = host.RunAutoStepReviewForTestAsync(Session, directory, step.Id);
+        Assert.False(reReview.IsCompleted);
+
+        provider.FirstReply.SetResult(
+            "```json\n{\"verdict\":\"approve\",\"summary\":\"Looks right.\",\"findings\":[]}\n```");
+        var notice = await stepReviewed.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+        await reReview.WaitAsync(TimeSpan.FromMinutes(1), ct);
+
+        Assert.Equal(ReviewCompletionStatus.Finished, notice.Status);
+        Assert.Equal(ReviewVerdict.Approve, notice.Verdict);
+        Assert.Equal(ReviewVerdict.Approve, seed.Entries[step.Id].Record?.Verdict);
+        Assert.Equal(2, changeSets.Calls);
+    }
+
     private sealed class SequencedReviewProvider : IChatProvider
     {
         private int calls;

@@ -90,6 +90,13 @@ public sealed record ToolContext(string SessionId, string WorkingDirectory, int 
     /// <summary>The main session whose tab owns this agent tree, when different from <see cref="SessionId"/>.</summary>
     public string? OwnerSessionId { get; init; }
 
+    /// <summary>
+    /// The session that owns this agent tree: <see cref="OwnerSessionId"/> when set, else <see cref="SessionId"/>. A
+    /// sub-agent's own <see cref="SessionId"/> is its child session, which the app's session-scoped state (policy, approval
+    /// handler, tool host) is never registered under - code that hands the session to the app asks for this.
+    /// </summary>
+    public string ResolvedOwnerSessionId => string.IsNullOrEmpty(OwnerSessionId) ? SessionId : OwnerSessionId;
+
     /// <summary>Starts a background tool job; null where background work is unavailable (e.g. nested script calls).</summary>
     public IBackgroundJobSink? BackgroundJobs { get; init; }
 

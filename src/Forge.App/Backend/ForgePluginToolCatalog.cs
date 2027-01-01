@@ -320,7 +320,7 @@ internal sealed class ForgePluginToolCatalog : IDisposable
         }
 
         var argumentsJson = string.IsNullOrWhiteSpace(call.ArgumentsJson) ? "{}" : call.ArgumentsJson;
-        var tool = router.Resolve(run.Context.SessionId, call.ToolName);
+        var tool = router.Resolve(run.Context.ResolvedOwnerSessionId, call.ToolName);
         if (tool is null)
         {
             return Refused($"Unknown tool '{call.ToolName}'.");
@@ -363,7 +363,7 @@ internal sealed class ForgePluginToolCatalog : IDisposable
                 try
                 {
                     decision = await router.ApproveAsync(
-                            run.Context.SessionId,
+                            run.Context.ResolvedOwnerSessionId,
                             new ApprovalRequest(
                                 call.ToolName,
                                 argumentsJson,

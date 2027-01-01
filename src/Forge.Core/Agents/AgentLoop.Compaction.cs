@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Text;
@@ -1279,7 +1279,7 @@ public sealed partial class AgentLoop
             throw new CompactionFailedException("Nothing to compact yet", errorType: "compaction.unavailable");
         }
 
-        var contextWindow = policy.ContextLimitFor(model);
+        var contextWindow = policy.InputWindow(model);
         var configuredOutput = policy.OutputLimitFor(model);
         var initialMax = CompactionPolicy.FitOutputLimit(contextWindow, configuredOutput, budget, 0);
         var (conversation, supplied) = ApplyCompactionHook(
@@ -1442,7 +1442,7 @@ public sealed partial class AgentLoop
             previous is not null,
             policy.CompactionJobs);
         var window = policy.InputWindow(summaryModel);
-        var contextWindow = policy.ContextLimitFor(summaryModel);
+        var contextWindow = policy.InputWindow(summaryModel);
         var configuredOutput = policy.OutputLimitFor(summaryModel);
         var initialMax = CompactionPolicy.FitOutputLimit(contextWindow, configuredOutput, budget, 0);
         var (conversation, supplied) = ApplyCompactionHook(
@@ -1546,7 +1546,7 @@ public sealed partial class AgentLoop
         CompactionSpend spend,
         CancellationToken ct)
     {
-        var contextWindow = policy.ContextLimitFor(summaryModel);
+        var contextWindow = policy.InputWindow(summaryModel);
         var configuredOutput = policy.OutputLimitFor(summaryModel);
         var credentialId = CredentialIdFor(summaryModel);
         var history = WithoutTail(prepared, messages, keepSeq, summaryModel, credentialId);
