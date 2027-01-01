@@ -154,7 +154,8 @@ internal sealed record ForgeSessionLiveState(
     int ToolCount,
     string PartialText,
     string PartialThinking,
-    IReadOnlyList<ToolCall> ActiveTools)
+    IReadOnlyList<ToolCall> ActiveTools,
+    IReadOnlyList<ForgeTurnLiveStep> Steps)
 {
     public static readonly ForgeSessionLiveState Idle = new(
         IsRunning: false,
@@ -167,7 +168,8 @@ internal sealed record ForgeSessionLiveState(
         ToolCount: 0,
         PartialText: string.Empty,
         PartialThinking: string.Empty,
-        ActiveTools: []);
+        ActiveTools: [],
+        Steps: []);
 }
 
 /// <summary>One approval prompt waiting for the user, as a reopened window draws it again.</summary>
@@ -409,7 +411,8 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             int ToolCount,
             string PartialText,
             string PartialThinking,
-            IReadOnlyList<ToolCall> ActiveTools);
+            IReadOnlyList<ToolCall> ActiveTools,
+            IReadOnlyList<ForgeTurnLiveStep> Steps);
 
         private readonly Lock _gate = new();
         private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
@@ -520,7 +523,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             {
                 if (!_entries.TryGetValue(sessionId, out var entry) || entry.ActiveTurns <= 0)
                 {
-                    return new LiveTurnSnapshot(0, null, 0, 0, 0, string.Empty, string.Empty, []);
+                    return new LiveTurnSnapshot(0, null, 0, 0, 0, string.Empty, string.Empty, [], []);
                 }
 
                 List<ToolCall>? rootTools = null;
@@ -541,7 +544,8 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                     steps?.ToolCount ?? 0,
                     entry.PartialText.ToString(),
                     entry.PartialThinking.ToString(),
-                    rootTools ?? []);
+                    rootTools ?? [],
+                    steps?.Snapshot() ?? []);
             }
         }
 
@@ -6379,7 +6383,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         var hasActiveTurn = HasActiveTurn(sessionId);
         var turn = hasActiveTurn
             ? _sessionActivity.LiveTurn(sessionId)
-            : new SessionActivityTracker.LiveTurnSnapshot(0, null, 0, 0, 0, string.Empty, string.Empty, []);
+            : new SessionActivityTracker.LiveTurnSnapshot(0, null, 0, 0, 0, string.Empty, string.Empty, [], []);
         return new ForgeSessionLiveState(
             IsRunning: HasLiveWork(sessionId),
             HasActiveTurn: hasActiveTurn,
@@ -6391,7 +6395,8 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             ToolCount: turn.ToolCount,
             PartialText: turn.PartialText,
             PartialThinking: turn.PartialThinking,
-            ActiveTools: turn.ActiveTools);
+            ActiveTools: turn.ActiveTools,
+            Steps: turn.Steps);
     }
 
     /// <summary>The approval prompts waiting for the user in <paramref name="sessionId"/>, so a reopened window draws them again.</summary>

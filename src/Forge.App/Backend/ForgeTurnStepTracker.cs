@@ -7,6 +7,23 @@ namespace Forge.App.Backend;
 internal readonly record struct ForgeTurnStepSummary(int ToolCalls, string StepsJson, int SpillCount, long SpillBytes);
 
 /// <summary>
+/// One step of the round in flight, as a window attaching to that turn draws it: the stage card it belongs to and when it
+/// started and ended in absolute time, <c>EndedAt</c> null while the step still runs. The stored
+/// <see cref="TurnStepRecord"/> counts milliseconds from the round's start and only exists once the round has ended, so a
+/// window that arrives mid-round cannot read its steps from there.
+/// </summary>
+internal readonly record struct ForgeTurnLiveStep(
+    int Stage,
+    TurnStepKind Kind,
+    string Name,
+    string CallId,
+    string ToolKind,
+    DateTimeOffset StartedAt,
+    DateTimeOffset? EndedAt,
+    TurnStepStatus Status,
+    bool Background);
+
+/// <summary>
 /// Event-derived turn steps for the metrics row: mirrors the live transcript's stage grouping and step durations so a
 /// reopened turn draws the same bar the live one did instead of re-deriving durations from message clocks.
 /// </summary>
@@ -80,6 +97,35 @@ internal sealed class ForgeTurnStepTracker
             {
                 return _toolCalls;
             }
+        }
+    }
+
+    /// <summary>
+    /// The steps recorded so far in the round, in absolute time, for a window attaching to the turn it runs: what
+    /// <see cref="Finish"/> would encode, except that a step still in flight keeps <c>EndedAt</c> null. Nothing is closed or
+    /// finished here, so the live steps keep counting.
+    /// </summary>
+    internal IReadOnlyList<ForgeTurnLiveStep> Snapshot()
+    {
+        lock (_gate)
+        {
+            var steps = new List<ForgeTurnLiveStep>(_steps.Count);
+            for (var i = 0; i < _steps.Count; i++)
+            {
+                var step = _steps[i];
+                steps.Add(new ForgeTurnLiveStep(
+                    step.Stage,
+                    step.Kind,
+                    step.Name,
+                    step.CallId,
+                    step.ToolKind,
+                    step.StartedAt,
+                    step.EndedAt,
+                    step.Status,
+                    step.IsTool && step.CallId.Length > 0 && _backgroundCalls.Contains(step.CallId)));
+            }
+
+            return steps;
         }
     }
 
