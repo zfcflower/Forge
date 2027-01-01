@@ -869,9 +869,9 @@ internal sealed partial class ForgeSettingsWindowApp
             _acpStatus = Loc.Instance.Format("providers.acp.usingLocal", entry.Name);
             var providers = CurrentProviders();
             var baseName = string.IsNullOrWhiteSpace(entry.Name) ? entry.Id : entry.Name.Trim();
-            var displayName = UniqueAcpDisplayName(providers, baseName);
+            var displayName = UniqueAcpDisplayName(providers, AcpProviderIdentity.Name(baseName));
             var provider = BuildNewAcpProvider(
-                UniqueAcpProviderId(providers, "acp"),
+                UniqueAcpProviderId(providers, AcpProviderIdentity.Id(baseName)),
                 displayName,
                 local.Command,
                 local.Arguments,
@@ -1050,8 +1050,8 @@ internal sealed partial class ForgeSettingsWindowApp
             if (addAnother)
             {
                 var baseName = string.IsNullOrWhiteSpace(entry.Name) ? entry.Id : entry.Name.Trim();
-                var displayName = UniqueAcpDisplayName(providers, baseName);
-                var accountId = UniqueAcpProviderId(providers, "acp");
+                var displayName = UniqueAcpDisplayName(providers, AcpProviderIdentity.Name(baseName));
+                var accountId = UniqueAcpProviderId(providers, AcpProviderIdentity.Id(baseName));
                 var accountDirectory = Path.Combine(DataDir, "acp", "accounts", accountId);
                 Directory.CreateDirectory(accountDirectory);
                 provider = BuildNewAcpProvider(
@@ -1084,9 +1084,10 @@ internal sealed partial class ForgeSettingsWindowApp
 
                 if (existing.Count == 0)
                 {
+                    var baseName = string.IsNullOrWhiteSpace(entry.Name) ? entry.Id : entry.Name.Trim();
                     provider = BuildNewAcpProvider(
-                        UniqueAcpProviderId(providers, "acp"),
-                        string.IsNullOrWhiteSpace(entry.Name) ? entry.Id : entry.Name.Trim(),
+                        UniqueAcpProviderId(providers, AcpProviderIdentity.Id(baseName)),
+                        UniqueAcpDisplayName(providers, AcpProviderIdentity.Name(baseName)),
                         installed.Command,
                         installed.Arguments,
                         ForgeAcpService.CopyRegistryEnvironment(installed.Environment),
@@ -1212,11 +1213,11 @@ internal sealed partial class ForgeSettingsWindowApp
 
             var executable = AcpInstaller.LocateOnPath(commandText) ?? commandText;
             var nameText = _acpManualNameEditor.Text.ToString().Trim();
-            var displayName = nameText.Length == 0 ? commandText : nameText;
+            var baseName = nameText.Length == 0 ? commandText : nameText;
             var providers = CurrentProviders();
             var provider = BuildNewAcpProvider(
-                UniqueAcpProviderId(providers, "acp"),
-                displayName,
+                UniqueAcpProviderId(providers, AcpProviderIdentity.Id(baseName)),
+                UniqueAcpDisplayName(providers, AcpProviderIdentity.Name(baseName)),
                 executable,
                 ForgeAcpService.ParseArguments(_acpManualArgsEditor.Text.ToString()),
                 ForgeAcpService.ParseEnvironment(_acpManualEnvEditor.Text.ToString()),
