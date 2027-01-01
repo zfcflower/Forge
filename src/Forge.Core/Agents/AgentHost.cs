@@ -343,7 +343,9 @@ public sealed class AgentHost : IDisposable
                 {
                     RequestAutoStepReview(context, step);
                     return ValueTask.CompletedTask;
-                }));
+                },
+                // Read live: SetAgentReview flips the same switch on the spawn tool, and the reminder follows it.
+                () => spawnAgentTool?.OffersStepReviews == true));
             builtIns.Add(new TodoPromoteTool(todos));
             builtIns.Add(new TodoRemoveTool(todos, stepReviews, options.StepCommitter));
             builtIns.Add(new TodoWriteTool(todos, options.StepCommitter));

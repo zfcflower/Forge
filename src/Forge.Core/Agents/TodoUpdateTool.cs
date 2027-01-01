@@ -27,12 +27,14 @@ public sealed class TodoUpdateTool : ITool
     private readonly IStepCommitter? committer;
     private readonly StepReviewLedger? ledger;
     private readonly Func<ToolContext, TodoItem, CancellationToken, ValueTask>? stepDone;
+    private readonly Func<bool>? stepReviews;
 
     public TodoUpdateTool(
         ITodoStore store,
         IStepCommitter? committer = null,
         StepReviewLedger? ledger = null,
-        Func<ToolContext, TodoItem, CancellationToken, ValueTask>? stepDone = null)
+        Func<ToolContext, TodoItem, CancellationToken, ValueTask>? stepDone = null,
+        Func<bool>? stepReviews = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         this.store = store;
@@ -41,6 +43,7 @@ public sealed class TodoUpdateTool : ITool
         this.committer = committer;
         this.ledger = ledger;
         this.stepDone = stepDone;
+        this.stepReviews = stepReviews;
     }
 
     public ToolDefinition Definition => new(Name, Description, SchemaJson);
@@ -202,6 +205,19 @@ public sealed class TodoUpdateTool : ITool
                 }
             }
 
+            string? reviewNudge = null;
+            if (outcome.Item.Status == TodoStatus.Done)
+            {
+                try
+                {
+                    reviewNudge = await StepReviewNudgeAsync(context, completed, commitResult, commitSucceeded, ct).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException)
+                {
+                    ForgeLog.Warn("review", $"the step review reminder for '{completed.Id}' could not be built: {exception.Message}");
+                }
+            }
+
             var groupsAfter = groupStore is not null
                 ? await groupStore.ListGroupsAsync(context.SessionId, ct).ConfigureAwait(false)
                 : [];
@@ -220,6 +236,7 @@ public sealed class TodoUpdateTool : ITool
             var text = TodoToolSupport.WithNudges(
                 builder.ToString(),
                 nextNudge,
+                reviewNudge,
                 consistency,
                 planComplete);
             return new ToolResult(text);
@@ -297,6 +314,48 @@ public sealed class TodoUpdateTool : ITool
         }
 
         return "plan complete — write a cumulative overall summary with todo_plan_summary covering EVERYTHING done across all tasks, not just the last step, in PR-body shape (## Summary / ## Changes / ## Testing).";
+    }
+
+    /// <summary>
+    /// The one review the agent has to start itself: a step that just completed with a change set no verdict covers and that
+    /// the host will not re-review on its own. Silent while agent-triggered step reviews are off, for a step that changed no
+    /// files, and whenever the host owns the step's next review (a delivered auto-fix round), so the reminder never asks for
+    /// a second review of the same delta.
+    /// </summary>
+    private async ValueTask<string?> StepReviewNudgeAsync(
+        ToolContext context,
+        TodoItem step,
+        StepCommitResult? commit,
+        bool commitSucceeded,
+        CancellationToken ct)
+    {
+        if (ledger is null || stepReviews?.Invoke() != true || context.AgentDepth != 0 || !commitSucceeded)
+        {
+            return null;
+        }
+
+        if (commit is not ({ Outcome: StepCommitOutcome.Committed } or { ChangePathsAttached: true }))
+        {
+            return null;
+        }
+
+        await ledger.EnsureLoadedAsync(context.SessionId, ct).ConfigureAwait(false);
+        if (ledger.TryGetReviewPending(context.SessionId, step.Id, out _)
+            || ledger.Rounds(context.SessionId, step.Id) < 0
+            || ledger.CanAutoRereview(context.SessionId, step))
+        {
+            return null;
+        }
+
+        var unreviewed = step.AllCommitIds().Count > 0
+            ? ledger.UnreviewedShas(context.SessionId, step).Count > 0
+            : ledger.Find(context.SessionId, step.Id) is null;
+        if (!unreviewed)
+        {
+            return null;
+        }
+
+        return "review: step " + step.Id + " changed files — request its step review with spawn_agent (kind: \"Reviewer\", review.stepId: \"" + step.Id + "\").";
     }
 
     private async ValueTask<string?> PlanCompleteNudgeAsync(ToolContext context, TodoPlanView plan, CancellationToken ct)
