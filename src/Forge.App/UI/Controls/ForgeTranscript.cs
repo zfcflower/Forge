@@ -1030,10 +1030,6 @@ public static class ForgeTranscript
             {
                 var tile = ui.Column(id: index, role: Role.Button, label: attachment.Name)
                     .Size(72f)
-                    .Radius(6f)
-                    .Border(1f, p.Border)
-                    .Fill(p.SurfaceSubtle)
-                    .Clip()
                     .Cursor(PointerCursor.Pointer)
                     .Tooltip(attachment.Name);
                 if (callbacks.OnOpenAttachment is not null)
@@ -1046,7 +1042,10 @@ public static class ForgeTranscript
                     ui.Image(image, id: index + 100, label: attachment.Name)
                         .Width(72f)
                         .Height(72f)
-                        .Fit(ImageFit.Cover);
+                        .Fit(ImageFit.Cover)
+                        .Radius(6f)
+                        .Border(1f, p.Border)
+                        .Fill(p.SurfaceSubtle);
                 }
 
                 return;

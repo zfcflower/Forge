@@ -747,7 +747,12 @@ public static class ForgeComposer
                                                         {
                                                             if (att.Thumbnail is not null)
                                                             {
-                                                                ui.Image(att.Thumbnail).Size(18f, 18f).Fit(ImageFit.Cover).Decorative();
+                                                                ui.Image(att.Thumbnail)
+                                                                    .Size(18f, 18f)
+                                                                    .Fit(ImageFit.Cover)
+                                                                    .Radius(3f)
+                                                                    .Border(1f, p.Border)
+                                                                    .Decorative();
                                                             }
                                                             else
                                                             {
@@ -904,7 +909,12 @@ public static class ForgeComposer
                                                     {
                                                         if (att.Thumbnail is not null)
                                                         {
-                                                            ui.Image(att.Thumbnail).Size(56f, 56f).Fit(ImageFit.Cover).Decorative();
+                                                            ui.Image(att.Thumbnail)
+                                                                .Size(56f, 56f)
+                                                                .Fit(ImageFit.Cover)
+                                                                .Radius(6f)
+                                                                .Border(1f, p.Border)
+                                                                .Decorative();
                                                         }
                                                         else
                                                         {
