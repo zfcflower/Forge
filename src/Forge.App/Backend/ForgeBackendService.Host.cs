@@ -361,7 +361,8 @@ internal sealed partial class ForgeBackendService
             Tools = [],
             Agents = ResolveAgentDefinitions(workspaceDir, model, surface.Skills),
             SpawnModels = new ForgeSpawnModelResolver(
-                () => ForgeProviderConfigReader.Load(_paths.SettingsPath, _paths.UserDataDirectory).Models).Resolve,
+                () => ForgeProviderConfigReader.Load(_paths.SettingsPath, _paths.UserDataDirectory).Models,
+                ResolveThinkingSteps).Resolve,
             Layers = layers,
             Store = _sessions,
             ToolOutputs = _toolOutputs,
@@ -477,7 +478,8 @@ internal sealed partial class ForgeBackendService
             SkillTool = new ForgeSkillTool(() => skills),
             ModelsTool = new ForgeModelsTool(
                 () => ForgeProviderConfigReader.Load(_paths.SettingsPath, _paths.UserDataDirectory).Models,
-                () => ForgeSettingsStore.LoadPreferencesSnapshot(_paths.SettingsPath).ModelsHidden ?? []),
+                () => ForgeSettingsStore.LoadPreferencesSnapshot(_paths.SettingsPath).ModelsHidden ?? [],
+                ResolveThinkingSteps),
             GitTools = gitEnabled ? new GitTools(_git, BuildGitToolSettings(), _commitScopes, _turnCheckpoints) : null,
             ReviewTools = gitEnabled
                 ? ReviewCommentTools.Create(

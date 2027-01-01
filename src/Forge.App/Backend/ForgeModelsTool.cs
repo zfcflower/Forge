@@ -12,7 +12,8 @@ namespace Forge.App.Backend;
 /// </summary>
 internal sealed class ForgeModelsTool(
     Func<IReadOnlyList<ForgeConfiguredModel>> loadModels,
-    Func<IReadOnlyList<string>> loadHidden) : ITool
+    Func<IReadOnlyList<string>> loadHidden,
+    Func<string?, string?, string?, bool, IReadOnlyList<ThinkingEffort>> resolveSteps) : ITool
 {
     public const string Name = "models";
 
@@ -50,7 +51,9 @@ internal sealed class ForgeModelsTool(
             return Refused(ToolArgumentError.NotJson(Name, exception.Message));
         }
 
-        var providers = ProjectProviders();
+        var configured = loadModels();
+        var providers = ProjectProviders(configured);
+        var acpProviders = ForgeConfiguredModels.AcpProviderIds(configured);
         if (providers.Count == 0)
         {
             return Refused("no provider is connected: connect one in Settings > Providers.");
@@ -125,7 +128,11 @@ internal sealed class ForgeModelsTool(
                     break;
                 }
 
-                var steps = ThinkingLevels.For(model);
+                var steps = resolveSteps(
+                    model,
+                    provider.ProviderId,
+                    provider.DisplayName,
+                    acpProviders.Contains(provider.ProviderId));
                 builder.Append("  ").Append(model.PadRight(width)).Append("  thinking: ")
                     .Append(steps.Count > 0 ? string.Join(", ", steps.Select(StepName)) : "off").Append('\n');
                 lines++;
@@ -142,9 +149,8 @@ internal sealed class ForgeModelsTool(
         return new ValueTask<ToolResult>(new ToolResult(builder.ToString().TrimEnd()));
     }
 
-    private List<ProviderModels> ProjectProviders()
+    private static List<ProviderModels> ProjectProviders(IReadOnlyList<ForgeConfiguredModel> models)
     {
-        var models = loadModels();
         var map = new Dictionary<string, (string Label, List<string> Models)>(StringComparer.OrdinalIgnoreCase);
         var order = new List<string>();
         foreach (var model in models)
@@ -214,14 +220,18 @@ internal sealed class ForgeModelsTool(
 /// Resolves <c>spawn_agent</c>'s per-spawn model override against the configured providers: exact/normalised/fragment
 /// model lookup, provider narrowing, thinking-step clamping and actionable refusals.
 /// </summary>
-internal sealed class ForgeSpawnModelResolver(Func<IReadOnlyList<ForgeConfiguredModel>> loadModels)
+internal sealed class ForgeSpawnModelResolver(
+    Func<IReadOnlyList<ForgeConfiguredModel>> loadModels,
+    Func<string?, string?, string?, bool, IReadOnlyList<ThinkingEffort>> resolveSteps)
 {
     private const int MaxCandidates = 20;
 
     public SpawnModelChoice Resolve(SpawnModelRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var providers = Project(loadModels());
+        var configured = loadModels();
+        var providers = Project(configured);
+        var acpProviders = ForgeConfiguredModels.AcpProviderIds(configured);
         if (providers.Count == 0)
         {
             return SpawnModelChoice.Refused("no provider is connected: connect one in Settings > Providers before choosing a model.");
@@ -300,7 +310,11 @@ internal sealed class ForgeSpawnModelResolver(Func<IReadOnlyList<ForgeConfigured
             }
         }
 
-        var accepted = ThinkingLevels.For(model);
+        var accepted = resolveSteps(
+            model,
+            providerId,
+            ForgeConfiguredModels.ProviderLabel(configured, providerId),
+            providerId is not null && acpProviders.Contains(providerId));
         var preferred = thinkingText is null ? request.Current.Thinking : requested;
         var thinking = ForgeUsageFormatter.ClampThinkingEffort(preferred, accepted);
         string? note = null;
@@ -375,4 +389,45 @@ internal sealed class ForgeSpawnModelResolver(Func<IReadOnlyList<ForgeConfigured
 
     private static string UnknownProvider(string text, IReadOnlyList<ProviderModels> providers) =>
         $"unknown provider '{text}'; connected: {string.Join(", ", providers.Select(static p => p.ProviderId + " (" + p.DisplayName + ")"))}.";
+}
+
+/// <summary>
+/// The facts the models tool and the spawn resolver both read off the configured models, kept in one place so the two cannot
+/// disagree about which providers are ACP or what a provider is called.
+/// </summary>
+internal static class ForgeConfiguredModels
+{
+    /// <summary>The provider ids whose models run through an ACP agent: they report their own thinking levels.</summary>
+    public static HashSet<string> AcpProviderIds(IReadOnlyList<ForgeConfiguredModel> models)
+    {
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < models.Count; i++)
+        {
+            if (models[i].IsAcp && !string.IsNullOrWhiteSpace(models[i].ProviderId))
+            {
+                ids.Add(models[i].ProviderId);
+            }
+        }
+
+        return ids;
+    }
+
+    /// <summary>The label a connected provider shows, or <c>null</c> when the id names no configured provider.</summary>
+    public static string? ProviderLabel(IReadOnlyList<ForgeConfiguredModel> models, string? providerId)
+    {
+        if (string.IsNullOrWhiteSpace(providerId))
+        {
+            return null;
+        }
+
+        for (var i = 0; i < models.Count; i++)
+        {
+            if (string.Equals(models[i].ProviderId, providerId, StringComparison.OrdinalIgnoreCase))
+            {
+                return string.IsNullOrWhiteSpace(models[i].ProviderLabel) ? models[i].ProviderId : models[i].ProviderLabel;
+            }
+        }
+
+        return null;
+    }
 }

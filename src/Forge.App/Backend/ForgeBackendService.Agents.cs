@@ -24,7 +24,26 @@ internal sealed partial class ForgeBackendService
             return null;
         }
 
-        return ResolveAgentTemplate(resolved, ForgeSettingsStore.LoadAgentDefaults(_paths.SettingsPath), fallbackModel);
+        return ResolveAgentTemplate(resolved, ForgeSettingsStore.LoadAgentDefaults(_paths.SettingsPath), fallbackModel, AcpProviderIds());
+    }
+
+    /// <summary>
+    /// The connected provider ids whose models run through an ACP agent. Those report their own thinking levels, so they are
+    /// the providers whose steps <see cref="ForgeBackendService.ResolveThinkingSteps"/> reads from the probe cache.
+    /// </summary>
+    private HashSet<string> AcpProviderIds()
+    {
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var models = LoadProviders().Models;
+        for (var i = 0; i < models.Count; i++)
+        {
+            if (models[i].IsAcp)
+            {
+                ids.Add(models[i].ProviderId);
+            }
+        }
+
+        return ids;
     }
 
     private IReadOnlyList<AgentDefinition> ResolveAgentDefinitions(
@@ -34,11 +53,12 @@ internal sealed partial class ForgeBackendService
     {
         var templates = ForgeComposerTemplates.Resolve(ForgeSettingsStore.UserForgeDirectory, workspaceDir);
         var defaults = ForgeSettingsStore.LoadAgentDefaults(_paths.SettingsPath);
+        var acpProviderIds = AcpProviderIds();
         var merged = new List<AgentDefinition>(templates.ResolvedAgents.Count + BuiltInAgents.All.Count);
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var resolved in templates.ResolvedAgents)
         {
-            var definition = ResolveAgentTemplate(resolved, defaults, fallbackModel);
+            var definition = ResolveAgentTemplate(resolved, defaults, fallbackModel, acpProviderIds);
             if (names.Add(definition.Name))
             {
                 merged.Add(skills is null ? definition : skills.Decorate(definition));
@@ -56,10 +76,11 @@ internal sealed partial class ForgeBackendService
         return merged;
     }
 
-    private static AgentDefinition ResolveAgentTemplate(
+    private AgentDefinition ResolveAgentTemplate(
         ResolvedAgent resolved,
         IReadOnlyDictionary<string, ForgeAgentDefaultEntry> defaults,
-        ForgeConfiguredModel fallbackModel)
+        ForgeConfiguredModel fallbackModel,
+        IReadOnlySet<string> acpProviderIds)
     {
         var definition = resolved.Definition;
         if (!string.Equals(definition.Model.Model, "default", StringComparison.OrdinalIgnoreCase))
@@ -84,7 +105,13 @@ internal sealed partial class ForgeBackendService
             var thinking = Enum.TryParse<ThinkingEffort>(entry.Thinking, ignoreCase: true, out var parsed)
                 ? parsed
                 : ThinkingEffort.Off;
-            thinking = ForgeUsageFormatter.ClampThinkingEffort(thinking, ThinkingLevels.For(entry.Model));
+            thinking = ForgeUsageFormatter.ClampThinkingEffort(
+                thinking,
+                ResolveThinkingSteps(
+                    entry.Model,
+                    entry.ProviderId,
+                    providerLabel: null,
+                    !string.IsNullOrWhiteSpace(entry.ProviderId) && acpProviderIds.Contains(entry.ProviderId)));
             model = new ModelSettings(entry.Model, thinking, null, entry.ProviderId);
         }
         else

@@ -1593,22 +1593,23 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         return resolved;
     }
 
-    public IReadOnlyList<ThinkingEffort> ResolveThinkingSteps(string? modelId, string? providerId, string? providerLabel)
+    /// <summary>
+    /// The thinking steps the app accepts for one model on one provider: what an ACP agent reported for the model (its own
+    /// thought levels), else the built-in table, else the fetched model catalog. Every surface asks this one question, so the
+    /// reasoning dial, the settings picker, the agent defaults, the models tool and spawn_agent's clamp cannot drift apart.
+    /// </summary>
+    public IReadOnlyList<ThinkingEffort> ResolveThinkingSteps(
+        string? modelId,
+        string? providerId,
+        string? providerLabel,
+        bool isAcp = false)
     {
-        var known = ThinkingLevels.For(modelId);
-        if (known.Count > 1 || string.IsNullOrWhiteSpace(modelId))
-        {
-            return known;
-        }
-
+        var providerSteps = isAcp
+            ? ForgeProviderProbe.ReadCachedAcpThinkingSteps(_paths.UserDataDirectory, providerId ?? string.Empty, modelId)
+            : null;
         var (_, _, view) = GetCachedModelCatalog();
-        if (view is null)
-        {
-            return known;
-        }
-
-        var catalogSteps = view.ReasoningStepsFor(null, providerId, providerLabel, modelId);
-        return catalogSteps is { Count: > 0 } ? catalogSteps : known;
+        var catalogSteps = view?.ReasoningStepsFor(null, providerId, providerLabel, modelId);
+        return ThinkingLevels.Resolve(modelId, providerSteps, catalogSteps);
     }
 
     public Task<TokenUsage> LoadSessionTokenUsageAsync(string sessionId, long beforeSeq, CancellationToken ct) =>

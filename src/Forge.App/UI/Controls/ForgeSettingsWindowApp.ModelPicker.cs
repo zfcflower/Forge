@@ -166,22 +166,13 @@ internal sealed partial class ForgeSettingsWindowApp
         return ThinkingLevels.For(model);
     }
 
-    private IReadOnlyList<ThinkingEffort> ProviderThinkingSteps(ForgeEditableProvider provider, string model)
-    {
-        if (provider.IsAcp || string.Equals(provider.Protocol, "acp", StringComparison.OrdinalIgnoreCase))
-        {
-            return ForgeProviderProbe.ReadCachedAcpThinkingSteps(DataDir, provider.Id, model);
-        }
-
-        var known = ThinkingLevels.For(model);
-        if (known.Count > 1)
-        {
-            return known;
-        }
-
-        var catalogSteps = _modelPickerCatalogView.ReasoningStepsFor(provider.PresetId, provider.Id, provider.Name, model);
-        return catalogSteps is { Count: > 0 } ? catalogSteps : known;
-    }
+    private IReadOnlyList<ThinkingEffort> ProviderThinkingSteps(ForgeEditableProvider provider, string model) =>
+        ThinkingLevels.Resolve(
+            model,
+            provider.IsAcp || string.Equals(provider.Protocol, "acp", StringComparison.OrdinalIgnoreCase)
+                ? ForgeProviderProbe.ReadCachedAcpThinkingSteps(DataDir, provider.Id, model)
+                : null,
+            _modelPickerCatalogView.ReasoningStepsFor(provider.PresetId, provider.Id, provider.Name, model));
 
     private static ThinkingEffort ThinkingFromToken(string? token) => token?.Trim().ToLowerInvariant() switch
     {

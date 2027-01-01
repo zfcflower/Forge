@@ -116,6 +116,34 @@ public static class ThinkingLevels
     }
 
     /// <summary>
+    /// The steps the app accepts for one model on one provider - the one answer every reader asks for. What the provider
+    /// itself reports wins (an ACP agent advertises its own thought levels, so its list is authoritative even when that list
+    /// is off alone), then this table, then the fetched model catalog, and a model none of them knows stays
+    /// <see cref="ThinkingEffort.Off"/> alone.
+    /// </summary>
+    /// <param name="modelId">The model id as the provider spells it.</param>
+    /// <param name="providerSteps">The steps the provider reported for this model, or <c>null</c> when it reports none.</param>
+    /// <param name="catalogSteps">The steps the fetched model catalog knows for this model, or <c>null</c>.</param>
+    public static IReadOnlyList<ThinkingEffort> Resolve(
+        string? modelId,
+        IReadOnlyList<ThinkingEffort>? providerSteps,
+        IReadOnlyList<ThinkingEffort>? catalogSteps)
+    {
+        if (providerSteps is { Count: > 0 })
+        {
+            return providerSteps;
+        }
+
+        var known = For(modelId);
+        if (known.Count > 1)
+        {
+            return known;
+        }
+
+        return catalogSteps is { Count: > 0 } ? catalogSteps : known;
+    }
+
+    /// <summary>
     /// True for the only suffixes a known id may carry: a dated snapshot (<c>-20250929</c>), a dated snapshot plus a
     /// release (<c>-20250929-v1</c>), or <c>-latest</c>. Anything else — a version bump such as <c>.7</c>, extra words or a
     /// shorter date — names a different model, not a snapshot of a known one, so it must not inherit the known id's steps.

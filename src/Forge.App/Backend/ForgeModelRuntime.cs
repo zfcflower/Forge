@@ -253,19 +253,12 @@ internal sealed class ForgeModelRuntime
             return null;
         }
 
-        var steps = ThinkingLevels.For(candidate.ModelId);
-        if (steps.Count <= 1)
-        {
-            var catalogSteps = _catalog.ReasoningStepsFor(
-                target?.PresetId,
-                candidate.ProviderId,
-                candidate.ProviderLabel,
-                candidate.ModelId);
-            if (catalogSteps is { Count: > 0 })
-            {
-                steps = catalogSteps;
-            }
-        }
+        var steps = ThinkingLevels.Resolve(
+            candidate.ModelId,
+            candidate.IsAcp
+                ? ForgeProviderProbe.ReadCachedAcpThinkingSteps(_dataDirectory, candidate.ProviderId, candidate.ModelId)
+                : null,
+            _catalog.ReasoningStepsFor(target?.PresetId, candidate.ProviderId, candidate.ProviderLabel, candidate.ModelId));
 
         var thinking = Enum.TryParse<ThinkingEffort>(entry.Thinking, ignoreCase: true, out var parsed)
             ? parsed

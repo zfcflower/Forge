@@ -143,7 +143,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             providerName = info.ProviderName;
         }
 
-        var allowed = _backend?.ResolveThinkingSteps(modelId, providerId, providerName) ?? ThinkingLevels.For(modelId);
+        var allowed = _backend?.ResolveThinkingSteps(modelId, providerId, providerName, GetComposerCurrentConfiguredModel()?.IsAcp == true)
+            ?? ThinkingLevels.For(modelId);
         if (allowed.Count == 0)
         {
             _activeThinkingEfforts = [];
