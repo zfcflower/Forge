@@ -116,6 +116,19 @@ public sealed class ForgeComposerDocument : DocumentState
     }
 
     /// <summary>
+    /// Removes the selected text as soon as an IME composition starts over it, so the preedit takes its place
+    /// immediately instead of waiting for the commit. CushtyUI's <see cref="DocumentState.SetPreedit"/> leaves the
+    /// selection in the text until the committed input replaces it.
+    /// </summary>
+    public void DeleteSelectionForPreedit()
+    {
+        if (!Preedit.IsEmpty && HasSelection)
+        {
+            DeleteBackward();
+        }
+    }
+
+    /// <summary>
     /// Puts <paramref name="insert"/> in place of <paramref name="removeLength"/> characters from
     /// <paramref name="start"/> and selects from <paramref name="selectionStart"/> to <paramref name="selectionEnd"/>.
     /// </summary>

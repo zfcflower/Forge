@@ -102,6 +102,7 @@ public sealed partial class ForgeFloatingPanelWindowApp : CushtyUI.App, IForgeFl
     {
         base.Started(ui);
         ForgeWindowShell.SuppressTaskbarButtonForOwnedWindow(Window);
+        ForgeWindowShell.ApplyWindowIcon(Window);
         ForgeFonts.RegisterWindow(this);
         _trackedWindow = Window;
         ForgeNotificationWindowTracker.Track(Window, rendersNotifications: true);

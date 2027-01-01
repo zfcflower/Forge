@@ -3109,6 +3109,7 @@ internal sealed partial class ForgeFloatingBottomTabWindowApp : CushtyUI.App, ID
     {
         base.Started(ui);
         ForgeWindowShell.SuppressTaskbarButtonForOwnedWindow(Window);
+        ForgeWindowShell.ApplyWindowIcon(Window);
         ForgeFonts.RegisterWindow(this);
         _trackedWindow = Window;
         ForgeNotificationWindowTracker.Track(Window, rendersNotifications: true);

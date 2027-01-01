@@ -460,6 +460,7 @@ internal sealed partial class ForgeSettingsWindowApp
         {
             base.Started(ui);
             ForgeWindowShell.SuppressTaskbarButtonForOwnedWindow(Window);
+            ForgeWindowShell.ApplyWindowIcon(Window);
             ForgeFonts.RegisterWindow(this);
             Forge.App.Backend.ForgeNotificationWindowTracker.Track(Window);
             ui.TextScale = _owner.UiTextScale;

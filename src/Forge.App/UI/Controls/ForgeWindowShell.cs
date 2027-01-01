@@ -18,6 +18,20 @@ public static class ForgeWindowShell
     private const long WsExAppWindow = 0x00040000L;
     private const long WsExToolWindow = 0x00000080L;
     private const uint DwmwaUseImmersiveDarkMode = 20u;
+    private const uint WmSetIcon = 0x0080u;
+    private const uint ImageIcon = 1u;
+    private const uint LrLoadFromFile = 0x0010u;
+    private const int IconSmall = 0;
+    private const int IconBig = 1;
+    private const int IconSmall2 = 2;
+    private const int SmCxIcon = 11;
+    private const int SmCyIcon = 12;
+    private const int SmCxSmIcon = 49;
+    private const int SmCySmIcon = 50;
+
+    private static nint _windowIconSmall;
+    private static nint _windowIconLarge;
+    private static bool _windowIconsLoaded;
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", ExactSpelling = true)]
     private static extern nint GetWindowLongPtrW(nint hWnd, int nIndex);
@@ -27,6 +41,75 @@ public static class ForgeWindowShell
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(nint hWnd, uint attribute, ref int value, uint size);
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageW", ExactSpelling = true)]
+    private static extern nint SendMessageW(nint hWnd, uint msg, nint wParam, nint lParam);
+
+    [DllImport("user32.dll", EntryPoint = "LoadImageW", ExactSpelling = true, SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern nint LoadImageW(nint hInst, string name, uint type, int cx, int cy, uint fuLoad);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern int GetSystemMetrics(int index);
+
+    /// <summary>
+    /// Replaces CushtyUI's RGBA-built window icon: it has an all-zero AND mask, so consumers that read the mask
+    /// instead of the alpha channel (Task Manager's window row) draw the transparent icon canvas as a solid colour
+    /// square. Loading the multi-size .ico keeps its proper mask on every window.
+    /// </summary>
+    public static void ApplyWindowIcon(AppWindow window)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var surface = window.Native;
+        if (surface.Kind != NativeSurfaceKind.Win32 || surface.Window == 0)
+        {
+            return;
+        }
+
+        if (!_windowIconsLoaded)
+        {
+            _windowIconsLoaded = true;
+            var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "forge.ico");
+            if (!File.Exists(iconPath))
+            {
+                ForgeLog.Warn("window", "application icon file is missing: " + iconPath);
+                return;
+            }
+
+            _windowIconSmall = LoadImageW(
+                0,
+                iconPath,
+                ImageIcon,
+                GetSystemMetrics(SmCxSmIcon),
+                GetSystemMetrics(SmCySmIcon),
+                LrLoadFromFile);
+            _windowIconLarge = LoadImageW(
+                0,
+                iconPath,
+                ImageIcon,
+                GetSystemMetrics(SmCxIcon),
+                GetSystemMetrics(SmCyIcon),
+                LrLoadFromFile);
+            if (_windowIconSmall == 0 || _windowIconLarge == 0)
+            {
+                ForgeLog.Warn("window", "could not load the application window icon: Win32 error " + Marshal.GetLastPInvokeError());
+            }
+        }
+
+        if (_windowIconSmall != 0)
+        {
+            SendMessageW(surface.Window, WmSetIcon, IconSmall, _windowIconSmall);
+            SendMessageW(surface.Window, WmSetIcon, IconSmall2, _windowIconSmall);
+        }
+
+        if (_windowIconLarge != 0)
+        {
+            SendMessageW(surface.Window, WmSetIcon, IconBig, _windowIconLarge);
+        }
+    }
 
     /// <summary>
     /// Keeps the native window frame and its first unpainted surface on the same light/dark side as the app theme,

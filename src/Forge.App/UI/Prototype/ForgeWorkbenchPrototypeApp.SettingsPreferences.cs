@@ -37,6 +37,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     {
         base.Started(ui);
         _uiThreadId = Environment.CurrentManagedThreadId;
+        ForgeWindowShell.ApplyWindowIcon(Window);
         ForgeFonts.RegisterWindow(this);
         _trackedWindow = Window;
         ForgeNotificationWindowTracker.Track(Window, rendersNotifications: true);

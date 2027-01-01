@@ -1645,6 +1645,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
     [Command]
     private void ComposerTextChanged()
     {
+        _composerEditor.DeleteSelectionForPreedit();
         var textChanged = _composerEditor.TextVersion != _lastNotifiedComposerTextVersion;
         ComposerInputChanged();
         _lastNotifiedComposerTextVersion = _composerEditor.TextVersion;

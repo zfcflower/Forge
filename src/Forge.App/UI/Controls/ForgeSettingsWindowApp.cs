@@ -172,6 +172,7 @@ internal sealed partial class ForgeSettingsWindowApp : CushtyUI.App, IDisposable
     {
         base.Started(ui);
         ForgeWindowShell.SuppressTaskbarButtonForOwnedWindow(Window);
+        ForgeWindowShell.ApplyWindowIcon(Window);
         _windowStarted = true;
         ApplyWindowTheme();
         ForgeFonts.RegisterWindow(this);
