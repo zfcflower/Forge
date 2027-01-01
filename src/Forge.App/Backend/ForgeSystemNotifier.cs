@@ -270,8 +270,10 @@ internal static class ForgeNotificationIdentity
     internal const string AppUserModelId = "dev.forge.app";
     internal const string DisplayName = "Forge";
     internal const string AppUserModelIdKey = @"Software\Classes\AppUserModelId\" + AppUserModelId;
+    private const string IconFileName = "forge.png";
 
-    internal static string IconPath => Path.Combine(AppContext.BaseDirectory, "Assets", "forge.png");
+    /// <summary>The icon shipped beside the executable; notify-send resolves it when the notification is raised.</summary>
+    internal static string IconPath => Path.Combine(AppContext.BaseDirectory, "Assets", IconFileName);
 
     internal static void RegisterWindows()
     {
@@ -280,15 +282,39 @@ internal static class ForgeNotificationIdentity
             return;
         }
 
-        RegisterWindows(Registry.CurrentUser);
+        RegisterWindows(Registry.CurrentUser, ForgeAppPaths.Create().UserDataDirectory);
     }
 
     [SupportedOSPlatform("windows")]
-    internal static void RegisterWindows(RegistryKey userRoot)
+    internal static void RegisterWindows(RegistryKey userRoot, string userDataDirectory)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(userDataDirectory);
         using var key = userRoot.CreateSubKey(AppUserModelIdKey)
             ?? throw new InvalidOperationException("The notification identity registry key could not be created.");
         key.SetValue("DisplayName", DisplayName);
-        key.SetValue("IconUri", IconPath);
+        // The shell resolves the per-AUMID icon from this path and caches it, so it must outlive the release folder it
+        // was unpacked from; the copy lives in the user's data directory. DisplayName is written first so a failed copy
+        // still leaves the toast attributed to Forge.
+        key.SetValue("IconUri", EnsureUserIcon(userDataDirectory));
+    }
+
+    /// <summary>
+    /// Copies the shipped icon to <c>Assets/forge.png</c> under <paramref name="userDataDirectory"/> when it is missing
+    /// or stale and returns that path.
+    /// </summary>
+    internal static string EnsureUserIcon(string userDataDirectory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(userDataDirectory);
+        var icon = File.ReadAllBytes(IconPath);
+        var directory = Path.Combine(userDataDirectory, "Assets");
+        var target = Path.Combine(directory, IconFileName);
+        if (File.Exists(target) && File.ReadAllBytes(target).AsSpan().SequenceEqual(icon))
+        {
+            return target;
+        }
+
+        Directory.CreateDirectory(directory);
+        File.WriteAllBytes(target, icon);
+        return target;
     }
 }
