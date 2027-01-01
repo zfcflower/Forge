@@ -270,4 +270,84 @@ public sealed class TodoStepReviewFlowTests : IDisposable
         var removed = Assert.Single(committer.Removed);
         Assert.Equal(first.Id, removed.Id);
     }
+
+    private static string ReviewNudgeOf(TodoItem step) =>
+        $"review: step {step.Id} changed files — request its step review with spawn_agent " +
+        $"(kind: \"Reviewer\", review.stepId: \"{step.Id}\").";
+
+    [Fact]
+    public async Task The_review_reminder_follows_the_agent_step_review_switch()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (todos, step) = await StepAsync("nudge-switch", ct);
+        await using var _ = todos;
+        var ledger = new StepReviewLedger();
+        var enabled = false;
+        var committer = new ScriptedCommitter(todos, _ => new StepCommitResult(StepCommitOutcome.Committed, Sha1, "Committed."));
+        var tool = new TodoUpdateTool(todos, committer, ledger, stepReviews: () => enabled);
+        await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"in_progress"}""", ct);
+
+        var off = await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"done"}""", ct);
+        Assert.False(off.IsError, off.Content);
+        Assert.Equal($"Updated: [x] Implement change — {step.Id}", off.Content);
+
+        enabled = true;
+        var on = await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"done"}""", ct);
+        Assert.False(on.IsError, on.Content);
+        Assert.Equal($"Updated: [x] Implement change — {step.Id}\n{ReviewNudgeOf(step)}", on.Content);
+    }
+
+    [Fact]
+    public async Task A_step_that_changed_no_files_has_no_review_to_request()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (todos, step) = await StepAsync("nudge-no-change", ct);
+        await using var _ = todos;
+        var committer = new ScriptedCommitter(todos, _ => new StepCommitResult(StepCommitOutcome.NoChanges, null, "No changes."));
+        var tool = new TodoUpdateTool(todos, committer, new StepReviewLedger(), stepReviews: () => true);
+        await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"in_progress"}""", ct);
+
+        var done = await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"done"}""", ct);
+
+        Assert.False(done.IsError, done.Content);
+        Assert.Equal($"Updated: [x] Implement change — {step.Id}", done.Content);
+    }
+
+    [Fact]
+    public async Task A_step_is_not_nudged_for_a_commit_its_verdict_already_covers()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (todos, step) = await StepAsync("nudge-reviewed", ct);
+        await using var _ = todos;
+        var ledger = new StepReviewLedger();
+        ledger.Record(Session, step.Id, ReviewVerdict.Approve, Sha1, [Sha1]);
+        var committer = new ScriptedCommitter(todos, _ => new StepCommitResult(StepCommitOutcome.Committed, Sha1, "Committed."));
+        var tool = new TodoUpdateTool(todos, committer, ledger, stepReviews: () => true);
+        await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"in_progress"}""", ct);
+
+        var done = await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"done"}""", ct);
+
+        Assert.False(done.IsError, done.Content);
+        Assert.Equal($"Updated: [x] Implement change — {step.Id}", done.Content);
+    }
+
+    [Fact]
+    public async Task The_host_owned_automatic_re_review_replaces_the_reminder()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (todos, step) = await StepAsync("nudge-auto-rereview", ct);
+        await using var _ = todos;
+        var ledger = new StepReviewLedger();
+        ledger.Record(Session, step.Id, ReviewVerdict.RequestChanges, Sha1, [Sha1]);
+        var committer = new ScriptedCommitter(todos, _ => new StepCommitResult(StepCommitOutcome.Committed, Sha2, "Committed."));
+        var tool = new TodoUpdateTool(todos, committer, ledger, stepReviews: () => true);
+        await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"in_progress"}""", ct);
+
+        var done = await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"done"}""", ct);
+
+        Assert.False(done.IsError, done.Content);
+        Assert.Equal($"Updated: [x] Implement change — {step.Id}", done.Content);
+        var stored = Assert.Single(await todos.ListAsync(Session, ct), item => item.Id == step.Id);
+        Assert.True(ledger.CanAutoRereview(Session, stored));
+    }
 }
