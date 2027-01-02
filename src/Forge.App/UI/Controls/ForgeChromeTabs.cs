@@ -57,6 +57,9 @@ public static class ForgeChromeTabs
     private const float TabClosePad = 4f;
     private const float TabIconSize = 14f;
     private const float TabCloseGap = 5f;
+    private const float TabHoverInsetX = 2f;
+    private const float TabHoverInsetY = 2f;
+    private const float TabSeparatorHeight = 14f;
 
     private static readonly VectorPath LeftFootFill = VectorPath.Parse(
         "M 0 6 L 0 5.5 C 3.0376 5.5 5.5 3.0376 5.5 0 L 6 0 L 6 6 Z",
@@ -136,15 +139,6 @@ public static class ForgeChromeTabs
 
         var stripRow = ui.Open(stripRowElement);
 
-        // Left lead-in gutter (5 px, matching the old PanelTabStrip StackPanel margin).
-        var leadGutter = ui.Box()
-            .Width(5f)
-            .Height(stripHeight);
-        if (dragRegionKey.HasValue)
-        {
-            leadGutter.Draggable(dragRegionKey.Value).Cursor(PointerCursor.Grab);
-        }
-
         var draggedIndex = -1;
         if (draggedTabKey.HasValue)
         {
@@ -158,11 +152,15 @@ public static class ForgeChromeTabs
             }
         }
 
+        // The 5 px lead-in gutter lives inside the scrolling lane so the first tab's outward left foot
+        // (which extends 5 px past the tab's left edge) is not clipped by the lane's scroll bounds.
         var tabLane = (laneId.HasValue ? ui.Row(id: laneId.Value) : ui.Row())
             .Grow()
             .MinWidth(0f)
+            .PadStart(5f)
             .Gap(0f)
             .ItemsEnd()
+            .RovingFocus(Roving.Tabs)
             .ScrollX()
             .Scrollbars(0f, false);
         if (onResize.HasValue)
@@ -190,6 +188,7 @@ public static class ForgeChromeTabs
         using (tabLane)
         {
             var renderedSlot = 0;
+            var previousInactive = false;
             for (var i = 0; i < tabs.Count; i++)
             {
                 if (i == draggedIndex && dropSlot >= 0)
@@ -200,6 +199,7 @@ public static class ForgeChromeTabs
                 if (dropSlot >= 0 && renderedSlot == dropSlot)
                 {
                     RenderTabDropPlaceholder(ui, p, gapElementId);
+                    previousInactive = false;
                 }
 
                 var tab = tabs[i];
@@ -208,7 +208,9 @@ public static class ForgeChromeTabs
                     p,
                     tab,
                     closeIcon,
-                    stripHeight);
+                    stripHeight,
+                    showLeftSeparator: !tab.IsActive && previousInactive);
+                previousInactive = !tab.IsActive;
                 renderedSlot++;
             }
 
@@ -267,7 +269,8 @@ public static class ForgeChromeTabs
         ForgePalette p,
         ForgeChromeTabSpec<TMessage> tab,
         VectorPath closeIcon,
-        float stripHeight)
+        float stripHeight,
+        bool showLeftSeparator)
         where TMessage : struct
     {
         var iconColor = tab.IconTone switch
@@ -282,14 +285,17 @@ public static class ForgeChromeTabs
         // Attach Role.Tab, OnClick, and Draggable directly to itemWrap (direct child of tabLane)
         // so CushtyUI's Drag.Slot / ui.DropSlot detects midpoint crossings against every sibling tab
         // immediately while click (<4px) vs horizontal drag (>=4px) remains cleanly disambiguated.
-        var itemWrap = ui.Row(id: tab.Id, role: Role.Tab, label: tab.Title)
+        var itemWrap = ui.Row(id: tab.Id, label: tab.Title)
             .Height(stripHeight)
             .PadTop(TabStripTopPad)
             .ItemsEnd()
             .Gap(0f)
+            .Fill(ColorF.Transparent)
+            .HoverFill(ColorF.Transparent)
             .Cursor(PointerCursor.Pointer)
             .Focusable(true)
             .FocusRing(true)
+            .Role(Role.Tab, tab.IsActive)
             .OnClick(tab.OnSelect)
             .OnKey(Keys.Enter, tab.OnSelect)
             .OnKey(Keys.Space, tab.OnSelect);
@@ -297,6 +303,7 @@ public static class ForgeChromeTabs
         if (tab.CanClose && tab.OnClose.HasValue)
         {
             itemWrap.OnMiddleClick(tab.OnClose.Value);
+            itemWrap.OnKey(Keys.Delete, tab.OnClose.Value);
         }
 
         if (tab.OnContextMenu.HasValue)
@@ -333,6 +340,34 @@ public static class ForgeChromeTabs
 
             using (tabShell)
             {
+                if (showLeftSeparator)
+                {
+                    ui.Box()
+                        .Absolute(0f, (ForgeMetrics.TabHeight - TabSeparatorHeight) * 0.5f)
+                        .Width(1f)
+                        .Height(TabSeparatorHeight)
+                        .Fill(p.BorderStrong)
+                        .HitTest(false);
+                }
+
+                if (!tab.IsActive)
+                {
+                    using (ui.Row()
+                        .Absolute(0f, 0f)
+                        .FillWidth()
+                        .FillHeight()
+                        .Pad(new Edges(TabHoverInsetX, TabHoverInsetY, TabHoverInsetX, TabHoverInsetY)))
+                    {
+                        ui.Box()
+                            .FillWidth()
+                            .FillHeight()
+                            .Radius(ForgeMetrics.RadiusButton)
+                            .SharesHover()
+                            .HoverFill(p.SurfaceHover)
+                            .HitTest(false);
+                    }
+                }
+
                 if (tab.IsActive)
                 {
                     // Top cap: clip at (TabHeight - FootViewBoxSize) so only top-left/top-right 5px corners round

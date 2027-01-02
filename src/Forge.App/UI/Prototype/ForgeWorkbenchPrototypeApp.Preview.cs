@@ -604,7 +604,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         var relativePath = tab.RelativePath;
         var workspaceRoot = tab.WorkspaceRoot;
         var version = tab.LoadVersion;
-        var isImage = IsChangesDocImagePath(relativePath) || relativePath.EndsWith(".svg", StringComparison.OrdinalIgnoreCase);
+        var isImage = IsPreviewImagePath(relativePath) || IsIcoImagePath(relativePath);
 
         if (_backend is null)
         {
@@ -644,17 +644,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     if (IsLfsPointer(firstBytes))
                     {
                         rich = BuildPlaceholder(fullPath, relativePath, RichPreviewKind.Placeholder, GetLfsPlaceholderText());
-                        isRich = true;
-                    }
-                    else if (IsPreviewImagePath(relativePath))
-                    {
-                        rich = new RichPreviewState
-                        {
-                            Kind = RichPreviewKind.Image,
-                            FullPath = fullPath,
-                            RelativePath = relativePath,
-                            Caption = "Image preview",
-                        };
                         isRich = true;
                     }
                     else
@@ -803,7 +792,22 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 }
                 else
                 {
-                    preview = ImageSource.FromEncoded(res.Bytes);
+                    var imageBytes = IsIcoBytes(res.Bytes) ? ExtractIcoFrame(res.Bytes) : res.Bytes;
+                    if (imageBytes is null)
+                    {
+                        error = Loc.Instance.Format("files.preview.image.decodeFailed", state.RelativePath);
+                    }
+                    else
+                    {
+                        preview = ImageSource.FromEncoded(imageBytes);
+                        if (!preview.Wait(TimeSpan.FromSeconds(30)) || preview.State == ImageState.Failed)
+                        {
+                            error = Loc.Instance.Format("files.preview.image.decodeFailed", state.RelativePath)
+                                + (string.IsNullOrEmpty(preview.Error) ? string.Empty : " " + preview.Error);
+                            preview.Dispose();
+                            preview = null;
+                        }
+                    }
                 }
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -962,7 +966,109 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         bytes.StartsWith("version https://git-lfs.github.com/spec/v1"u8);
 
     private static bool IsPreviewImagePath(string path) =>
-        Path.GetExtension(path).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp";
+        Path.GetExtension(path).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".bmp" or ".svg";
+
+    private static bool IsIcoImagePath(string path) =>
+        string.Equals(Path.GetExtension(path), ".ico", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsIcoBytes(ReadOnlySpan<byte> bytes) =>
+        bytes.Length >= 6 && bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 1 && bytes[3] == 0;
+
+    private static byte[]? ExtractIcoFrame(byte[] bytes)
+    {
+        if (!IsIcoBytes(bytes))
+        {
+            return null;
+        }
+
+        var count = BitConverter.ToUInt16(bytes, 4);
+        if (count == 0 || bytes.Length < 6 + (count * 16))
+        {
+            return null;
+        }
+
+        var bestOffset = -1;
+        var bestLength = 0;
+        var bestArea = -1;
+        for (var i = 0; i < count; i++)
+        {
+            var entry = 6 + (i * 16);
+            var width = bytes[entry] == 0 ? 256 : bytes[entry];
+            var height = bytes[entry + 1] == 0 ? 256 : bytes[entry + 1];
+            var length = BitConverter.ToInt32(bytes, entry + 8);
+            var offset = BitConverter.ToInt32(bytes, entry + 12);
+            if (length <= 0 || offset < 0 || offset > bytes.Length - length)
+            {
+                continue;
+            }
+
+            var area = width * height;
+            if (area > bestArea)
+            {
+                bestArea = area;
+                bestOffset = offset;
+                bestLength = length;
+            }
+        }
+
+        if (bestOffset < 0)
+        {
+            return null;
+        }
+
+        var frame = new byte[bestLength];
+        Buffer.BlockCopy(bytes, bestOffset, frame, 0, bestLength);
+        if (frame.Length >= 8 && frame[0] == 0x89 && frame[1] == 0x50 && frame[2] == 0x4E && frame[3] == 0x47)
+        {
+            return frame;
+        }
+
+        return ConvertIcoDibToBmp(frame);
+    }
+
+    private static byte[]? ConvertIcoDibToBmp(byte[] dib)
+    {
+        if (dib.Length < 40)
+        {
+            return null;
+        }
+
+        var headerSize = BitConverter.ToInt32(dib, 0);
+        if (headerSize < 40 || headerSize > dib.Length)
+        {
+            return null;
+        }
+
+        var width = BitConverter.ToInt32(dib, 4);
+        var rawHeight = BitConverter.ToInt32(dib, 8);
+        var height = Math.Max(1, Math.Abs(rawHeight) / 2);
+        var bitCount = BitConverter.ToUInt16(dib, 14);
+        if (width <= 0 || height <= 0 || bitCount == 0 || bitCount > 32)
+        {
+            return null;
+        }
+
+        var compression = BitConverter.ToInt32(dib, 16);
+        var paletteBytes = bitCount <= 8 ? (1 << bitCount) * 4 : 0;
+        var masksBytes = compression == 3 && headerSize == 40 ? 12 : 0;
+        var rowStride = ((width * bitCount) + 31) / 32 * 4;
+        var pixelBytes = rowStride * height;
+        var pixelOffset = headerSize + masksBytes + paletteBytes;
+        if (pixelBytes <= 0 || pixelOffset > dib.Length || pixelBytes > dib.Length - pixelOffset)
+        {
+            return null;
+        }
+
+        var bmp = new byte[14 + pixelOffset + pixelBytes];
+        bmp[0] = (byte)'B';
+        bmp[1] = (byte)'M';
+        BitConverter.GetBytes(bmp.Length).CopyTo(bmp, 2);
+        BitConverter.GetBytes(14 + pixelOffset).CopyTo(bmp, 10);
+        Buffer.BlockCopy(dib, 0, bmp, 14, pixelOffset);
+        BitConverter.GetBytes(rawHeight < 0 ? -height : height).CopyTo(bmp, 14 + 8);
+        Buffer.BlockCopy(dib, pixelOffset, bmp, 14 + pixelOffset, pixelBytes);
+        return bmp;
+    }
 
     private static RichPreviewKind ClassifyPreviewKindByExtension(string path)
     {
@@ -2557,11 +2663,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                         }
                         else if (cell.Source.Length > 0)
                         {
-                            ui.Text(cell.Source)
+                            ui.Text(cell.Source, id: 340000 + i)
                                 .Font(ForgeFonts.Code)
                                 .FontSize(ForgeMetrics.FontSizeCode)
                                 .TextColor(p.TextPrimary)
                                 .Selectable(true)
+                                .OnContextMenuCommand(ForgeTextContextMenu.SelectableCommand(340000 + i))
                                 .Wrap();
                         }
 
@@ -2572,6 +2679,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                                 .FontSize(ForgeMetrics.FontSizeXs)
                                 .TextColor(p.TextSecondary)
                                 .Selectable(true)
+                                .OnContextMenuCommand(ForgeTextContextMenu.SelectableCommand(300000 + (i * 32) + o))
                                 .Wrap();
                         }
                     }

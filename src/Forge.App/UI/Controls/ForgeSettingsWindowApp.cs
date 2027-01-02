@@ -118,11 +118,9 @@ internal sealed partial class ForgeSettingsWindowApp : CushtyUI.App, IDisposable
     private readonly IForgeSettingsWindowHost? _host;
     private readonly ForgeAppRuntime? _sharedRuntime;
     private readonly ForgeNotificationCenter _notificationCenter = ForgeNotificationCenter.Current;
+    private readonly ForgeNotificationToasts _notificationToasts = new();
     private string _activeSectionKey;
     private int _openDropdownId;
-    private readonly ForgeNotificationView[] _notificationViewBuffer = new ForgeNotificationView[ForgeNotificationCenter.MaxItems];
-    private Func<string, Command>? _dismissNotificationCommandFactory;
-    private Func<string, Command>? _invokeNotificationActionCommandFactory;
     private readonly Lock _prefsSaveGate = new();
     private ForgePreferencesSnapshot? _prefsPersistSnapshot;
     private long _prefsSaveVersion;
@@ -140,6 +138,10 @@ internal sealed partial class ForgeSettingsWindowApp : CushtyUI.App, IDisposable
     private ForgeNetworkSettings _network = new();
     private Dictionary<string, ForgeAgentDefaultEntry> _agentDefaults = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, NumberState> _numberStates = new(StringComparer.Ordinal);
+    private readonly Dictionary<int, SelectState> _selectStates = new();
+    private readonly Dictionary<int, SelectOption[]> _selectOptions = new();
+    private readonly Dictionary<int, string[]> _selectOptionLabels = new();
+    private readonly Dictionary<int, bool[]> _selectOptionUsable = new();
 
     // Theme
     private int _themeModeIndex; // 0 = Light, 1 = Dark, 2 = System
@@ -640,6 +642,7 @@ internal sealed partial class ForgeSettingsWindowApp : CushtyUI.App, IDisposable
 
     protected override void Render()
     {
+        ForgeTextContextMenu.BeginRender(this);
         var ui = CurrentUi;
         var p = ui.Palette();
 
@@ -675,27 +678,13 @@ internal sealed partial class ForgeSettingsWindowApp : CushtyUI.App, IDisposable
             RenderProviderDeleteDialog(ui, p);
             RenderModelMetadataDialog(ui, p);
             RenderProviderLoginDialog(ui, p);
-            ForgeNotificationOverlay.Render(
-                ui,
-                p,
-                ForgeNotificationCenter.Current,
-                _notificationViewBuffer,
-                DismissNotificationCommandFactory,
-                InvokeNotificationActionCommandFactory);
+            _notificationToasts.Render(ui, _notificationCenter, NotificationToastChangedCommand);
+            ForgeTextContextMenu.Render(ui, this);
         }
     }
 
-    private Func<string, Command> DismissNotificationCommandFactory =>
-        _dismissNotificationCommandFactory ??= DismissNotificationCommand;
-
-    private Func<string, Command> InvokeNotificationActionCommandFactory =>
-        _invokeNotificationActionCommandFactory ??= InvokeNotificationActionCommand;
-
     [Command]
-    private void DismissNotification(string key) => _notificationCenter.Dismiss(key);
-
-    [Command]
-    private void InvokeNotificationAction(string key) => _notificationCenter.InvokeAction(key);
+    private void NotificationToastChanged() => _notificationToasts.HandleEvent();
 
     private void RenderNavSidebar(Ui<Command> ui, ForgePalette p)
     {
@@ -895,7 +884,7 @@ internal sealed partial class ForgeSettingsWindowApp : CushtyUI.App, IDisposable
                 }
             }
 
-            ui.ForgeToggleSwitch(isOn, onToggle, title, disabled: disabled, id: flagId);
+            ui.Switch(isOn, onToggle, ForgeThemeFactory.SwitchStyleFor(p), id: flagId, label: title).Disabled(disabled);
         }
     }
 
@@ -1061,29 +1050,86 @@ internal sealed partial class ForgeSettingsWindowApp : CushtyUI.App, IDisposable
         }
     }
 
-    private static void RenderSegmentedRow(
-        Ui<Command> ui,
-        ForgePalette p,
-        string title,
-        string description,
-        string[] labels,
-        int selectedIndex,
-        Func<int, Command> onSelect,
-        string segmentId)
+    private SelectState SelectStateFor(int id, int selected, int count)
     {
-        using (ui.Row(id: segmentId).FillWidth().Pad(new Edges(12f, 10f, 12f, 10f)).Gap(12f).ItemsCenter())
+        if (!_selectStates.TryGetValue(id, out var state))
         {
-            using (ui.Column().Grow().MinWidth(0f).Gap(2f))
+            state = new SelectState(selected);
+            _selectStates[id] = state;
+        }
+
+        state.Selected = selected < 0 ? -1 : Math.Min(selected, Math.Max(0, count - 1));
+        return state;
+    }
+
+    private SelectOption[] SelectOptionsFor(int id, IReadOnlyList<string> labels, IReadOnlyList<bool>? usable = null)
+    {
+        if (_selectOptions.TryGetValue(id, out var options) &&
+            _selectOptionLabels.TryGetValue(id, out var cached) &&
+            _selectOptionUsable.TryGetValue(id, out var cachedUsable) &&
+            SelectLabelsEqual(cached, labels) &&
+            SelectUsableEqual(cachedUsable, usable))
+        {
+            return options;
+        }
+
+        var readyText = Loc.Instance["web.backend.ready"];
+        var copy = new string[labels.Count];
+        var usableCopy = new bool[usable?.Count ?? 0];
+        var built = new SelectOption[labels.Count];
+        for (var i = 0; i < labels.Count; i++)
+        {
+            copy[i] = labels[i];
+            var isUsable = usable is not null && i < usable.Count && usable[i];
+            if (i < usableCopy.Length)
             {
-                ui.Text(title).FontSize(ForgeMetrics.FontSizeBase).UiBold().TextColor(p.TextPrimary).Wrap();
-                if (description.Length > 0)
-                {
-                    ui.Text(description).FontSize(ForgeMetrics.FontSizeSm).TextColor(p.TextMuted).Wrap();
-                }
+                usableCopy[i] = isUsable;
             }
 
-            ui.ForgeSegmentPicker(labels, selectedIndex, onSelect, stretch: false, id: segmentId);
+            built[i] = new SelectOption(labels[i], isUsable ? readyText : null);
         }
+
+        _selectOptionLabels[id] = copy;
+        _selectOptionUsable[id] = usableCopy;
+        _selectOptions[id] = built;
+        return built;
+    }
+
+    private static bool SelectUsableEqual(bool[] cached, IReadOnlyList<bool>? usable)
+    {
+        var count = usable?.Count ?? 0;
+        if (cached.Length != count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < count; i++)
+        {
+            if (cached[i] != usable![i])
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool SelectLabelsEqual(string[] cached, IReadOnlyList<string> labels)
+    {
+        if (cached.Length != labels.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < cached.Length; i++)
+        {
+            if (!string.Equals(cached[i], labels[i], StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private void RenderDropdownRow(
@@ -1094,7 +1140,7 @@ internal sealed partial class ForgeSettingsWindowApp : CushtyUI.App, IDisposable
         string[] options,
         int selectedIndex,
         int dropdownId,
-        Func<int, Command> onSelect,
+        Command changed,
         float minWidth = 188f,
         bool disabled = false,
         IReadOnlyList<bool>? usable = null)
@@ -1110,19 +1156,20 @@ internal sealed partial class ForgeSettingsWindowApp : CushtyUI.App, IDisposable
                 }
             }
 
-            ui.ForgeDropdown(
-                options,
-                selectedIndex,
-                isOpen: _openDropdownId == dropdownId,
-                onToggleOpen: ToggleDropdownCommand(dropdownId),
-                onDismiss: DismissDropdownCommand,
-                onSelect: onSelect,
-                chevronIcon: ForgeIcons.ChevronDown,
-                checkIcon: ForgeIcons.Check,
-                minWidth: minWidth,
-                disabled: disabled,
-                id: dropdownId,
-                usable: usable);
+            using (ui.Row().Gap(6f).ItemsCenter())
+            {
+                if (usable is not null && selectedIndex >= 0 && selectedIndex < usable.Count && usable[selectedIndex])
+                {
+                    ui.Box().Size(7f).Radius(3.5f).Fill(p.StatusSuccess).Tooltip(Loc.Instance["web.backend.ready"]);
+                }
+
+                ui.Select(
+                    SelectStateFor(dropdownId, selectedIndex, options.Length),
+                    SelectOptionsFor(dropdownId, options, usable),
+                    changed,
+                    id: dropdownId,
+                    label: title).MinWidth(minWidth).Disabled(disabled);
+            }
         }
     }
 

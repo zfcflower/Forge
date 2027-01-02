@@ -224,7 +224,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
     private int _activeTabIndex;
     private int _contextMenuTabIndex = -1;
     private long _nextDragKey = MainTabDragKeyBase;
-    private int _tabCounter = 3;
 
     // Bottom Dock (Chrome Tab-Group Panel, matches Screenshot 2) & Right Inspector state
     private readonly List<WorkbenchTab> _bottomTabs = [];
@@ -969,26 +968,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
     }
 
     [Command]
-    private void AddTab()
-    {
-        _tabCounter++;
-        var num = _tabCounter.ToString(CultureInfo.InvariantCulture);
-        _tabs.Add(new WorkbenchTab
-        {
-            Id = "tab_dyn_" + num,
-            Title = Loc.Instance.Format("workbench.tab.sessionLabel", num),
-            Kind = WorkbenchTabKind.Conversation,
-            Icon = ForgeIcons.Chat,
-            Tone = ForgeTabIconTone.Default,
-            CanClose = true,
-            DragKey = _nextDragKey++,
-        });
-        _activeTabIndex = _tabs.Count - 1;
-        ScrollIntoView(_tabs[_activeTabIndex].Id);
-        RefreshTelemetryText();
-    }
-
-    [Command]
     private void DropMainTab()
     {
         if (!Drag.Active && !Drag.Dropped)
@@ -1064,8 +1043,20 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
         _rightBottomContextTabPage = -1;
         _previewContextTabIndex = -1;
         _contextMenuRowIndex = -1;
+        _changesDocContextMenuOpen = false;
         SetSubAgentContextMenuRow(-1);
         _composerContextMenuOpen = false;
+        ForgeTextContextMenu.Dismiss(this);
+        foreach (var floatingApp in _floatingItemApps.Values)
+        {
+            ForgeTextContextMenu.Dismiss(floatingApp);
+        }
+
+        foreach (var floatingTabApp in _floatingBottomTabApps.Values)
+        {
+            ForgeTextContextMenu.Dismiss(floatingTabApp);
+        }
+
         foreach (var terminal in _terminalTabs.Values)
         {
             terminal.IsContextMenuOpen = false;
@@ -2032,6 +2023,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
 
     protected override void Render()
     {
+        ForgeTextContextMenu.BeginRender(this);
         _speechTextInputs.Clear();
         var previousObserver = RenderedTextInputs.Observer;
         RenderedTextInputs.Observer = this;
@@ -2132,6 +2124,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
             RenderPullRequestComposeDialog(ui, p);
             RenderMermaidViewerModal(ui, p);
             RenderNotifications(ui, p);
+            ForgeTextContextMenu.Render(ui, this);
         }
     }
 
@@ -2673,13 +2666,15 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
                     }
                 }
 
+                var newSessionTip = Loc.Instance["tree.branchNewSession"];
                 ForgeTitleBarIconButton(
                     ui,
                     p,
-                    ForgeIcons.Plus,
-                    Loc.Instance["workbench.tabs.newTab"],
-                    AddTabCommand,
-                    tooltip: Loc.Instance["workbench.tabs.newTabTooltip"]);
+                    ForgeIcons.ChatAdd,
+                    newSessionTip,
+                    NewSessionInCurrentBranchCommand,
+                    tooltip: newSessionTip,
+                    id: "main_tab_new_session");
 
                 if (IsMainGroupMinimizableNow())
                 {
@@ -2852,7 +2847,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
                 ui.ForgeStatusPill(Loc.Instance["workbench.codePreview.readOnly"], ForgeTone.Brand);
             }
 
-            using (ui.Column()
+            using (ui.Column(id: "code_tab_preview_text")
                 .Grow()
                 .MinHeight(0f)
                 .Pad(12f)
@@ -2861,7 +2856,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
                 .Border(1f, p.Border)
                 .Scroll()
                 .Scrollbars(ForgeMetrics.ScrollBarSize, false)
-                .Selectable(true))
+                .Selectable(true)
+                .OnContextMenuCommand(ForgeTextContextMenu.SelectableCommand("code_tab_preview_text")))
             {
                 ui.Text(codePreview)
                     .Font(ForgeFonts.Code)

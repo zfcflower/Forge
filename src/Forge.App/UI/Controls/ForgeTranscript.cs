@@ -616,6 +616,9 @@ public static class ForgeTranscript
     internal static ElementId RowSelectableId(int rowIndex) => rowIndex + 1_000_000;
     internal static ElementId DrawerSelectableId(int rowIndex) => rowIndex + 2_000_000;
     internal static ElementId DrawerContentId(int rowIndex) => rowIndex + 3_000_000;
+    internal static int ApprovalScriptSelectableId(int rowIndex) => 4_000_000 + (rowIndex * 4) + 1;
+    internal static int ApprovalArgumentsSelectableId(int rowIndex) => 4_000_000 + (rowIndex * 4) + 2;
+    internal static int CompactionSummarySelectableId(int rowIndex) => 4_000_000 + (rowIndex * 4) + 3;
     private const float StageRowTopPad = 6f;
     private const float DurationBarHeight = 24f;
 
@@ -2497,26 +2500,6 @@ public static class ForgeTranscript
         }
     }
 
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<MarkdownDocument, long[]> PartKeyCache = new();
-
-    private static long[] GetPartKeys(MarkdownDocument doc)
-    {
-        var count = doc.Parts.Count;
-        if (PartKeyCache.TryGetValue(doc, out var keys) && keys.Length == count)
-        {
-            return keys;
-        }
-
-        keys = new long[count];
-        for (var i = 0; i < count; i++)
-        {
-            keys[i] = i + 1;
-        }
-
-        PartKeyCache.AddOrUpdate(doc, keys);
-        return keys;
-    }
-
     internal static void RenderMarkdownDocument<TMessage>(
         Ui<TMessage> ui,
         ForgePalette p,
@@ -2555,45 +2538,22 @@ public static class ForgeTranscript
 
         try
         {
-            if (!HasTablePart(doc))
+            if (onOpenLink is { } openLink)
             {
-                if (onOpenLink is { } openLink)
-                {
-                    ui.Markdown(
-                        doc,
-                        openLink,
-                        richStyle,
-                        enableCodeBlocks ? MarkdownBlockContext<TMessage>.DrawCodeBlock : null,
-                        id: rowScope);
-                }
-                else
-                {
-                    ui.Markdown(
-                        doc,
-                        style: richStyle,
-                        codeBlocks: enableCodeBlocks ? MarkdownBlockContext<TMessage>.DrawCodeBlock : null,
-                        id: rowScope);
-                }
-
-                return;
+                ui.Markdown(
+                    doc,
+                    openLink,
+                    richStyle,
+                    enableCodeBlocks ? MarkdownBlockContext<TMessage>.DrawCodeBlock : null,
+                    id: rowScope);
             }
-
-            using (var col = ui.Column(id: rowScope).FillWidth().Gap(8f))
+            else
             {
-                if (doc.Parts.Count > 48)
-                {
-                    foreach (var partIndex in col.RowsNearView(GetPartKeys(doc)))
-                    {
-                        RenderMarkdownPartWithTables(ui, p, doc.Parts[partIndex], partIndex, onOpenLink, richStyle, rowScope, enableCodeBlocks);
-                    }
-                }
-                else
-                {
-                    for (var partIndex = 0; partIndex < doc.Parts.Count; partIndex++)
-                    {
-                        RenderMarkdownPartWithTables(ui, p, doc.Parts[partIndex], partIndex, onOpenLink, richStyle, rowScope, enableCodeBlocks);
-                    }
-                }
+                ui.Markdown(
+                    doc,
+                    style: richStyle,
+                    codeBlocks: enableCodeBlocks ? MarkdownBlockContext<TMessage>.DrawCodeBlock : null,
+                    id: rowScope);
             }
         }
         finally
@@ -2601,150 +2561,6 @@ public static class ForgeTranscript
             if (enableCodeBlocks)
             {
                 MarkdownBlockContext<TMessage>.Reset();
-            }
-        }
-    }
-
-    private static void RenderMarkdownPartWithTables<TMessage>(
-        Ui<TMessage> ui,
-        ForgePalette p,
-        MarkdownPart part,
-        int partIndex,
-        TMessage? onOpenLink,
-        RichTextStyle richStyle,
-        long rowScope,
-        bool enableCodeBlocks)
-        where TMessage : struct
-    {
-        if (part.Kind == MarkdownPartKind.Table && part.Table is { } table)
-        {
-            RenderMarkdownTable(ui, p, table, onOpenLink, richStyle, rowScope + 3_000_000L + (partIndex * 4096L));
-        }
-        else if (part.Kind == MarkdownPartKind.Code)
-        {
-            if (!enableCodeBlocks || !MarkdownBlockContext<TMessage>.DrawCodeBlock(part))
-            {
-                ui.CodeBlock(
-                    part.Code,
-                    part.Language,
-                    richStyle,
-                    id: rowScope + 2_000_000L + partIndex);
-            }
-        }
-        else if (part.Rich is { } rich)
-        {
-            if (onOpenLink is { } linkMsg)
-            {
-                ui.RichText(rich, linkMsg, richStyle, id: rowScope + 1_000_000L + partIndex);
-            }
-            else
-            {
-                ui.RichText(rich, style: richStyle, id: rowScope + 1_000_000L + partIndex);
-            }
-        }
-    }
-
-    internal static bool HasTablePart(MarkdownDocument doc)
-    {
-        for (var i = 0; i < doc.Parts.Count; i++)
-        {
-            if (doc.Parts[i].Kind == MarkdownPartKind.Table)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static Justify ToJustify(TextAlign align) => align switch
-    {
-        TextAlign.Center => Justify.Center,
-        TextAlign.End => Justify.End,
-        _ => Justify.Start,
-    };
-
-    private static void RenderMarkdownTable<TMessage>(
-        Ui<TMessage> ui,
-        ForgePalette p,
-        MarkdownTable table,
-        TMessage? onOpenLink,
-        RichTextStyle style,
-        long baseId)
-        where TMessage : struct
-    {
-        if (table.ColumnCount <= 0)
-        {
-            return;
-        }
-
-        var headerStyle = style;
-        headerStyle.Regular = style.Bold;
-        headerStyle.Italic = style.BoldItalic;
-        using (ui.Column(id: baseId).FillWidth().Border(new Edges(Start: 1f, Top: 1f), p.Border).Clip())
-        {
-            using (ui.Row(id: baseId + 1).FillWidth().Fill(p.SurfaceSelected))
-            {
-                for (var column = 0; column < table.ColumnCount; column++)
-                {
-                    using (ui.Row(id: baseId + 2 + column)
-                        .Share(1f)
-                        .Pad(new Edges(8f, 4f, 8f, 4f))
-                        .Border(new Edges(End: 1f, Bottom: 1f), p.BorderStrong)
-                        .Justify(ToJustify(table.Alignments[column])))
-                    {
-                        if (onOpenLink.HasValue)
-                        {
-                            ui.RichText(
-                                table.Header[column],
-                                onOpenLink.Value,
-                                headerStyle,
-                                id: baseId + 1_000 + column);
-                        }
-                        else
-                        {
-                            ui.RichText(
-                                table.Header[column],
-                                style: headerStyle,
-                                id: baseId + 1_000 + column);
-                        }
-                    }
-                }
-            }
-
-            for (var row = 0; row < table.Rows.Count; row++)
-            {
-                var cells = table.Rows[row];
-                using (ui.Row(id: baseId + 100 + row)
-                    .FillWidth()
-                    .Fill(row % 2 == 1 ? p.SurfaceSubtle : (ColorF?)null))
-                {
-                    for (var column = 0; column < table.ColumnCount; column++)
-                    {
-                        using (ui.Row(id: baseId + 200 + (row * 256) + column)
-                            .Share(1f)
-                            .Pad(new Edges(8f, 4f, 8f, 4f))
-                            .Border(new Edges(End: 1f, Bottom: 1f), p.Border)
-                            .Justify(ToJustify(table.Alignments[column])))
-                        {
-                            if (onOpenLink.HasValue)
-                            {
-                                ui.RichText(
-                                    cells[column],
-                                    onOpenLink.Value,
-                                    style,
-                                    id: baseId + 10_000 + (row * 256) + column);
-                            }
-                            else
-                            {
-                                ui.RichText(
-                                    cells[column],
-                                    style: style,
-                                    id: baseId + 10_000 + (row * 256) + column);
-                            }
-                        }
-                    }
-                }
             }
         }
     }
@@ -3221,7 +3037,8 @@ public static class ForgeTranscript
                                 .Font(ForgeFonts.Code)
                                 .FontSize(ForgeMetrics.FontSize2xs)
                                 .TextColor(p.TextSecondary);
-                            using (ui.Column()
+                            var scriptSelectableId = ApprovalScriptSelectableId(rowIndex);
+                            using (ui.Column(id: scriptSelectableId)
                                 .FillWidth()
                                 .MaxHeight(220f)
                                 .Pad(new Edges(8f, 6f, 8f, 6f))
@@ -3230,7 +3047,8 @@ public static class ForgeTranscript
                                 .Border(1f, p.Border)
                                 .ScrollY()
                                 .Scrollbars(ForgeMetrics.ScrollBarSize, false)
-                                .Selectable(true))
+                                .Selectable(true)
+                                .OnContextMenuCommand(ForgeTextContextMenu.SelectableCommand(scriptSelectableId)))
                             {
                                 ui.Text(item.ApprovalScriptText)
                                     .Font(ForgeFonts.Code)
@@ -3247,7 +3065,8 @@ public static class ForgeTranscript
                                 .Font(ForgeFonts.Code)
                                 .FontSize(ForgeMetrics.FontSize2xs)
                                 .TextColor(p.TextSecondary);
-                            using (ui.Column()
+                            var argumentsSelectableId = ApprovalArgumentsSelectableId(rowIndex);
+                            using (ui.Column(id: argumentsSelectableId)
                                 .FillWidth()
                                 .MaxHeight(220f)
                                 .Pad(new Edges(8f, 6f, 8f, 6f))
@@ -3256,7 +3075,8 @@ public static class ForgeTranscript
                                 .Border(1f, p.Border)
                                 .ScrollY()
                                 .Scrollbars(ForgeMetrics.ScrollBarSize, false)
-                                .Selectable(true))
+                                .Selectable(true)
+                                .OnContextMenuCommand(ForgeTextContextMenu.SelectableCommand(argumentsSelectableId)))
                             {
                                 ui.Text(item.ApprovalCommand)
                                     .Font(ForgeFonts.Code)
@@ -3519,14 +3339,16 @@ public static class ForgeTranscript
 
                 if (canExpand && item.IsCompactionExpanded)
                 {
-                    using (ui.Column()
+                    var summarySelectableId = CompactionSummarySelectableId(rowIndex);
+                    using (ui.Column(id: summarySelectableId)
                         .FillWidth()
                         .Pad(new Edges(10f, 8f, 10f, 8f))
                         .Gap(6f)
                         .Radius(ForgeMetrics.RadiusMd)
                         .Fill(p.SurfaceSubtle)
                         .Border(1f, p.Border)
-                        .Selectable(true))
+                        .Selectable(true)
+                        .OnContextMenuCommand(ForgeTextContextMenu.SelectableCommand(summarySelectableId)))
                     {
                         if (!isSuperseded)
                         {

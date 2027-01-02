@@ -9,6 +9,7 @@ using Forge.Core.Prompts;
 using Forge.Core.Providers;
 using Forge.Core.Storage;
 using Forge.Core.Tools;
+using Forge.Editor.Text;
 using Forge.IO;
 using Forge.IO.Tools;
 using Forge.Logging;
@@ -5424,8 +5425,13 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                 return (false, string.Empty, Loc.Instance["backend.fileTooLarge"]);
             }
 
-            var text = await File.ReadAllTextAsync(safePath, ct).ConfigureAwait(false);
-            return (true, text, null);
+            var data = TextFileCodec.Decode(await File.ReadAllBytesAsync(safePath, ct).ConfigureAwait(false));
+            if (data.IsBinary)
+            {
+                return (false, string.Empty, Loc.Instance["files.preview.binary.reason"]);
+            }
+
+            return (true, data.Text, null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or PathTooLongException)
         {

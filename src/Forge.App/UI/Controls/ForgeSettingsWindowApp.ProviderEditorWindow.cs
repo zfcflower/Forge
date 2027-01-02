@@ -10,17 +10,14 @@ namespace Forge.App.UI.Controls;
 
 internal sealed partial class ForgeSettingsWindowApp
 {
-    private readonly record struct ProviderEditorActions<TMessage>(
-        TMessage Cancel,
-        TMessage Primary,
-        TMessage FormChanged,
-        TMessage LayoutChanged,
-        TMessage ToggleKeyAsSecret,
-        TMessage VertexLocationChanged,
-        TMessage DismissDropdown,
-        Func<int, TMessage> ToggleDropdown,
-        Func<int, TMessage> SelectProtocol)
-        where TMessage : struct;
+    private readonly record struct ProviderEditorActions(
+        Command Cancel,
+        Command Primary,
+        Command FormChanged,
+        Command LayoutChanged,
+        Command ToggleKeyAsSecret,
+        Command VertexLocationChanged,
+        Command SelectProtocol);
 
     private AppWindow? _providerEditorWindow;
     private ForgeProviderEditorWindowApp? _providerEditorWindowApp;
@@ -34,11 +31,10 @@ internal sealed partial class ForgeSettingsWindowApp
         _ => _providerIsAcp ? Loc.Instance["providers.acp.testRefresh"] : Loc.Instance["providers.editor.test"],
     };
 
-    private void RenderProviderEditorContent<TMessage>(
-        Ui<TMessage> ui,
+    private void RenderProviderEditorContent(
+        Ui<Command> ui,
         ForgePalette p,
-        in ProviderEditorActions<TMessage> actions)
-        where TMessage : struct
+        in ProviderEditorActions actions)
     {
         var providers = _host?.EditableProviders;
         ui.ForgeTextField(_provNameEditor, string.Empty, label: Loc.Instance["providers.editor.name"], errorText: _provNameError, onChange: actions.LayoutChanged, onSubmit: actions.Primary, id: "provider_editor_name");
@@ -48,17 +44,12 @@ internal sealed partial class ForgeSettingsWindowApp
             using (ui.Column(id: "prov_editor_protocol_col").FillWidth().Gap(4f))
             {
                 ui.Text(Loc.Instance["providers.editor.protocol"]).FontSize(ForgeMetrics.FontSizeBase).TextColor(p.TextSecondary);
-                ui.ForgeDropdown(
-                    ProtocolLabels.Value,
-                    _providerProtocolIdx,
-                    _openDropdownId == 5,
-                    actions.ToggleDropdown(5),
-                    actions.DismissDropdown,
+                ui.Select(
+                    SelectStateFor(5, _providerProtocolIdx, ProtocolLabels.Length),
+                    SelectOptionsFor(5, ProtocolLabels.Value),
                     actions.SelectProtocol,
-                    ForgeIcons.ChevronDown,
-                    ForgeIcons.Check,
-                    minWidth: 300f,
-                    id: 5);
+                    id: 5,
+                    label: Loc.Instance["providers.editor.protocol"]).MinWidth(300f);
                 ui.Text(Loc.Instance["providers.editor.protocolHint"])
                     .FontSize(ForgeMetrics.FontSizeXs).TextColor(p.TextMuted).Wrap();
             }
@@ -118,7 +109,7 @@ internal sealed partial class ForgeSettingsWindowApp
                     using (ui.Column(id: "prov_editor_key_col").FillWidth().Gap(6f))
                     {
                         ui.Text(Loc.Instance["providers.editor.secret"]).FontSize(ForgeMetrics.FontSizeBase).TextColor(p.TextSecondary);
-                        ui.ForgeCheckbox(Loc.Instance["providers.editor.keyAsSecret"], _providerAuthModeIdx == 0, actions.ToggleKeyAsSecret, ForgeIcons.Check, id: "provider_editor_key_as_secret");
+                        ui.Checkbox(Loc.Instance["providers.editor.keyAsSecret"], _providerAuthModeIdx == 0, actions.ToggleKeyAsSecret, id: "provider_editor_key_as_secret");
                         if (_providerAuthModeIdx == 0)
                         {
                             var hasStoredSecret = !_isCreatingNewProvider && providers is { Count: > 0 } &&
@@ -155,15 +146,13 @@ internal sealed partial class ForgeSettingsWindowApp
         }
     }
 
-    private ProviderEditorActions<Command> OwnerProviderEditorActions() => new(
+    private ProviderEditorActions OwnerProviderEditorActions() => new(
         Cancel: CancelProviderEditCommand,
         Primary: ProviderTestOrSaveCommand,
         FormChanged: ProviderFormChangedCommand,
         LayoutChanged: ProviderLayoutChangedCommand,
         ToggleKeyAsSecret: ToggleProviderKeyIsSecretCommand,
         VertexLocationChanged: ProviderVertexLocationChangedCommand,
-        DismissDropdown: DismissDropdownCommand,
-        ToggleDropdown: ToggleDropdownCommand,
         SelectProtocol: SelectProviderProtocolCommand);
 
     private void RenderProviderEditorDialog(Ui<Command> ui, ForgePalette p)
@@ -377,27 +366,20 @@ internal sealed partial class ForgeSettingsWindowApp
         private void VertexLocationChanged() => _owner.ProviderVertexLocationChanged();
 
         [Command]
-        private void SelectProtocol(int idx) => _owner.SelectProviderProtocol(idx);
+        private void SelectProtocol() => _owner.SelectProviderProtocol();
 
-        [Command]
-        private void ToggleDropdown(int id) => _owner.ToggleDropdown(id);
-
-        [Command]
-        private void DismissDropdown() => _owner.DismissDropdown();
-
-        private ProviderEditorActions<Command> Actions() => new(
+        private ProviderEditorActions Actions() => new(
             Cancel: CancelEditorCommand,
             Primary: PrimaryCommand,
             FormChanged: FormChangedCommand,
             LayoutChanged: LayoutChangedCommand,
             ToggleKeyAsSecret: ToggleKeyAsSecretCommand,
             VertexLocationChanged: VertexLocationChangedCommand,
-            DismissDropdown: DismissDropdownCommand,
-            ToggleDropdown: ToggleDropdownCommand,
             SelectProtocol: SelectProtocolCommand);
 
         protected override void Render()
         {
+            ForgeTextContextMenu.BeginRender(this);
             var ui = CurrentUi;
             var p = ui.Palette();
             WindowTitle(Title);
@@ -426,6 +408,8 @@ internal sealed partial class ForgeSettingsWindowApp
                         ui.ForgeButton(_owner.ProviderEditorPrimaryText, PrimaryCommand, tier: ForgeButtonTier.Primary, size: ForgeButtonSize.Large, disabled: _owner._providerTestState == 1 || _owner._providerSaving, id: "provider_editor_test_or_save");
                     }
                 }
+
+                ForgeTextContextMenu.Render(ui, this);
             }
         }
     }

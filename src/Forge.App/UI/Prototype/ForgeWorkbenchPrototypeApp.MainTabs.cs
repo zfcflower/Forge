@@ -239,7 +239,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         _floatingMainTabLines.TryGetValue(item.TabId, out var lines);
-        using (ui.Column()
+        using (ui.Column(id: "floating_main_tab_text")
             .Grow()
             .MinWidth(0f)
             .MinHeight(0f)
@@ -248,7 +248,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             .Fill(p.CardBg)
             .ScrollY()
             .Scrollbars(ForgeMetrics.ScrollBarSize, gutter: true)
-            .Selectable(true))
+            .Selectable(true)
+            .OnContextMenuCommand(ForgeTextContextMenu.SelectableCommand("floating_main_tab_text")))
         {
             if (lines is null || lines.Count == 0)
             {

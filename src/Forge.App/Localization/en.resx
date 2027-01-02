@@ -5092,7 +5092,7 @@ Try again once it is idle.</value>
     <value>Binary file</value>
   </data>
   <data name="files.preview.binary.reason" feature="preview" xml:space="preserve">
-    <value>Binary content cannot be shown as text.</value>
+    <value>Opening binary files is not supported.</value>
   </data>
   <data name="files.preview.pdf.caption" feature="preview" xml:space="preserve">
     <value>PDF document</value>
@@ -5755,6 +5755,9 @@ Try again once it is idle.</value>
   <data name="providers.cacheTtl.tooltip" feature="provider" xml:space="preserve">
     <value>How long a cached prefix survives. An hour costs 2× the input price to write against 1.25× for five minutes, while a read costs 0.1× either way and refreshes the entry. Auto moves to the hour only after a pause longer than five minutes, when the short entry has already expired, so promoting never pays for an extra write</value>
   </data>
+  <data name="providers.cacheTtl.label" feature="provider" xml:space="preserve">
+    <value>Prompt cache lifetime</value>
+  </data>
   <data name="providers.store.settingsMissing" feature="provider" xml:space="preserve">
     <value>settings.json was not found</value>
   </data>
@@ -6400,6 +6403,21 @@ Try again once it is idle.</value>
   </data>
   <data name="providers.meta.visibilityTooltip" feature="provider" xml:space="preserve">
     <value>Show or hide every model of this provider; changes apply when you save</value>
+  </data>
+  <data name="providers.meta.visibilityMaster" feature="provider" xml:space="preserve">
+    <value>Visible models</value>
+  </data>
+  <data name="providers.meta.visibilityCount" feature="provider" xml:space="preserve">
+    <value>{0} of {1} shown</value>
+  </data>
+  <data name="providers.meta.visibilityAll" feature="provider" xml:space="preserve">
+    <value>All visible</value>
+  </data>
+  <data name="providers.meta.visibilityPartial" feature="provider" xml:space="preserve">
+    <value>Partially visible</value>
+  </data>
+  <data name="providers.meta.visibilityNone" feature="provider" xml:space="preserve">
+    <value>All hidden</value>
   </data>
   <data name="providers.section.modelStats" feature="provider" xml:space="preserve">
     <value>All models ({0} shown / {1} total)</value>
@@ -8317,13 +8335,16 @@ This folder is not a git repository. Run git init here?</value>
     <value>Web tools</value>
   </data>
   <data name="web.hint" feature="web" xml:space="preserve">
-    <value>web_fetch is always available; web_search defaults to Exa, which needs no key. An entry with a green dot can search right now. Both tools use the network but are read-only, so the permission setting below lets them run without an approval card. API keys go to the encrypted secret store, never to settings.json.</value>
+    <value>web_fetch is always available; web_search defaults to Exa, which needs no key. A backend marked "Ready to search", or showing a green dot beside the selector, can search right now. Both tools use the network but are read-only, so the permission setting below lets them run without an approval card. API keys go to the encrypted secret store, never to settings.json.</value>
   </data>
   <data name="web.backend" feature="web" xml:space="preserve">
     <value>Search backend</value>
   </data>
   <data name="web.backend.none" feature="web" xml:space="preserve">
     <value>Not configured</value>
+  </data>
+  <data name="web.backend.ready" feature="web" xml:space="preserve">
+    <value>Ready to search</value>
   </data>
   <data name="web.apiKey" feature="web" xml:space="preserve">
     <value>API key</value>
@@ -10109,9 +10130,6 @@ Workspace: {1}</value>
   <data name="workbench.status.sessionCreated" feature="workbench" xml:space="preserve">
     <value>New session created</value>
   </data>
-  <data name="workbench.tab.sessionLabel" feature="workbench" xml:space="preserve">
-    <value>Session tab {0}</value>
-  </data>
   <data name="workbench.status.subagentHistoryReopened" feature="workbench" xml:space="preserve">
     <value>Reopened subagent history: {0}</value>
   </data>
@@ -10171,12 +10189,6 @@ Workspace: {1}</value>
   </data>
   <data name="workbench.tabs.regionName" feature="workbench" xml:space="preserve">
     <value>Workspace tabs</value>
-  </data>
-  <data name="workbench.tabs.newTab" feature="workbench" xml:space="preserve">
-    <value>New tab</value>
-  </data>
-  <data name="workbench.tabs.newTabTooltip" feature="workbench" xml:space="preserve">
-    <value>Open a new tab</value>
   </data>
   <data name="workbench.tabs.dragRegionTooltip" feature="workbench" xml:space="preserve">
     <value>Drag to swap positions with another region</value>

@@ -12,15 +12,7 @@ namespace Forge.App.UI.Prototype;
 public sealed partial class ForgeWorkbenchPrototypeApp
 {
     private readonly ForgeNotificationCenter _notificationCenter = ForgeNotificationCenter.Current;
-    private readonly ForgeNotificationView[] _notificationViewBuffer = new ForgeNotificationView[ForgeNotificationCenter.MaxItems];
-    private Func<string, Command>? _dismissNotificationCommandFactory;
-    private Func<string, Command>? _invokeNotificationActionCommandFactory;
-
-    private Func<string, Command> DismissNotificationCommandFactory =>
-        _dismissNotificationCommandFactory ??= DismissNotificationCommand;
-
-    private Func<string, Command> InvokeNotificationActionCommandFactory =>
-        _invokeNotificationActionCommandFactory ??= InvokeNotificationActionCommand;
+    private readonly ForgeNotificationToasts _notificationToasts = new();
 
     private void InitializeNotificationCenter()
     {
@@ -29,19 +21,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     }
 
     [Command]
-    private void DismissNotification(string key) => _notificationCenter.Dismiss(key);
-
-    [Command]
-    private void InvokeNotificationAction(string key) => _notificationCenter.InvokeAction(key);
+    private void NotificationToastChanged() => _notificationToasts.HandleEvent();
 
     private void RenderNotifications(Ui<Command> ui, ForgePalette p) =>
-        ForgeNotificationOverlay.Render(
-            ui,
-            p,
-            _notificationCenter,
-            _notificationViewBuffer,
-            DismissNotificationCommandFactory,
-            InvokeNotificationActionCommandFactory);
+        _notificationToasts.Render(ui, _notificationCenter, NotificationToastChangedCommand);
 
     private static void NotifyGitResult(
         bool ok,

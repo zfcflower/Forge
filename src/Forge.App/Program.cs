@@ -54,6 +54,13 @@ internal static partial class Program
             return await RunHeadlessWorkbenchVerification(reportPath).ConfigureAwait(false);
         }
 
+        var verifyPaletteIdx = Array.FindIndex(args, a => string.Equals(a, "--verify-palette", StringComparison.OrdinalIgnoreCase));
+        if (verifyPaletteIdx >= 0)
+        {
+            var reportPath = verifyPaletteIdx + 1 < args.Length ? args[verifyPaletteIdx + 1] : null;
+            return await RunHeadlessPaletteVerification(reportPath).ConfigureAwait(false);
+        }
+
         var verifyTranscriptIdx = Array.FindIndex(args, a => string.Equals(a, "--verify-transcript-interactions", StringComparison.OrdinalIgnoreCase));
         if (verifyTranscriptIdx >= 0)
         {
@@ -202,14 +209,16 @@ internal static partial class Program
             toastCenter.SetForegroundOverride(true);
             toastCenter.Notify(ForgeNotificationLevel.Info, LocText.Literal("Toast placement"), LocText.Literal("body"), "verify:toast-placement");
             host.Settle();
-            var toastBounds = app.NotificationCardBoundsForTest(0);
-            var toastBottomRight = toastBounds.Right >= 1440f - 24f && toastBounds.Right <= 1440f &&
+            var toastNodes = host.FindAll("Toast placement — body", Role.Notification);
+            var toastBounds = toastNodes.Count == 1 ? toastNodes[0].Bounds : default;
+            var toastBottomRight = toastNodes.Count == 1 &&
+                                   toastBounds.Right >= 1440f - 24f && toastBounds.Right <= 1440f &&
                                    toastBounds.Bottom >= 900f - 24f && toastBounds.Bottom <= 900f &&
                                    toastBounds.X > 720f && toastBounds.Y > 450f;
-            sb.AppendLine($"[ToastPlacement] X={toastBounds.X:F1}, Y={toastBounds.Y:F1}, W={toastBounds.Width:F1}, H={toastBounds.Height:F1}, BottomRight={toastBottomRight}");
+            sb.AppendLine($"[ToastPlacement] Count={toastNodes.Count}, X={toastBounds.X:F1}, Y={toastBounds.Y:F1}, W={toastBounds.Width:F1}, H={toastBounds.Height:F1}, BottomRight={toastBottomRight}");
             if (!toastBottomRight)
             {
-                sb.AppendLine("  - Expected the in-app toast stack pinned to the window's bottom right corner");
+                sb.AppendLine("  - Expected one in-app toast card pinned to the window's bottom right corner");
                 exitCode = 1;
             }
 
@@ -405,7 +414,7 @@ internal static partial class Program
                 exitCode = 1;
             }
             CheckState(host, "Add Project Modal Open");
-            host.Click("克隆仓库", Role.Tab);
+            host.Click("克隆仓库", Role.RadioButton);
             host.Settle();
             host.Click("继续", Role.Button);
             host.Settle();
@@ -460,7 +469,7 @@ internal static partial class Program
             host.Settle();
             host.Click("添加一个 git 仓库作为项目", Role.Button);
             host.Settle();
-            host.Click("新建项目", Role.Tab);
+            host.Click("新建项目", Role.RadioButton);
             host.Settle();
             host.Click("继续", Role.Button);
             host.Settle();

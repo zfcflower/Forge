@@ -23,6 +23,7 @@ public enum ForgeCodeEditorMenuMode
 public static partial class ForgeCodeDiffView
 {
     private const int CodeDrawnWhole = 48;
+    private const string CodeMarkdownPreviewId = "code_editor_markdown_preview";
     internal const float CodeActionMarginWidth = ForgeMetrics.IconButtonBoxSmall;
     internal const float FoldMarginWidth = ForgeMetrics.IconButtonBoxSmall;
     internal const float LineNumberGap = 8f;
@@ -1110,7 +1111,7 @@ public static partial class ForgeCodeDiffView
 
             if (isMarkdownFile && isMarkdownPreview && markdownDoc is not null)
             {
-                using (ui.Column()
+                using (ui.Column(id: CodeMarkdownPreviewId)
                     .Grow()
                     .MinWidth(0f)
                     .MinHeight(0f)
@@ -1119,7 +1120,7 @@ public static partial class ForgeCodeDiffView
                     .ScrollY()
                     .Scrollbars(ForgeMetrics.ScrollBarSize, gutter: true)
                     .Selectable(true)
-                    .OnContextMenu(cb.OnOpenContextMenu))
+                    .OnContextMenuCommand(ForgeTextContextMenu.SelectableCommand(CodeMarkdownPreviewId)))
                 {
                     var richStyle = ForgeTranscript.GetRichTextStyle(p);
                     var previewScope = -1000 - (Math.Abs(StringComparer.Ordinal.GetHashCode(tabId)) % 10000);
@@ -1286,7 +1287,12 @@ public static partial class ForgeCodeDiffView
                         .Pad(0f)
                         .Fill(ColorF.Transparent)
                         .Border(0f, ColorF.Transparent)
-                        .FontSize(10f);
+                        .FontSize(10f)
+                        .OnContextMenuCommand(ForgeTextContextMenu.EditableCommand(
+                            findEditor,
+                            "code_editor_find",
+                            editable: true,
+                            onChange: ForgeTextContextMenu.AsCommand<TMessage>(cb.OnFindChanged)));
                 }
 
                 if (findMatches.Count > 0)
@@ -1356,7 +1362,12 @@ public static partial class ForgeCodeDiffView
                             .Pad(0f)
                             .Fill(ColorF.Transparent)
                             .Border(0f, ColorF.Transparent)
-                            .FontSize(10f);
+                            .FontSize(10f)
+                            .OnContextMenuCommand(ForgeTextContextMenu.EditableCommand(
+                                replaceEditor,
+                                "code_editor_replace",
+                                editable: !isReadOnly,
+                                onChange: ForgeTextContextMenu.AsCommand<TMessage>(cb.OnReplaceChanged)));
                     }
 
                     ui.ForgeIconButton(

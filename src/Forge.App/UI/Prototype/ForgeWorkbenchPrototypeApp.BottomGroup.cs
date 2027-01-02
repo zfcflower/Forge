@@ -2445,11 +2445,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 {
                     if (output.Length > 0)
                     {
-                        ui.Text(output)
+                        ui.Text(output, id: "background_job_output")
                             .FontSize(ForgeMetrics.FontSizeSm)
                             .TextColor(p.TextPrimary)
                             .Wrap()
-                            .Selectable(true);
+                            .Selectable(true)
+                            .OnContextMenuCommand(ForgeTextContextMenu.SelectableCommand("background_job_output"));
                     }
                 }
 
@@ -2828,9 +2829,7 @@ internal sealed partial class ForgeFloatingBottomTabWindowApp : CushtyUI.App, ID
     private readonly string _tabId;
     private readonly string _title;
     private readonly ForgeNotificationCenter _notificationCenter = ForgeNotificationCenter.Current;
-    private readonly ForgeNotificationView[] _notificationViewBuffer = new ForgeNotificationView[ForgeNotificationCenter.MaxItems];
-    private Func<string, Command>? _dismissNotificationCommandFactory;
-    private Func<string, Command>? _invokeNotificationActionCommandFactory;
+    private readonly ForgeNotificationToasts _notificationToasts = new();
     private bool _windowTracked;
     private AppWindow? _trackedWindow;
     private readonly List<string> _lines = [];
@@ -3075,25 +3074,10 @@ internal sealed partial class ForgeFloatingBottomTabWindowApp : CushtyUI.App, ID
     private void FloatingSubAgentDismissUsage() => _subAgentUsageOpen = false;
 
     [Command]
-    private void DismissNotification(string key) => _notificationCenter.Dismiss(key);
-
-    [Command]
-    private void InvokeNotificationAction(string key) => _notificationCenter.InvokeAction(key);
-
-    private Func<string, Command> DismissNotificationCommandFactory =>
-        _dismissNotificationCommandFactory ??= DismissNotificationCommand;
-
-    private Func<string, Command> InvokeNotificationActionCommandFactory =>
-        _invokeNotificationActionCommandFactory ??= InvokeNotificationActionCommand;
+    private void NotificationToastChanged() => _notificationToasts.HandleEvent();
 
     private void RenderFloatingNotifications(Ui<Command> ui, ForgePalette p) =>
-        ForgeNotificationOverlay.Render(
-            ui,
-            p,
-            _notificationCenter,
-            _notificationViewBuffer,
-            DismissNotificationCommandFactory,
-            InvokeNotificationActionCommandFactory);
+        _notificationToasts.Render(ui, _notificationCenter, NotificationToastChangedCommand);
 
     public override void OnWindowChanged(CushtyUI.UiContext ui, WindowChanges changes)
     {
@@ -3403,6 +3387,7 @@ internal sealed partial class ForgeFloatingBottomTabWindowApp : CushtyUI.App, ID
 
     protected override void Render()
     {
+        ForgeTextContextMenu.BeginRender(this);
         var ui = CurrentUi;
         var p = ui.Palette();
         var windowTitle = _host.GetFloatingTabTitle(_tabId);
@@ -3427,6 +3412,7 @@ internal sealed partial class ForgeFloatingBottomTabWindowApp : CushtyUI.App, ID
                 var terminalCommands = GetTerminalCommands();
                 ForgeWorkbenchPrototypeApp.RenderTerminalView(ui, p, terminalState, in terminalCommands);
                 RenderFloatingNotifications(ui, p);
+                ForgeTextContextMenu.Render(ui, this);
                 return;
             }
 
@@ -3453,6 +3439,7 @@ internal sealed partial class ForgeFloatingBottomTabWindowApp : CushtyUI.App, ID
                 }
 
                 RenderFloatingNotifications(ui, p);
+                ForgeTextContextMenu.Render(ui, this);
                 return;
             }
 
@@ -3472,12 +3459,13 @@ internal sealed partial class ForgeFloatingBottomTabWindowApp : CushtyUI.App, ID
                     FloatingSubAgentDismissUsageCommand))
             {
                 RenderFloatingNotifications(ui, p);
+                ForgeTextContextMenu.Render(ui, this);
                 return;
             }
 
             _lines.Clear();
             _host.CopyFloatingTabLines(_tabId, _lines);
-            using (ui.Column()
+            using (ui.Column(id: "floating_bottom_tab_text")
                 .Grow()
                 .MinWidth(0f)
                 .MinHeight(0f)
@@ -3486,7 +3474,8 @@ internal sealed partial class ForgeFloatingBottomTabWindowApp : CushtyUI.App, ID
                 .Fill(p.CardBg)
                 .ScrollY()
                 .Scrollbars(ForgeMetrics.ScrollBarSize, gutter: true)
-                .Selectable(true))
+                .Selectable(true)
+                .OnContextMenuCommand(ForgeTextContextMenu.SelectableCommand("floating_bottom_tab_text")))
             {
                 if (_lines.Count == 0)
                 {
@@ -3506,6 +3495,7 @@ internal sealed partial class ForgeFloatingBottomTabWindowApp : CushtyUI.App, ID
             }
 
             RenderFloatingNotifications(ui, p);
+            ForgeTextContextMenu.Render(ui, this);
         }
     }
 }

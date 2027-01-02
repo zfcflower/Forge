@@ -342,7 +342,11 @@ public static class ForgeReviewUi
                 .Border(1f, composer.StatusIsError ? p.StatusErrorEdge : p.Border)
                 .FontSize(ForgeMetrics.FontSizeBase)
                 .TextColor(p.TextPrimary)
-                .OnKey(Keys.Escape, cb.OnCancel);
+                .OnKey(Keys.Escape, cb.OnCancel)
+                .OnContextMenuCommand(ForgeTextContextMenu.EditableCommand(
+                    composer.Editor,
+                    ComposerBodyFieldId,
+                    editable: true));
 
             if (composer.StatusText.Length > 0)
             {
@@ -464,7 +468,11 @@ public static class ForgeReviewUi
                 .Border(1f, composer.StatusIsError ? p.StatusErrorEdge : p.Border)
                 .FontSize(ForgeMetrics.FontSizeBase)
                 .TextColor(p.TextPrimary)
-                .OnKey(Keys.Escape, cb.OnCancel);
+                .OnKey(Keys.Escape, cb.OnCancel)
+                .OnContextMenuCommand(ForgeTextContextMenu.EditableCommand(
+                    composer.Editor,
+                    "region-body",
+                    editable: true));
 
             if (composer.StatusText.Length > 0)
             {

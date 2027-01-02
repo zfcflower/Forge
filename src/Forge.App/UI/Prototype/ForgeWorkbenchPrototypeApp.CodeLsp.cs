@@ -4653,13 +4653,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             using (ui.Column().FillWidth().MaxWidth(540f).Gap(8f))
             {
-                using (ui.Column()
+                using (ui.Column(id: "lsp_hover_content")
                     .FillWidth()
                     .MaxHeight(260f)
                     .Gap(8f)
                     .ScrollY()
                     .Scrollbars(ForgeMetrics.ScrollBarSize, false)
-                    .Selectable(true))
+                    .Selectable(true)
+                    .OnContextMenuCommand(ForgeTextContextMenu.SelectableCommand("lsp_hover_content")))
                 {
                     RenderLspHoverDiagnostics(ui, p, doc, anchorOffset);
                     if (doc.HoverIsMarkdown && doc.HoverDocument is not null)
@@ -4731,7 +4732,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                         .Font(ForgeFonts.Code)
                         .FontSize(ForgeMetrics.FontSizeSm)
                         .OnKey(Keys.Enter, CodeLspRenameSubmitCommand)
-                        .OnKey(Keys.Escape, CodeLspRenameCancelCommand);
+                        .OnKey(Keys.Escape, CodeLspRenameCancelCommand)
+                        .OnContextMenuCommand(ForgeTextContextMenu.EditableCommand(
+                            doc.RenameEditor,
+                            "lsp_rename_input",
+                            editable: true));
                     ui.ForgeButton(Loc.Instance["files.editorLsp.feature.rename"], CodeLspRenameSubmitCommand, ForgeButtonTier.Primary, size: ForgeButtonSize.Compact);
                     ui.ForgeButton(ForgeReviewText.CancelLabel, CodeLspRenameCancelCommand, ForgeButtonTier.Flat, size: ForgeButtonSize.Compact);
                 }
@@ -4955,7 +4960,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     .OnKey(Keys.Enter, CodeLspWorkspaceSymbolAcceptCommand)
                     .OnKey(Keys.Down, CodeLspWorkspaceSymbolNextCommand)
                     .OnKey(Keys.Up, CodeLspWorkspaceSymbolPrevCommand)
-                    .OnKey(Keys.Escape, CodeLspWorkspaceSymbolCloseCommand);
+                    .OnKey(Keys.Escape, CodeLspWorkspaceSymbolCloseCommand)
+                    .OnContextMenuCommand(ForgeTextContextMenu.EditableCommand(
+                        doc.WorkspaceSymbolEditor,
+                        "lsp_symbol_input",
+                        editable: true,
+                        onChange: CodeLspWorkspaceSymbolChangedCommand));
 
                 if (doc.WorkspaceSymbolRows.Count == 0)
                 {

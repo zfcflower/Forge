@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using CushtyUI;
 
 namespace Forge.App.UI.Theme;
@@ -75,8 +76,7 @@ public static class ForgeMetrics
     public const float ButtonHeightSmall = 28f;
     public const float ButtonHeightCompact = 24f;
     public const float FieldMinHeight = 28f;
-    public const float ComboMinHeight = 28f;
-    public const float CheckMinHeight = 24f;
+    public const float SegmentHeight = 28f;
     public const float BandHeight = 28f;
     public const float TitleBarHeight = 40f;
     public const float PanelHeaderHeight = 28f;
@@ -331,8 +331,8 @@ public record ForgePalette
         DividerSubtle = ColorF.FromRgb(0xEEEEF1),
         FieldEdge = ColorF.FromRgb(0x606060),
         FocusRing = ColorF.FromRgb(0x0069CC),
-        SelectionBackground = new ColorF(0x00 / 255f, 0x69 / 255f, 0xCC / 255f, 0x3D / 255f),
-        RegionSelectionFill = new ColorF(0x2B / 255f, 0x7C / 255f, 0xF6 / 255f, 0x33 / 255f),
+        SelectionBackground = new ColorF(0x00 / 255f, 0x69 / 255f, 0xCC / 255f, 0x4C / 255f),
+        RegionSelectionFill = new ColorF(0x2B / 255f, 0x7C / 255f, 0xF6 / 255f, 0x3B / 255f),
         RegionSelectionBorder = new ColorF(0x2B / 255f, 0x7C / 255f, 0xF6 / 255f, 0xCC / 255f),
         DockIndicatorIdle = ColorF.FromRgb(0x4A8FD8),
         IconButtonHover = ColorF.FromRgb(0xE3E3E5),
@@ -421,8 +421,8 @@ public record ForgePalette
         DividerSubtle = ColorF.FromRgb(0x26272A),
         FieldEdge = ColorF.FromRgb(0xA6A8AB),
         FocusRing = ColorF.FromRgb(0x6FBCDF),
-        SelectionBackground = new ColorF(0x39 / 255f, 0x94 / 255f, 0xBC / 255f, 0x4D / 255f),
-        RegionSelectionFill = new ColorF(0x6F / 255f, 0xA8 / 255f, 0xFF / 255f, 0x3D / 255f),
+        SelectionBackground = new ColorF(0x39 / 255f, 0x94 / 255f, 0xBC / 255f, 0x66 / 255f),
+        RegionSelectionFill = new ColorF(0x6F / 255f, 0xA8 / 255f, 0xFF / 255f, 0x4C / 255f),
         RegionSelectionBorder = new ColorF(0x6F / 255f, 0xA8 / 255f, 0xFF / 255f, 0xCC / 255f),
         DockIndicatorIdle = ColorF.FromRgb(0x93CFE8),
         IconButtonHover = ColorF.FromRgb(0x323233),
@@ -478,7 +478,7 @@ public static class ForgeThemeFactory
     public static global::CushtyUI.Theme CreateLight(ForgePalette? appColors = null)
     {
         var p = appColors ?? ForgePalette.Light;
-        return global::CushtyUI.Theme.Light.WithAccent(p.BrandFill) with
+        return global::CushtyUI.Theme.Light.WithAccent(p.BrandAction) with
         {
             Background = p.WindowBg,
             Surface = p.CardBg,
@@ -486,12 +486,17 @@ public static class ForgeThemeFactory
             Border = p.Border,
             Text = p.TextPrimary,
             MutedText = p.TextMuted,
+            Accent = p.BrandAction,
+            OnAccent = p.TextOnBrand,
             Hover = p.SurfaceHover,
             Pressed = p.IconButtonPressed,
-            Selection = p.SurfaceSelected,
+            Selection = p.SelectionBackground,
             Well = p.SurfaceSubtle,
             Field = p.SurfaceInput,
             FieldBorder = p.BorderStrong,
+            Track = p.SurfaceSubtle,
+            Knob = p.TextSecondary,
+            KnobShadow = ColorF.Transparent,
             FocusRing = p.FocusRing,
             Tooltip = ColorF.FromRgb(0x26272B),
             TooltipText = ColorF.FromRgb(0xFFFFFF),
@@ -515,7 +520,7 @@ public static class ForgeThemeFactory
     public static global::CushtyUI.Theme CreateDark(ForgePalette? appColors = null)
     {
         var p = appColors ?? ForgePalette.Dark;
-        return global::CushtyUI.Theme.Dark.WithAccent(p.BrandFill) with
+        return global::CushtyUI.Theme.Dark.WithAccent(p.BrandAction) with
         {
             Background = p.WindowBg,
             Surface = p.CardBg,
@@ -523,13 +528,17 @@ public static class ForgeThemeFactory
             Border = p.Border,
             Text = p.TextPrimary,
             MutedText = p.TextMuted,
-            OnAccent = p.TextOnBrandFill,
+            Accent = p.BrandAction,
+            OnAccent = p.TextOnBrand,
             Hover = p.SurfaceHover,
             Pressed = p.IconButtonHover,
             Selection = p.SelectionBackground,
             Well = p.SurfaceSubtle,
             Field = p.SurfaceInput,
-            FieldBorder = p.Border,
+            FieldBorder = p.BorderStrong,
+            Track = p.SurfaceSubtle,
+            Knob = p.TextSecondary,
+            KnobShadow = ColorF.Transparent,
             FocusRing = p.FocusRing,
             Tooltip = p.CardBg,
             TooltipText = p.TextPrimary,
@@ -557,6 +566,25 @@ public static class ForgeThemeFactory
     public static global::CushtyUI.Theme Light { get; } = CreateLight();
     public static global::CushtyUI.Theme Dark { get; } = CreateDark();
     public static global::CushtyUI.Theme System { get; } = global::CushtyUI.Theme.Follow(Light, Dark);
+
+    private static readonly ConditionalWeakTable<ForgePalette, SwitchStyle> SwitchStyles = new();
+
+    public static SwitchStyle SwitchStyleFor(ForgePalette p) =>
+        SwitchStyles.GetValue(
+            p,
+            static palette => new SwitchStyle
+            {
+                On = palette.BrandAction,
+                Off = palette.SurfaceSubtle,
+                KnobOn = palette.TextOnBrand,
+                KnobOff = palette.TextSecondary,
+                HoverFill = palette.SurfaceHover,
+            });
+
+    public static ColorF SegmentHoverFill(ForgePalette p, bool selected) =>
+        selected
+            ? (p.IsDark ? p.BrandPressed : p.BrandHover)
+            : p.BrandTintBorder.WithAlpha(0.45f);
 
     public static ForgePalette Palette<TMessage>(this Ui<TMessage> ui) where TMessage : struct => ui.Theme.App<ForgePalette>();
 }

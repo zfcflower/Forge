@@ -373,13 +373,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     maxHeight: 220f,
                     disabled: _prComposeBusy,
                     id: "pull-request-body");
-                ui.ForgeCheckbox(
+                ui.Checkbox(
                     Loc.Instance["git.ship.dialog.draft"],
                     _prComposeDraft,
                     TogglePullRequestDraftCommand,
-                    ForgeIcons.Check,
-                    disabled: _prComposeBusy,
-                    id: "pull-request-draft");
+                    id: "pull-request-draft").Disabled(_prComposeBusy);
                 if (_prComposeError.Length > 0)
                 {
                     ui.Text(_prComposeError)

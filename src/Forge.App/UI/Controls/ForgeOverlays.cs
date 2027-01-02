@@ -554,11 +554,13 @@ public static class ForgeOverlays
 
     public readonly ref struct DialogScope<TMessage> where TMessage : struct
     {
+        private readonly Ui<TMessage> _ui;
         private readonly Container<TMessage> _dialog;
         private readonly Container<TMessage> _column;
 
-        internal DialogScope(Container<TMessage> dialog, Container<TMessage> column)
+        internal DialogScope(Ui<TMessage> ui, Container<TMessage> dialog, Container<TMessage> column)
         {
+            _ui = ui;
             _dialog = dialog;
             _column = column;
         }
@@ -566,6 +568,7 @@ public static class ForgeOverlays
         public void Dispose()
         {
             _column.Dispose();
+            ForgeTextContextMenu.RenderInsideCurrentModal(_ui);
             _dialog.Dispose();
         }
     }
@@ -690,7 +693,7 @@ public static class ForgeOverlays
                 tooltip: Loc.Instance["window.close"]);
         }
 
-        return new DialogScope<TMessage>(dialog, column);
+        return new DialogScope<TMessage>(ui, dialog, column);
     }
 
     public static Container<TMessage> BeginForgeDialogBody<TMessage>(

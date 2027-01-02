@@ -128,26 +128,9 @@ internal sealed partial class ForgeSettingsWindowApp
         private readonly List<ModelMetaRowState> _rows = [];
         private readonly TextEditor _cellEditor = new() { Multiline = false };
         private readonly KeyState _keyState = new();
-        private readonly PointerDrag _columnResizeDrag = new();
-        private readonly float[] _columnWidths =
-        [
-            MetaWindowVisibilityWidth,
-            0f,
-            MetaWindowCapabilitiesWidth,
-            MetaWindowReasoningWidth,
-            MetaWindowContextWidth,
-            MetaWindowMaxOutputWidth,
-            MetaWindowPriceWidth,
-            MetaWindowPriceWidth,
-            MetaWindowPriceWidth,
-            MetaWindowPriceWidth,
-        ];
-        private int _resizeColumn = -1;
-        private float _resizeStartWidth;
-        private float _resizeStartModelWidth;
-        private bool _freezeModelWidth;
-        private float _frozenModelWidth;
-        private float _lastViewportWidth = 1134f - 34f;
+        private TableState _table;
+        private float _lastTableViewportWidth = -1f;
+        private float _cacheWriteWidth = MetaWindowPriceWidth;
         private bool _showCacheWrite;
         private string _status = string.Empty;
         private bool _statusError;
@@ -170,6 +153,7 @@ internal sealed partial class ForgeSettingsWindowApp
             Title = _title;
             Theme = owner.Theme;
             _showCacheWrite = owner.BuildModelMetaRowsInto(_rows, provider, ignoreOverrides: false);
+            _table = CreateTableState(previous: null);
         }
 
         public string Title { get; private set; }
@@ -181,6 +165,7 @@ internal sealed partial class ForgeSettingsWindowApp
             Language = tag;
             _title = string.Format(Loc.Instance["providers.meta.title"], _providerDisplayName);
             Title = _title;
+            RefreshTableColumnTexts();
             Invalidate();
         }
 
@@ -253,22 +238,18 @@ internal sealed partial class ForgeSettingsWindowApp
 
         private int EditableFieldCount => _showCacheWrite ? 6 : 5;
 
-        private bool AllVisible()
+        private int VisibleCount()
         {
-            if (_rows.Count == 0)
-            {
-                return false;
-            }
-
+            var visible = 0;
             for (var i = 0; i < _rows.Count; i++)
             {
-                if (!_rows[i].Visible)
+                if (_rows[i].Visible)
                 {
-                    return false;
+                    visible++;
                 }
             }
 
-            return true;
+            return visible;
         }
 
         [Command]
@@ -283,7 +264,7 @@ internal sealed partial class ForgeSettingsWindowApp
         [Command]
         private void ToggleAllVisible()
         {
-            var show = !AllVisible();
+            var show = VisibleCount() < _rows.Count;
             for (var i = 0; i < _rows.Count; i++)
             {
                 _rows[i].Visible = show;
@@ -291,7 +272,7 @@ internal sealed partial class ForgeSettingsWindowApp
         }
 
         [Command]
-        private void FocusTable() => Focus(TableId);
+        private void ModelMetaTableChanged() => Focus(TableId);
 
         [Command]
         private void EditCell(int packed)
@@ -638,7 +619,13 @@ internal sealed partial class ForgeSettingsWindowApp
 
             _editRow = -1;
             _editField = -1;
+            var previousShowCacheWrite = _showCacheWrite;
             _showCacheWrite = _owner.BuildModelMetaRowsInto(_rows, provider, ignoreOverrides: true);
+            if (_showCacheWrite != previousShowCacheWrite)
+            {
+                _table = CreateTableState(_table);
+            }
+
             _currentRow = _rows.Count > 0 ? 0 : -1;
             _currentField = 0;
             _status = Loc.Instance["providers.meta.reset"];
@@ -676,7 +663,13 @@ internal sealed partial class ForgeSettingsWindowApp
                 var current = _owner.FindEditableProvider(_providerId) ?? provider;
                 _editRow = -1;
                 _editField = -1;
+                var previousShowCacheWrite = _showCacheWrite;
                 _showCacheWrite = _owner.BuildModelMetaRowsInto(_rows, current, ignoreOverrides: false);
+                if (_showCacheWrite != previousShowCacheWrite)
+                {
+                    _table = CreateTableState(_table);
+                }
+
                 _currentRow = _rows.Count > 0 ? 0 : -1;
                 _currentField = 0;
                 _status = string.Format(Loc.Instance["providers.editor.modelsFetched"], TextFormat.Number(list.Ids.Count));
@@ -773,103 +766,221 @@ internal sealed partial class ForgeSettingsWindowApp
             _ => 0f,
         };
 
-        private float TableViewportWidth()
+        private TableState CreateTableState(TableState? previous)
+        {
+            var columns = new List<TableColumn>(MetaColumnCount)
+            {
+                new(
+                    Loc.Instance["providers.meta.visibility"],
+                    MetaWindowVisibilityWidth,
+                    MinColumnWidth(MetaColumnVisibility),
+                    Sortable: false,
+                    Tooltip: Loc.Instance["providers.meta.visibilityTooltip"]),
+                new(
+                    Loc.Instance["providers.meta.model"],
+                    MinColumnWidth(MetaColumnModel),
+                    MinColumnWidth(MetaColumnModel),
+                    Sortable: false),
+                new(
+                    Loc.Instance["providers.metadata.capabilities"],
+                    MetaWindowCapabilitiesWidth,
+                    MinColumnWidth(MetaColumnCapabilities),
+                    Sortable: false),
+                new(
+                    Loc.Instance["providers.metadata.reasoning"],
+                    MetaWindowReasoningWidth,
+                    MinColumnWidth(MetaColumnReasoning),
+                    Sortable: false),
+                new(
+                    Loc.Instance["providers.meta.context"],
+                    MetaWindowContextWidth,
+                    MinColumnWidth(MetaColumnContext),
+                    Sortable: false),
+                new(
+                    Loc.Instance["providers.meta.maxOutput"],
+                    MetaWindowMaxOutputWidth,
+                    MinColumnWidth(MetaColumnMaxOutput),
+                    Sortable: false),
+                new(
+                    Loc.Instance["providers.meta.input"],
+                    MetaWindowPriceWidth,
+                    MinColumnWidth(MetaColumnInput),
+                    Sortable: false),
+                new(
+                    Loc.Instance["providers.meta.output"],
+                    MetaWindowPriceWidth,
+                    MinColumnWidth(MetaColumnOutput),
+                    Sortable: false),
+                new(
+                    Loc.Instance["providers.meta.cacheRead"],
+                    MetaWindowPriceWidth,
+                    MinColumnWidth(MetaColumnCacheRead),
+                    Sortable: false),
+            };
+            if (_showCacheWrite)
+            {
+                columns.Add(new TableColumn(
+                    Loc.Instance["providers.meta.cacheWrite"],
+                    MetaWindowPriceWidth,
+                    MinColumnWidth(MetaColumnCacheWrite),
+                    Sortable: false));
+            }
+
+            var state = new TableState([.. columns])
+            {
+                ScrollSideways = true,
+                Selectable = false,
+                CellSelection = false,
+                Striped = false,
+                FitRows = false,
+                Density = TableDensity.Standard,
+                RowHeight = 30f,
+            };
+            if (previous is not null)
+            {
+                if (previous.Columns.Length > MetaColumnCacheWrite)
+                {
+                    _cacheWriteWidth = previous.Widths[MetaColumnCacheWrite];
+                }
+
+                Array.Copy(previous.Widths, state.Widths, Math.Min(previous.Widths.Length, state.Widths.Length));
+                if (_showCacheWrite && previous.Columns.Length <= MetaColumnCacheWrite)
+                {
+                    state.Widths[MetaColumnCacheWrite] = _cacheWriteWidth;
+                }
+            }
+
+            _lastTableViewportWidth = -1f;
+            return state;
+        }
+
+        private void FitModelColumnToViewport()
         {
             var width = Context.Width > 0f ? Context.Width : Window.Bounds.Width;
             if (width <= 0f)
             {
-                width = 1134f;
+                return;
             }
 
-            return MathF.Max(1f, width - 34f);
+            // The table pads 4 px on each side of its header and rows; the outer border and body padding account for the rest.
+            var viewport = MathF.Max(1f, width - 42f);
+            if (MathF.Abs(viewport - _lastTableViewportWidth) < 0.5f)
+            {
+                return;
+            }
+
+            _lastTableViewportWidth = viewport;
+            var fixedWidth = 0f;
+            for (var i = 0; i < _table.Widths.Length; i++)
+            {
+                if (i != MetaColumnModel)
+                {
+                    fixedWidth += _table.Widths[i];
+                }
+            }
+
+            _table.Widths[MetaColumnModel] = MathF.Max(MinColumnWidth(MetaColumnModel), viewport - fixedWidth);
         }
 
-        private float LayoutColumns(float viewportWidth)
+        private void RefreshTableColumnTexts()
         {
-            _lastViewportWidth = viewportWidth;
-            var fixedSum = 0f;
-            for (var column = 0; column < MetaColumnCount; column++)
+            if (_table.Columns.Length <= MetaColumnCacheRead)
             {
-                if (column == MetaColumnModel || (column == MetaColumnCacheWrite && !_showCacheWrite))
-                {
-                    continue;
-                }
-
-                fixedSum += _columnWidths[column];
+                return;
             }
 
-            var modelWidth = _freezeModelWidth
-                ? MathF.Max(MinColumnWidth(MetaColumnModel), _frozenModelWidth)
-                : MathF.Max(MinColumnWidth(MetaColumnModel), viewportWidth - fixedSum);
-            _columnWidths[MetaColumnModel] = modelWidth;
-            return fixedSum + modelWidth;
+            _table.Columns[MetaColumnVisibility] = _table.Columns[MetaColumnVisibility] with
+            {
+                Header = Loc.Instance["providers.meta.visibility"],
+                Tooltip = Loc.Instance["providers.meta.visibilityTooltip"],
+            };
+            _table.Columns[MetaColumnModel] = _table.Columns[MetaColumnModel] with { Header = Loc.Instance["providers.meta.model"] };
+            _table.Columns[MetaColumnCapabilities] = _table.Columns[MetaColumnCapabilities] with { Header = Loc.Instance["providers.metadata.capabilities"] };
+            _table.Columns[MetaColumnReasoning] = _table.Columns[MetaColumnReasoning] with { Header = Loc.Instance["providers.metadata.reasoning"] };
+            _table.Columns[MetaColumnContext] = _table.Columns[MetaColumnContext] with { Header = Loc.Instance["providers.meta.context"] };
+            _table.Columns[MetaColumnMaxOutput] = _table.Columns[MetaColumnMaxOutput] with { Header = Loc.Instance["providers.meta.maxOutput"] };
+            _table.Columns[MetaColumnInput] = _table.Columns[MetaColumnInput] with { Header = Loc.Instance["providers.meta.input"] };
+            _table.Columns[MetaColumnOutput] = _table.Columns[MetaColumnOutput] with { Header = Loc.Instance["providers.meta.output"] };
+            _table.Columns[MetaColumnCacheRead] = _table.Columns[MetaColumnCacheRead] with { Header = Loc.Instance["providers.meta.cacheRead"] };
+            if (_table.Columns.Length > MetaColumnCacheWrite)
+            {
+                _table.Columns[MetaColumnCacheWrite] = _table.Columns[MetaColumnCacheWrite] with { Header = Loc.Instance["providers.meta.cacheWrite"] };
+            }
         }
 
-        // Matches the old TableView resizing: dragging the model column or a column to its right freezes the model
-        // width while the drag runs, so the separator stays under the pointer and the table widens sideways instead
-        // of letting the filler shrink under the columns being moved. Dragging the visibility column lets the model
-        // absorb the change instead. On release the model goes back to filling the viewport whenever it still fits.
-        [Command]
-        private void ResizeColumn(int column)
+        private void RenderVisibilityToolbar(Ui<Command> ui, ForgePalette p, int visibleCount)
         {
-            if ((uint)column >= MetaColumnCount)
+            var total = _rows.Count;
+            var allVisible = total > 0 && visibleCount == total;
+            var anyVisible = visibleCount > 0;
+            var stateText = allVisible
+                ? Loc.Instance["providers.meta.visibilityAll"]
+                : anyVisible
+                    ? Loc.Instance["providers.meta.visibilityPartial"]
+                    : Loc.Instance["providers.meta.visibilityNone"];
+            var countText = string.Format(
+                CultureInfo.InvariantCulture,
+                Loc.Instance["providers.meta.visibilityCount"],
+                visibleCount,
+                total);
+            var descriptionText = string.Concat(stateText, " · ", countText);
+            bool? checkedState = !anyVisible ? false : allVisible ? true : null;
+            using (ui.Row(id: "model_meta_toolbar").FillWidth().Margin(new Edges(0f, 12f, 0f, 0f)).ItemsCenter())
             {
-                return;
-            }
-
-            var drag = _columnResizeDrag;
-            if (drag.Phase == DragPhase.Down)
-            {
-                _resizeColumn = column;
-                _resizeStartWidth = _columnWidths[column];
-                _resizeStartModelWidth = _columnWidths[MetaColumnModel];
-                if (column >= MetaColumnModel)
+                using (ui.Row(id: "model_meta_all_shown", label: Loc.Instance["providers.meta.visibilityMaster"])
+                    .MinHeight(24f)
+                    .PadX(6f)
+                    .PadY(2f)
+                    .Gap(6f)
+                    .Radius(ForgeMetrics.RadiusSm)
+                    .HoverFill(p.SurfaceHover)
+                    .Cursor(PointerCursor.Pointer)
+                    .Focusable(true)
+                    .FocusRing(true)
+                    .Role(Role.Checkbox)
+                    .Checked(checkedState)
+                    .Description(descriptionText)
+                    .Tooltip(Loc.Instance["providers.meta.visibilityTooltip"])
+                    .OnClick(ToggleAllVisibleCommand)
+                    .OnKey(Keys.Space, ToggleAllVisibleCommand)
+                    .OnKey(Keys.Enter, ToggleAllVisibleCommand)
+                    .ItemsCenter())
                 {
-                    _freezeModelWidth = true;
-                    _frozenModelWidth = _resizeStartModelWidth;
-                }
+                    using (ui.Row()
+                        .Size(16f)
+                        .Radius(3f)
+                        .Fill(anyVisible ? p.BrandAction : p.SurfaceInput)
+                        .Border(1f, anyVisible ? p.BrandAction : p.BorderStrong)
+                        .ItemsCenter()
+                        .JustifyCenter()
+                        .Decorative())
+                    {
+                        if (allVisible)
+                        {
+                            ui.Icon(ForgeIcons.Check).Size(11f).TextColor(p.TextOnBrand).Decorative();
+                        }
+                        else if (anyVisible)
+                        {
+                            ui.Box().Width(8f).Height(2f).Radius(1f).Fill(p.TextOnBrand).Decorative();
+                        }
+                    }
 
-                return;
-            }
-
-            if (_resizeColumn != column)
-            {
-                return;
-            }
-
-            if (drag.Phase == DragPhase.Move)
-            {
-                var delta = drag.WindowPoint.X - drag.StartWindowPoint.X;
-                var width = MathF.Max(MinColumnWidth(column), _resizeStartWidth + delta);
-                if (column == MetaColumnModel)
-                {
-                    _frozenModelWidth = width;
-                    _columnWidths[MetaColumnModel] = width;
-                }
-                else
-                {
-                    _columnWidths[column] = width;
-                }
-
-                return;
-            }
-
-            if (_freezeModelWidth)
-            {
-                _columnWidths[MetaColumnModel] = MathF.Max(MinColumnWidth(MetaColumnModel), _frozenModelWidth);
-                if (LayoutColumns(_lastViewportWidth) <= _lastViewportWidth + 0.5f)
-                {
-                    _freezeModelWidth = false;
+                    ui.Text(Loc.Instance["providers.meta.visibilityMaster"])
+                        .FontSize(ForgeMetrics.FontSizeSm)
+                        .TextColor(p.TextPrimary);
+                    ui.Text(countText)
+                        .FontSize(ForgeMetrics.FontSizeXs)
+                        .TextColor(p.TextMuted);
                 }
             }
-
-            _resizeColumn = -1;
         }
 
         protected override void Render()
         {
+            ForgeTextContextMenu.BeginRender(this);
             var ui = CurrentUi;
             var p = ui.Palette();
+            FitModelColumnToViewport();
             WindowTitle(Title);
             Root.Font(ForgeFonts.UiRegular);
             using (Content(Title).Fill(p.WindowBg))
@@ -900,68 +1011,33 @@ internal sealed partial class ForgeSettingsWindowApp
                     }
                     else
                     {
-                        var tableWidth = LayoutColumns(TableViewportWidth());
+                        RenderVisibilityToolbar(ui, p, VisibleCount());
                         using (ui.Column(id: "model_meta_table")
                             .FillWidth()
                             .Grow()
                             .MinHeight(0f)
-                            .Margin(new Edges(0f, 14f, 0f, 0f))
+                            .Margin(new Edges(0f, 8f, 0f, 0f))
                             .Gap(0f)
                             .Radius(4f)
                             .Fill(p.CardBg)
                             .Border(1f, p.Border)
-                            .Clip()
-                            .ScrollX()
-                            .Scrollbars(ForgeMetrics.ScrollBarSize, false))
+                            .Clip())
                         {
-                            using (ui.Column(id: "model_meta_columns").Width(tableWidth).KeepSize().FillHeight().MinHeight(0f).Gap(0f))
+                            using (Container<Command> table = ui.Table(
+                                _table,
+                                _rows.Count,
+                                ModelMetaTableChangedCommand,
+                                id: TableId,
+                                label: _title)
+                                .Focusable(true)
+                                .FocusRing(false)
+                                .OnKey(_keyState, HandleKeyCommand))
                             {
-                                using (ui.Row(id: "model_meta_header").Width(tableWidth).KeepSize().Height(30f).ItemsCenter())
+                                foreach (int rowIndex in table.RowsOnScreen)
                                 {
-                                    using (ui.Row(id: "model_meta_vis_header_cell").Width(_columnWidths[MetaColumnVisibility]).KeepSize().Height(30f).Fill(p.SurfaceSubtle).Border(new Edges(0f, 0f, 1f, 1f), p.Border).ItemsCenter().Tooltip(Loc.Instance["providers.meta.visibilityTooltip"]))
+                                    if ((uint)rowIndex < (uint)_rows.Count)
                                     {
-                                        using (ui.Row(id: "model_meta_vis_header_content").Grow().MinWidth(0f).FillHeight().PadX(4f).Gap(4f).ItemsCenter())
-                                        {
-                                            ui.Text(Loc.Instance["providers.meta.visibility"]).FontSize(ForgeMetrics.FontSizeSm).UiBold().TextColor(p.TextSecondary);
-                                            ui.ForgeCheckbox(string.Empty, AllVisible(), ToggleAllVisibleCommand, ForgeIcons.Check, id: "model_meta_all_shown", accessibleName: Loc.Instance["providers.meta.visibilityTooltip"]);
-                                        }
-
-                                        RenderColumnResizeHandle(ui, p, MetaColumnVisibility);
-                                    }
-
-                                    RenderHeaderCell(ui, p, MetaColumnModel, Loc.Instance["providers.meta.model"]);
-                                    RenderHeaderCell(ui, p, MetaColumnCapabilities, Loc.Instance["providers.metadata.capabilities"]);
-                                    RenderHeaderCell(ui, p, MetaColumnReasoning, Loc.Instance["providers.metadata.reasoning"]);
-                                    RenderHeaderCell(ui, p, MetaColumnContext, Loc.Instance["providers.meta.context"]);
-                                    RenderHeaderCell(ui, p, MetaColumnMaxOutput, Loc.Instance["providers.meta.maxOutput"]);
-                                    RenderHeaderCell(ui, p, MetaColumnInput, Loc.Instance["providers.meta.input"]);
-                                    RenderHeaderCell(ui, p, MetaColumnOutput, Loc.Instance["providers.meta.output"]);
-                                    RenderHeaderCell(ui, p, MetaColumnCacheRead, Loc.Instance["providers.meta.cacheRead"]);
-                                    if (_showCacheWrite)
-                                    {
-                                        RenderHeaderCell(ui, p, MetaColumnCacheWrite, Loc.Instance["providers.meta.cacheWrite"]);
-                                    }
-                                }
-
-                                using (Container<Command> list = ui.Column(id: TableId)
-                                    .Width(tableWidth)
-                                    .KeepSize()
-                                    .Grow()
-                                    .MinHeight(0f)
-                                    .Gap(0f)
-                                    .Focusable(true)
-                                    .FocusRing(false)
-                                    .Scrollbars(ForgeMetrics.ScrollBarSize, false)
-                                    .Virtualize(_rows.Count, 30f)
-                                    .OnKey(_keyState, HandleKeyCommand)
-                                    .OnClick(FocusTableCommand))
-                                {
-                                    foreach (int rowIndex in list.RowsOnScreen)
-                                    {
-                                        if ((uint)rowIndex < (uint)_rows.Count)
-                                        {
-                                            RenderRow(ui, p, rowIndex);
-                                        }
+                                        RenderRow(ui, p, rowIndex);
                                     }
                                 }
                             }
@@ -985,38 +1061,8 @@ internal sealed partial class ForgeSettingsWindowApp
                         ui.ForgeButton(Loc.Instance["providers.meta.save"], SaveCommand, tier: ForgeButtonTier.Primary, size: ForgeButtonSize.Large, disabled: _busy, id: "model_meta_save");
                     }
                 }
-            }
-        }
 
-        private void RenderHeaderCell(Ui<Command> ui, ForgePalette p, int column, string label)
-        {
-            using (ui.Row(id: 5700 + column).Width(_columnWidths[column]).KeepSize().Height(30f).Fill(p.SurfaceSubtle).Border(new Edges(0f, 0f, 1f, 1f), p.Border).ItemsCenter())
-            {
-                ui.Text(label).Grow().MinWidth(0f).PadX(8f).FontSize(ForgeMetrics.FontSizeSm).UiBold().TextColor(p.TextSecondary).Ellipsis();
-                RenderColumnResizeHandle(ui, p, column);
-            }
-        }
-
-        private void RenderColumnResizeHandle(Ui<Command> ui, ForgePalette p, int column)
-        {
-            var active = _resizeColumn == column && _columnResizeDrag.Held;
-            using (ui.Row(id: 7200 + column, role: Role.Separator, label: Loc.Instance["layout.resizeWidth"])
-                .Pin(Align.End, Align.Start)
-                .Width(7f)
-                .FillHeight()
-                .Justify(Justify.End)
-                .Fill(ColorF.Transparent)
-                .HoverFill(ColorF.Transparent)
-                .Cursor(PointerCursor.ResizeHorizontal)
-                .OnDrag(_columnResizeDrag, ResizeColumnCommand(column)))
-            {
-                ui.Box()
-                    .Width(1f)
-                    .FillHeight()
-                    .Fill(active ? p.BrandAction : p.Border)
-                    .HoverFill(p.BrandAction)
-                    .PressedFill(p.BrandAction)
-                    .SharesHover();
+                ForgeTextContextMenu.Render(ui, this);
             }
         }
 
@@ -1024,20 +1070,39 @@ internal sealed partial class ForgeSettingsWindowApp
         {
             var row = _rows[rowIndex];
             var bandFill = (rowIndex & 1) == 1 ? p.SurfaceSubtle : ColorF.Transparent;
-            using (ui.Row(id: 5000 + rowIndex).FillWidth().Height(30f).ItemsCenter().Fill(bandFill).BorderBottom(1f, p.Border))
+            var cellBorder = new Edges(0f, 0f, 1f, 1f);
+            using (ui.TableRow(_table, rowIndex, id: 5000 + rowIndex))
             {
-                using (ui.Row(id: 6300 + rowIndex).Width(_columnWidths[MetaColumnVisibility]).KeepSize().Height(30f).ItemsCenter().Justify(Justify.Center).Border(new Edges(0f, 0f, 1f, 0f), p.Border).Tooltip(row.Model))
+                using (ui.Row(id: 6300 + rowIndex)
+                    .Height(30f)
+                    .PadX(4f)
+                    .Fill(bandFill)
+                    .Border(cellBorder, p.Border)
+                    .ItemsCenter()
+                    .Justify(Justify.Center)
+                    .Tooltip(row.Model))
                 {
-                    ui.ForgeCheckbox(string.Empty, row.Visible, ToggleVisibleCellCommand(rowIndex), ForgeIcons.Check, id: 6400 + rowIndex, accessibleName: row.Model);
+                    ui.Checkbox(row.Visible, ToggleVisibleCellCommand(rowIndex), id: 6400 + rowIndex, label: row.Model);
                 }
 
-                var modelCell = ui.Row(id: 5500 + rowIndex).Width(_columnWidths[MetaColumnModel]).KeepSize().Height(30f).PadX(8f).Border(new Edges(0f, 0f, 1f, 0f), p.Border).ItemsCenter().Tooltip(row.Model);
-                using (modelCell)
+                using (ui.Row(id: 5500 + rowIndex)
+                    .Height(30f)
+                    .PadX(8f)
+                    .Fill(bandFill)
+                    .Border(cellBorder, p.Border)
+                    .ItemsCenter()
+                    .Tooltip(row.Model))
                 {
                     ui.Text(row.Model).FontSize(ForgeMetrics.FontSizeBase).TextColor(p.TextPrimary).Ellipsis();
                 }
 
-                var capCell = ui.Row(id: 5600 + rowIndex).Width(_columnWidths[MetaColumnCapabilities]).KeepSize().Height(30f).PadX(8f).Border(new Edges(0f, 0f, 1f, 0f), p.Border).Gap(4f).ItemsCenter();
+                var capCell = ui.Row(id: 5600 + rowIndex)
+                    .Height(30f)
+                    .PadX(8f)
+                    .Fill(bandFill)
+                    .Border(cellBorder, p.Border)
+                    .Gap(4f)
+                    .ItemsCenter();
                 if (row.CapabilitiesText.Length > 0)
                 {
                     capCell.Tooltip(row.CapabilitiesText);
@@ -1071,7 +1136,13 @@ internal sealed partial class ForgeSettingsWindowApp
                     }
                 }
 
-                var reasoningCell = ui.Row(id: 5800 + rowIndex).Width(_columnWidths[MetaColumnReasoning]).KeepSize().Height(30f).PadX(8f).Border(new Edges(0f, 0f, 1f, 0f), p.Border).Gap(2f).ItemsCenter();
+                var reasoningCell = ui.Row(id: 5800 + rowIndex)
+                    .Height(30f)
+                    .PadX(8f)
+                    .Fill(bandFill)
+                    .Border(cellBorder, p.Border)
+                    .Gap(2f)
+                    .ItemsCenter();
                 if (row.ReasoningLabel.Length > 0)
                 {
                     reasoningCell.Tooltip(row.ReasoningLabel);
@@ -1090,14 +1161,14 @@ internal sealed partial class ForgeSettingsWindowApp
                     }
                 }
 
-                RenderNumberCell(ui, p, rowIndex, 0, _columnWidths[MetaColumnContext], row.ContextText, row.ContextTooltip, row.ContextOwn, row.ContextInherited, row.WindowError is not null);
-                RenderNumberCell(ui, p, rowIndex, 1, _columnWidths[MetaColumnMaxOutput], row.MaxOutputText, row.MaxOutputTooltip, row.MaxOutputOwn, row.MaxOutputInherited, row.MaxOutputError is not null);
-                RenderNumberCell(ui, p, rowIndex, 2, _columnWidths[MetaColumnInput], row.InputText, row.InputTooltip, row.InputOwn, row.InputInherited, row.InputError is not null || row.PriceSetError is not null);
-                RenderNumberCell(ui, p, rowIndex, 3, _columnWidths[MetaColumnOutput], row.OutputText, row.OutputTooltip, row.OutputOwn, row.OutputInherited, row.OutputError is not null || row.PriceSetError is not null);
-                RenderNumberCell(ui, p, rowIndex, 4, _columnWidths[MetaColumnCacheRead], row.CacheReadText, row.CacheReadTooltip, row.CacheReadOwn, row.CacheReadInherited, row.CacheReadError is not null || row.PriceSetError is not null);
+                RenderNumberCell(ui, p, rowIndex, 0, row.ContextText, row.ContextTooltip, row.ContextOwn, row.ContextInherited, row.WindowError is not null);
+                RenderNumberCell(ui, p, rowIndex, 1, row.MaxOutputText, row.MaxOutputTooltip, row.MaxOutputOwn, row.MaxOutputInherited, row.MaxOutputError is not null);
+                RenderNumberCell(ui, p, rowIndex, 2, row.InputText, row.InputTooltip, row.InputOwn, row.InputInherited, row.InputError is not null || row.PriceSetError is not null);
+                RenderNumberCell(ui, p, rowIndex, 3, row.OutputText, row.OutputTooltip, row.OutputOwn, row.OutputInherited, row.OutputError is not null || row.PriceSetError is not null);
+                RenderNumberCell(ui, p, rowIndex, 4, row.CacheReadText, row.CacheReadTooltip, row.CacheReadOwn, row.CacheReadInherited, row.CacheReadError is not null || row.PriceSetError is not null);
                 if (_showCacheWrite)
                 {
-                    RenderNumberCell(ui, p, rowIndex, 5, _columnWidths[MetaColumnCacheWrite], row.CacheWriteText, row.CacheWriteTooltip, row.CacheWriteOwn, row.CacheWriteInherited, row.CacheWriteError is not null || row.PriceSetError is not null);
+                    RenderNumberCell(ui, p, rowIndex, 5, row.CacheWriteText, row.CacheWriteTooltip, row.CacheWriteOwn, row.CacheWriteInherited, row.CacheWriteError is not null || row.PriceSetError is not null);
                 }
             }
         }
@@ -1107,7 +1178,6 @@ internal sealed partial class ForgeSettingsWindowApp
             ForgePalette p,
             int rowIndex,
             int field,
-            float width,
             string text,
             string tooltip,
             bool own,
@@ -1117,9 +1187,8 @@ internal sealed partial class ForgeSettingsWindowApp
             if (_editRow == rowIndex && _editField == field)
             {
                 using (ui.Column(id: 6900 + field)
-                    .Width(width)
-                    .KeepSize()
                     .Height(30f)
+                    .PadX(2f)
                     .Justify(Justify.Center)
                     .OnKey(_keyState, HandleKeyCommand))
                 {
@@ -1138,11 +1207,9 @@ internal sealed partial class ForgeSettingsWindowApp
             var isCurrent = _currentRow == rowIndex && _currentField == field;
             var fill = isCurrent ? p.SurfaceSelected : own ? p.BrandTintStrong : p.BrandTint;
             var borderColor = invalid ? p.StatusError : isCurrent ? p.BrandAction : p.Border;
-            var borderEdges = isCurrent || invalid ? new Edges(1f, 1f, 1f, 1f) : new Edges(0f, 0f, 1f, 0f);
+            var borderEdges = isCurrent || invalid ? new Edges(1f, 1f, 1f, 1f) : new Edges(0f, 0f, 1f, 1f);
             var textColor = invalid ? p.StatusError : inherited ? p.TextSecondary : p.TextPrimary;
             var cell = ui.Row(id: 6000 + rowIndex * 8 + field)
-                .Width(width)
-                .KeepSize()
                 .Height(30f)
                 .PadX(6f)
                 .Fill(fill)

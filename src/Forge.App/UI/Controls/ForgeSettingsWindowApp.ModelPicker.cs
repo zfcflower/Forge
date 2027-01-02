@@ -1346,13 +1346,14 @@ internal sealed partial class ForgeSettingsWindowApp
             using (ui.Column(id: 21800 + offset).FillWidth().Gap(5f))
             {
                 ui.Text(Loc.Instance["session.composer.effort"]).FontSize(ForgeMetrics.FontSizeBase).TextColor(p.TextSecondary);
-                ui.ForgeSegmentPicker(
-                    _modelPickerEffortLabels,
-                    _modelPickerEffortIndex,
-                    _modelPickerEffortSelector!,
-                    stretch: true,
-                    disabled: currentModel.Length == 0,
-                    id: 21900 + offset);
+                var effortSelected = Math.Clamp(_modelPickerEffortIndex, 0, Math.Max(0, _modelPickerEffortLabels.Length - 1));
+                using (ui.Segmented(id: 21900 + offset, label: Loc.Instance["session.composer.effort"]).Accent().FillWidth().MinHeight(ForgeMetrics.SegmentHeight).Fill(p.BrandTint).Border(1f, p.BrandTintBorder).Disabled(currentModel.Length == 0))
+                {
+                    for (var i = 0; i < _modelPickerEffortLabels.Length; i++)
+                    {
+                        ui.Segment(_modelPickerEffortLabels[i], i == effortSelected, _modelPickerEffortSelector!(i), id: i).Share().PadY(2f).HoverFill(ForgeThemeFactory.SegmentHoverFill(p, i == effortSelected));
+                    }
+                }
             }
 
             if (_modelPickerStatus.Length > 0)

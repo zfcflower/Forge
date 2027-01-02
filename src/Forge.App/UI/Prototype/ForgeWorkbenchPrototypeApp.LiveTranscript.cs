@@ -8608,8 +8608,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             if (Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" or "mailto")
             {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(address) { UseShellExecute = true });
-                _statusMessage = Loc.Instance.Format("session.link.opened", address);
+                _statusMessage = OpenUrl(address)
+                    ? Loc.Instance.Format("session.link.opened", address)
+                    : Loc.Instance.Format("session.link.openFailed", address);
                 return;
             }
 
@@ -8780,8 +8781,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                             for (var q = 0; q < prompt.Questions.Count; q++)
                             {
                                 var current = q == qIndex;
-                                var answered = prompt.HasAnswer(q) && !(prompt.IsDiscussing.Length > q && prompt.IsDiscussing[q]);
-                                var tab = ui.Row(id: q, role: Role.Button, label: prompt.Questions[q].Header)
+                                var discussingQuestion = prompt.IsDiscussing.Length > q && prompt.IsDiscussing[q];
+                                var answered = prompt.HasAnswer(q) && !discussingQuestion;
+                                var number = (q + 1).ToString(CultureInfo.InvariantCulture);
+                                var header = prompt.Questions[q].Header;
+                                var tabLabel = string.IsNullOrEmpty(header)
+                                    ? Loc.Instance.Format("questions.dock.questionNumber", number)
+                                    : header;
+                                var tab = ui.Row(id: q, role: Role.Button, label: tabLabel)
                                     .Pad(new Edges(8f, 3f, 8f, 3f))
                                     .Gap(5f)
                                     .Radius(ForgeMetrics.RadiusSm)
@@ -8792,21 +8799,19 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                                     .OnClick(WrapCommand(wrap, DockedQuestionSelectQuestionCommand(q)));
                                 using (tab)
                                 {
-                                    ui.Box()
-                                        .Size(14f)
-                                        .Radius(7f)
-                                        .Border(1f, (prompt.IsDiscussing.Length > q && prompt.IsDiscussing[q]) ? p.StatusWarningEdge : answered ? p.BrandAction : p.Border);
-                                    if (string.IsNullOrEmpty(prompt.Questions[q].Header))
+                                    var numberColor = discussingQuestion
+                                        ? p.StatusWarningEdge
+                                        : answered
+                                            ? p.BrandAction
+                                            : current ? p.TextPrimary : p.TextSecondary;
+                                    ui.Text(number)
+                                        .Id(q)
+                                        .FontSize(ForgeMetrics.FontSizeXs)
+                                        .UiBold()
+                                        .TextColor(numberColor);
+                                    if (!string.IsNullOrEmpty(header))
                                     {
-                                        ui.Text(Loc.Instance.Format("questions.dock.questionNumber", (q + 1).ToString(CultureInfo.InvariantCulture)))
-                                            .Id(q)
-                                            .FontSize(ForgeMetrics.FontSizeXs)
-                                            .TextColor(current ? p.TextPrimary : p.TextSecondary);
-                                    }
-                                    else
-                                    {
-                                        ui.Text(prompt.Questions[q].Header)
-                                            .Id(q)
+                                        ui.Text(header)
                                             .FontSize(ForgeMetrics.FontSizeXs)
                                             .TextColor(current ? p.TextPrimary : p.TextSecondary);
                                     }
@@ -9020,14 +9025,16 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                                         question.MultiSelect
                                             ? DockedQuestionToggleMultiCommand(i)
                                             : DockedQuestionSelectOptionCommand(i));
-                                    using (ui.Row(id: DockedQuestionOptionId(i), role: Role.Button, label: displayLabel)
+                                    var optionRole = question.MultiSelect ? Role.Checkbox : Role.RadioButton;
+                                    using (ui.Row(id: DockedQuestionOptionId(i), label: displayLabel)
                                         .FillWidth()
                                         .Pad(new Edges(8f, 6f, 8f, 6f))
                                         .Gap(8f)
-                                        .HoverFill(p.SurfaceHover)
+                                        .HoverFill(isSelected ? p.BrandTintHover : p.SurfaceHover)
                                         .Cursor(PointerCursor.Pointer)
                                         .Focusable(true)
                                         .FocusRing(true)
+                                        .Role(optionRole, isSelected)
                                         .ItemsStart()
                                         .OnClick(optCmd)
                                         .OnKey(Keys.Enter, optCmd)
@@ -9035,37 +9042,15 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                                     {
                                         if (question.MultiSelect)
                                         {
-                                            using (ui.Row()
-                                                .Size(16f)
-                                                .Radius(4f)
-                                                .Fill(isSelected ? p.BrandAction : ColorF.Transparent)
-                                                .Border(1.5f, isSelected ? p.BrandAction : p.TextMuted)
-                                                .ItemsCenter()
-                                                .Justify(Justify.Center))
-                                            {
-                                                if (isSelected)
-                                                {
-                                                    ui.Icon(ForgeIcons.Check).Size(10f).TextColor(p.TextOnBrand).Decorative();
-                                                }
-                                            }
+                                            ui.Checkbox(isSelected, optCmd, label: displayLabel)
+                                                .KeepSize()
+                                                .Inert();
                                         }
                                         else
                                         {
-                                            using (ui.Row()
-                                                .Size(16f)
-                                                .Radius(8f)
-                                                .Border(1.5f, p.TextMuted)
-                                                .ItemsCenter()
-                                                .Justify(Justify.Center))
-                                            {
-                                                if (isSelected)
-                                                {
-                                                    ui.Box()
-                                                        .Size(8f)
-                                                        .Radius(4f)
-                                                        .Fill(p.BrandAction);
-                                                }
-                                            }
+                                            ui.Radio(isSelected, optCmd, label: displayLabel)
+                                                .KeepSize()
+                                                .Inert();
                                         }
 
                                         using (ui.Column().Grow().MinWidth(0f).Gap(2f))
@@ -9157,37 +9142,21 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                                 {
                                     if (question.MultiSelect)
                                     {
-                                        using (ui.Row(role: Role.Button, label: prompt.IncludeOwnAnswer[qIndex] ? Loc.Instance["questions.own.exclude"] : Loc.Instance["questions.own.include"])
-                                            .Size(16f)
-                                            .Radius(4f)
-                                            .Fill(ownAnswerSelected ? p.BrandAction : ColorF.Transparent)
-                                            .Border(1.5f, ownAnswerSelected ? p.BrandAction : p.TextMuted)
-                                            .Cursor(PointerCursor.Pointer)
-                                            .OnClick(WrapCommand(wrap, DockedQuestionToggleMultiOwnCommand)))
-                                        {
-                                            if (ownAnswerSelected)
-                                            {
-                                                ui.Icon(ForgeIcons.Check).Size(10f).TextColor(p.TextOnBrand).Decorative();
-                                            }
-                                        }
+                                        ui.Checkbox(
+                                                ownAnswerSelected,
+                                                WrapCommand(wrap, DockedQuestionToggleMultiOwnCommand),
+                                                label: Loc.Instance["questions.own.title"])
+                                            .KeepSize()
+                                            .HoverFill(ownAnswerSelected ? p.BrandTintHover : p.SurfaceHover);
                                     }
                                     else
                                     {
-                                        using (ui.Row()
-                                            .Size(16f)
-                                            .Radius(8f)
-                                            .Border(1.5f, p.TextMuted)
-                                            .ItemsCenter()
-                                            .Justify(Justify.Center))
-                                        {
-                                            if (ownAnswerSelected)
-                                            {
-                                                ui.Box()
-                                                    .Size(8f)
-                                                    .Radius(4f)
-                                                    .Fill(p.BrandAction);
-                                            }
-                                        }
+                                        ui.Radio(
+                                                ownAnswerSelected,
+                                                WrapCommand(wrap, DockedQuestionToggleMultiOwnCommand),
+                                                label: Loc.Instance["questions.own.title"])
+                                            .KeepSize()
+                                            .Inert();
                                     }
 
                                     ui.Text(Loc.Instance["questions.own.title"])

@@ -4,9 +4,9 @@
     "net11.0": {
       "CushtyUI": {
         "type": "Direct",
-        "requested": "[0.2.4, )",
-        "resolved": "0.2.4",
-        "contentHash": "izQEXSBRYOs9PTvmsmtoE/6zi4jCmBBcFvhhCbSG6tqmus0wHPL6aMtsNQPvdBs1v+hULsRyv4/V1YVvMbPhBw=="
+        "requested": "[0.3.0, )",
+        "resolved": "0.3.0",
+        "contentHash": "nOnKlP/aV7ZEFx+ul86EYrAL9rmllDTOAFk8cUNR3LGxKDgHY5hkpN4I2c6XDCp/49+2FET3cjlvEwOuVTc7qQ=="
       },
       "Microsoft.Extensions.Logging": {
         "type": "Direct",

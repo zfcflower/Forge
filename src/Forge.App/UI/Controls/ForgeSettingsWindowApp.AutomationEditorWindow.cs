@@ -10,60 +10,43 @@ namespace Forge.App.UI.Controls;
 
 internal sealed partial class ForgeSettingsWindowApp
 {
-    private readonly record struct AutomationEditorActions<TMessage>(
-        TMessage Cancel,
-        TMessage Save,
-        TMessage ToggleEnabled,
-        TMessage ToggleReadOnly,
-        TMessage ToggleCatchUp,
-        TMessage AddTrigger,
-        TMessage PreviewChanged,
-        TMessage DismissDropdown,
-        Func<int, TMessage> ToggleDropdown,
-        Func<int, TMessage> RemoveTrigger,
-        Func<int, TMessage> ToggleTriggerDay,
-        Func<int, TMessage> CommitTriggerNumber,
-        Func<int, TMessage> SelectAction,
-        Func<int, TMessage> SelectPlacement,
-        Func<int, TMessage> SelectProject,
-        Func<int, TMessage> SelectSession,
-        Func<int, int, TMessage> SelectTriggerKind)
-        where TMessage : struct;
+    private readonly record struct AutomationEditorActions(
+        Command Cancel,
+        Command Save,
+        Command ToggleEnabled,
+        Command ToggleReadOnly,
+        Command ToggleCatchUp,
+        Command AddTrigger,
+        Command PreviewChanged,
+        Func<int, Command> RemoveTrigger,
+        Func<int, Command> ToggleTriggerDay,
+        Func<int, Command> CommitTriggerNumber,
+        Command SelectAction,
+        Command SelectPlacement,
+        Command SelectProject,
+        Command SelectSession,
+        Func<int, Command> SelectTriggerKind);
 
     private AppWindow? _automationEditorWindow;
     private ForgeAutomationEditorWindowApp? _automationEditorWindowApp;
 
-    private static Func<int, TMessage> AutomationTriggerKindSelector<TMessage>(
-        AutomationEditorActions<TMessage> actions,
-        int triggerIndex)
-        where TMessage : struct
-    {
-        return kind => actions.SelectTriggerKind(triggerIndex, kind);
-    }
-
-    private void RenderAutomationEditorContent<TMessage>(
-        Ui<TMessage> ui,
+    private void RenderAutomationEditorContent(
+        Ui<Command> ui,
         ForgePalette p,
-        in AutomationEditorActions<TMessage> actions)
-        where TMessage : struct
+        in AutomationEditorActions actions)
     {
         ui.ForgeTextField(_automationNameEditor, string.Empty, label: Loc.Instance["automations.settings.editor.name"], onSubmit: actions.Save, id: "automation_editor_name");
-        ui.ForgeCheckbox(Loc.Instance["automations.settings.list.enabled"], _automationEditEnabled, actions.ToggleEnabled, ForgeIcons.Check, id: "automation_editor_enabled");
+        ui.Checkbox(Loc.Instance["automations.settings.list.enabled"], _automationEditEnabled, actions.ToggleEnabled, id: "automation_editor_enabled");
 
         using (ui.Column(id: "automation_editor_action_col").FillWidth().Gap(3f))
         {
             ui.Text(Loc.Instance["automations.settings.editor.action"]).FontSize(ForgeMetrics.FontSizeBase).TextColor(p.TextSecondary);
-            ui.ForgeDropdown(
-                AutomationActionLabels.Value,
-                _automationEditAction,
-                _openDropdownId == 300,
-                actions.ToggleDropdown(300),
-                actions.DismissDropdown,
+            ui.Select(
+                SelectStateFor(300, _automationEditAction, AutomationActionLabels.Length),
+                SelectOptionsFor(300, AutomationActionLabels.Value),
                 actions.SelectAction,
-                ForgeIcons.ChevronDown,
-                ForgeIcons.Check,
-                minWidth: 300f,
-                id: 300);
+                id: 300,
+                label: Loc.Instance["automations.settings.editor.action"]).MinWidth(300f);
         }
 
         ui.ForgeTextArea(_automationPromptEditor, string.Empty, label: _automationEditAction == 1 ? Loc.Instance["automations.settings.editor.remindText"] : Loc.Instance["automations.settings.editor.prompt"], minHeight: 120f, maxHeight: 240f, id: "automation_editor_prompt");
@@ -91,17 +74,12 @@ internal sealed partial class ForgeSettingsWindowApp
                         {
                             using (ui.Column(id: 2100 + i).Grow().MinWidth(0f))
                             {
-                                ui.ForgeDropdown(
-                                    AutomationTriggerKindLabels.Value,
-                                    draft.Kind,
-                                    _openDropdownId == 200 + i,
-                                    actions.ToggleDropdown(200 + i),
-                                    actions.DismissDropdown,
-                                    AutomationTriggerKindSelector(actions, i),
-                                    ForgeIcons.ChevronDown,
-                                    ForgeIcons.Check,
-                                    minWidth: 180f,
-                                    id: 200 + i);
+                                ui.Select(
+                                    SelectStateFor(200 + i, draft.Kind, AutomationTriggerKindLabels.Length),
+                                    SelectOptionsFor(200 + i, AutomationTriggerKindLabels.Value),
+                                    actions.SelectTriggerKind(i),
+                                    id: 200 + i,
+                                    label: Loc.Instance["automations.settings.editor.triggers"]).MinWidth(180f);
                             }
 
                             ui.ForgeButton(Loc.Instance["automations.settings.editor.removeTrigger"], actions.RemoveTrigger(i), tier: ForgeButtonTier.Outlined, size: ForgeButtonSize.Small, id: "automation_trigger_remove");
@@ -128,11 +106,10 @@ internal sealed partial class ForgeSettingsWindowApp
                                     for (var d = 0; d < AutomationDayOrder.Length; d++)
                                     {
                                         var dayIndex = AutomationDayOrder[d];
-                                        ui.ForgeCheckbox(
+                                        ui.Checkbox(
                                             AutomationDaysLabels[d],
                                             draft.Days[dayIndex],
                                             actions.ToggleTriggerDay(i * 8 + dayIndex),
-                                            ForgeIcons.Check,
                                             id: 2400 + i * 8 + d);
                                     }
                                 }
@@ -186,39 +163,29 @@ internal sealed partial class ForgeSettingsWindowApp
                 using (ui.Column(id: "automation_editor_placement_block").FillWidth().Gap(3f))
                 {
                     ui.Text(Loc.Instance["automations.settings.editor.placement"]).FontSize(ForgeMetrics.FontSizeBase).TextColor(p.TextSecondary);
-                    ui.ForgeDropdown(
-                        AutomationPlacementLabels.Value,
-                        _automationEditPlacement,
-                        _openDropdownId == 301,
-                        actions.ToggleDropdown(301),
-                        actions.DismissDropdown,
+                    ui.Select(
+                        SelectStateFor(301, _automationEditPlacement, AutomationPlacementLabels.Length),
+                        SelectOptionsFor(301, AutomationPlacementLabels.Value),
                         actions.SelectPlacement,
-                        ForgeIcons.ChevronDown,
-                        ForgeIcons.Check,
-                        minWidth: 300f,
-                        id: 301);
+                        id: 301,
+                        label: Loc.Instance["automations.settings.editor.placement"]).MinWidth(300f);
                 }
 
                 if (_automationEditPlacement == 0)
                 {
-                    ui.ForgeCheckbox(Loc.Instance["automations.settings.editor.readOnlyTools"], _automationEditReadOnly, actions.ToggleReadOnly, ForgeIcons.Check, id: "automation_editor_readonly");
+                    ui.Checkbox(Loc.Instance["automations.settings.editor.readOnlyTools"], _automationEditReadOnly, actions.ToggleReadOnly, id: "automation_editor_readonly");
                 }
                 else if (_automationEditPlacement == 1)
                 {
                     using (ui.Column(id: "automation_editor_project_col").FillWidth().Gap(3f))
                     {
                         ui.Text(Loc.Instance["automations.settings.editor.project"]).FontSize(ForgeMetrics.FontSizeBase).TextColor(p.TextSecondary);
-                        ui.ForgeDropdown(
-                            _automationEditorProjectLabels,
-                            AutomationSelectedProjectIndex(),
-                            _openDropdownId == 302,
-                            actions.ToggleDropdown(302),
-                            actions.DismissDropdown,
+                        ui.Select(
+                            SelectStateFor(302, AutomationSelectedProjectIndex(), _automationEditorProjectLabels.Count),
+                            SelectOptionsFor(302, _automationEditorProjectLabels),
                             actions.SelectProject,
-                            ForgeIcons.ChevronDown,
-                            ForgeIcons.Check,
-                            minWidth: 300f,
-                            id: 302);
+                            id: 302,
+                            label: Loc.Instance["automations.settings.editor.project"]).MinWidth(300f);
                     }
                 }
                 else
@@ -226,17 +193,12 @@ internal sealed partial class ForgeSettingsWindowApp
                     using (ui.Column(id: "automation_editor_session_col").FillWidth().Gap(3f))
                     {
                         ui.Text(Loc.Instance["automations.settings.editor.session"]).FontSize(ForgeMetrics.FontSizeBase).TextColor(p.TextSecondary);
-                        ui.ForgeDropdown(
-                            _automationEditorSessionLabels,
-                            AutomationSelectedSessionIndex(),
-                            _openDropdownId == 303,
-                            actions.ToggleDropdown(303),
-                            actions.DismissDropdown,
+                        ui.Select(
+                            SelectStateFor(303, AutomationSelectedSessionIndex(), _automationEditorSessionLabels.Count),
+                            SelectOptionsFor(303, _automationEditorSessionLabels),
                             actions.SelectSession,
-                            ForgeIcons.ChevronDown,
-                            ForgeIcons.Check,
-                            minWidth: 300f,
-                            id: 303);
+                            id: 303,
+                            label: Loc.Instance["automations.settings.editor.session"]).MinWidth(300f);
                     }
                 }
             }
@@ -245,11 +207,10 @@ internal sealed partial class ForgeSettingsWindowApp
             ui.ForgeTextField(_automationProviderEditor, string.Empty, label: Loc.Instance["automations.settings.editor.provider"], onSubmit: actions.Save, id: "automation_editor_provider");
         }
 
-        ui.ForgeCheckbox(
+        ui.Checkbox(
             Loc.Instance["automations.settings.editor.catchUp"],
             _automationEditCatchUp,
             actions.ToggleCatchUp,
-            ForgeIcons.Check,
             id: "automation_editor_catchup");
 
         if (_automationEditError.Length > 0)
@@ -258,10 +219,7 @@ internal sealed partial class ForgeSettingsWindowApp
         }
     }
 
-    private Command TriggerKindCommand(int triggerIndex, int kind) =>
-        SelectAutomationTriggerKindCommand((triggerIndex * 4) + kind);
-
-    private AutomationEditorActions<Command> OwnerAutomationEditorActions() => new(
+    private AutomationEditorActions OwnerAutomationEditorActions() => new(
         Cancel: CancelAutomationEditorCommand,
         Save: SaveAutomationEditorCommand,
         ToggleEnabled: ToggleAutomationEditEnabledCommand,
@@ -269,8 +227,6 @@ internal sealed partial class ForgeSettingsWindowApp
         ToggleCatchUp: ToggleAutomationEditCatchUpCommand,
         AddTrigger: AddAutomationTriggerCommand,
         PreviewChanged: AutomationPreviewChangedCommand,
-        DismissDropdown: DismissDropdownCommand,
-        ToggleDropdown: ToggleDropdownCommand,
         RemoveTrigger: RemoveAutomationTriggerCommand,
         ToggleTriggerDay: ToggleAutomationTriggerDayCommand,
         CommitTriggerNumber: CommitAutomationTriggerNumberCommand,
@@ -278,7 +234,7 @@ internal sealed partial class ForgeSettingsWindowApp
         SelectPlacement: SelectAutomationEditPlacementCommand,
         SelectProject: SelectAutomationEditProjectCommand,
         SelectSession: SelectAutomationEditSessionCommand,
-        SelectTriggerKind: TriggerKindCommand);
+        SelectTriggerKind: SelectAutomationTriggerKindCommand);
 
     private void RenderAutomationEditorDialog(Ui<Command> ui, ForgePalette p)
     {
@@ -499,16 +455,16 @@ internal sealed partial class ForgeSettingsWindowApp
         private void PreviewChanged() => _owner.RecomputeAutomationPreview();
 
         [Command]
-        private void SelectAction(int idx) => _owner.SelectAutomationEditAction(idx);
+        private void SelectAction() => _owner.SelectAutomationEditAction();
 
         [Command]
-        private void SelectPlacement(int idx) => _owner.SelectAutomationEditPlacement(idx);
+        private void SelectPlacement() => _owner.SelectAutomationEditPlacement();
 
         [Command]
-        private void SelectProject(int idx) => _owner.SelectAutomationEditProject(idx);
+        private void SelectProject() => _owner.SelectAutomationEditProject();
 
         [Command]
-        private void SelectSession(int idx) => _owner.SelectAutomationEditSession(idx);
+        private void SelectSession() => _owner.SelectAutomationEditSession();
 
         [Command]
         private void RemoveTrigger(int idx) => _owner.RemoveAutomationTrigger(idx);
@@ -520,18 +476,9 @@ internal sealed partial class ForgeSettingsWindowApp
         private void CommitTriggerNumber(int packed) => _owner.CommitAutomationTriggerNumber(packed);
 
         [Command]
-        private void SelectTriggerKindPacked(int packed) => _owner.SelectAutomationTriggerKind(packed);
+        private void SelectTriggerKind(int triggerIndex) => _owner.SelectAutomationTriggerKind(triggerIndex);
 
-        private Command TriggerKindCommand(int triggerIndex, int kind) =>
-            SelectTriggerKindPackedCommand((triggerIndex * 4) + kind);
-
-        [Command]
-        private void ToggleDropdown(int id) => _owner.ToggleDropdown(id);
-
-        [Command]
-        private void DismissDropdown() => _owner.DismissDropdown();
-
-        private AutomationEditorActions<Command> Actions() => new(
+        private AutomationEditorActions Actions() => new(
             Cancel: CancelEditorCommand,
             Save: SaveEditorCommand,
             ToggleEnabled: ToggleEnabledCommand,
@@ -539,8 +486,6 @@ internal sealed partial class ForgeSettingsWindowApp
             ToggleCatchUp: ToggleCatchUpCommand,
             AddTrigger: AddTriggerCommand,
             PreviewChanged: PreviewChangedCommand,
-            DismissDropdown: DismissDropdownCommand,
-            ToggleDropdown: ToggleDropdownCommand,
             RemoveTrigger: RemoveTriggerCommand,
             ToggleTriggerDay: ToggleTriggerDayCommand,
             CommitTriggerNumber: CommitTriggerNumberCommand,
@@ -548,10 +493,11 @@ internal sealed partial class ForgeSettingsWindowApp
             SelectPlacement: SelectPlacementCommand,
             SelectProject: SelectProjectCommand,
             SelectSession: SelectSessionCommand,
-            SelectTriggerKind: TriggerKindCommand);
+            SelectTriggerKind: SelectTriggerKindCommand);
 
         protected override void Render()
         {
+            ForgeTextContextMenu.BeginRender(this);
             var ui = CurrentUi;
             var p = ui.Palette();
             Shortcut(Keys.Escape, KeyModifiers.None, CancelEditorCommand);
@@ -581,6 +527,8 @@ internal sealed partial class ForgeSettingsWindowApp
                         ui.ForgeButton(Loc.Instance["automations.settings.editor.save"], SaveEditorCommand, tier: ForgeButtonTier.Primary, size: ForgeButtonSize.Large, disabled: _owner._automationSaving, id: "automation_editor_save");
                     }
                 }
+
+                ForgeTextContextMenu.Render(ui, this);
             }
         }
     }

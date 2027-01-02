@@ -4,6 +4,7 @@ using System.Text.Json;
 using Forge.Abstractions;
 using Forge.App.Backend.Providers;
 using Forge.Core.Providers;
+using Forge.Core.Providers.Internal;
 using Forge.Logging;
 
 using Forge.App.Localization;
@@ -277,7 +278,9 @@ internal static class ForgeProviderConfigReader
             AuthStyle: model.AuthStyle,
             Google: model.Google);
 
-        return ProviderFactory.Create(config, httpClient, model.CacheOptions ?? ProviderOptions.Default);
+        return ChatProviderPipeline.Build(
+            ProviderFactory.Create(config, httpClient, model.CacheOptions ?? ProviderOptions.Default),
+            new RetryMiddleware(ProviderRateLimiter.Shared));
     }
 
     private static void ExtractProviderEntry(

@@ -2662,7 +2662,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 .Height(26f)
                 .FontSize(ForgeMetrics.FontSizeSm)
                 .TextColor(p.TextPrimary)
-                .OnChange(BranchSearchChangedCommand);
+                .OnChange(BranchSearchChangedCommand)
+                .OnContextMenuCommand(ForgeTextContextMenu.EditableCommand(
+                    _branchSearchEditor,
+                    "changes-branch-search",
+                    editable: true,
+                    onChange: BranchSearchChangedCommand));
 
             using (ui.Column().FillWidth().MaxHeight(360f).Gap(0f).ScrollY().Scrollbars(ForgeMetrics.ScrollBarSize, false))
             {

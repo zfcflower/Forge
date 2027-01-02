@@ -254,8 +254,9 @@ internal sealed partial class ForgeSettingsWindowApp
     }
 
     [Command]
-    private void SetLanguage(int idx)
+    private void SetLanguage()
     {
+        var idx = _selectStates[1].Selected;
         _languageIndex = Math.Clamp(idx, 0, LanguageTokens.Length - 1);
         _openDropdownId = 0;
         _prefs = _prefs with { Language = LanguageTokens[_languageIndex] };
@@ -1434,9 +1435,9 @@ internal sealed partial class ForgeSettingsWindowApp
     private void SelectSpeechProtocol(int idx) => _speechProtocolIndex = Math.Clamp(idx, 0, 1);
 
     [Command]
-    private void SelectSpeechMic(int idx)
+    private void SelectSpeechMic()
     {
-        _speechMicIndex = Math.Clamp(idx, 0, Math.Max(0, _speechMicrophoneTokens.Length - 1));
+        _speechMicIndex = Math.Clamp(_selectStates[10].Selected, 0, Math.Max(0, _speechMicrophoneTokens.Length - 1));
         _openDropdownId = 0;
     }
 
@@ -1588,26 +1589,28 @@ internal sealed partial class ForgeSettingsWindowApp
                     ui.Text(Loc.Instance["language.hint"]).FontSize(ForgeMetrics.FontSizeSm).TextColor(p.TextMuted).Wrap();
                 }
 
-                ui.ForgeDropdown(
-                    _languageLabels,
-                    _languageIndex,
-                    _openDropdownId == 1,
-                    ToggleDropdownCommand(1),
-                    DismissDropdownCommand,
+                ui.Select(
+                    SelectStateFor(1, _languageIndex, _languageLabels.Length),
+                    SelectOptionsFor(1, _languageLabels),
                     SetLanguageCommand,
-                    ForgeIcons.ChevronDown,
-                    ForgeIcons.Check,
-                    minWidth: 180f,
-                    id: 1);
+                    id: 1,
+                    label: Loc.Instance["language.section.title"]).MinWidth(180f);
             }
         }
 
         using (BeginGroupCard(ui, p, Loc.Instance["appearance.theme.title"], "card_app_theme"))
         {
             var themeUiIndex = Array.IndexOf(ThemeModeUiOrder, _themeModeIndex);
+            var themeSelected = themeUiIndex < 0 ? 0 : themeUiIndex;
             using (ui.Row(id: "app_theme_row").FillWidth().Pad(new Edges(12f, 10f, 12f, 10f)).Gap(8f).ItemsCenter())
             {
-                ui.ForgeSegmentPicker(ThemeModeLabels.Value, themeUiIndex < 0 ? 0 : themeUiIndex, SelectThemeModeUiCommand, stretch: false, id: "seg_theme");
+                using (ui.Segmented(id: "seg_theme", label: Loc.Instance["appearance.theme.title"]).Accent().MinHeight(ForgeMetrics.SegmentHeight).Fill(p.BrandTint).Border(1f, p.BrandTintBorder).SelfStart())
+                {
+                    for (var i = 0; i < ThemeModeLabels.Length; i++)
+                    {
+                        ui.Segment(ThemeModeLabels[i], i == themeSelected, SelectThemeModeUiCommand(i), id: i).PadY(2f).HoverFill(ForgeThemeFactory.SegmentHoverFill(p, i == themeSelected));
+                    }
+                }
             }
         }
 
@@ -2140,10 +2143,10 @@ internal sealed partial class ForgeSettingsWindowApp
             using (ui.Column(id: "sp_protocol_row").FillWidth().Pad(new Edges(12f, 10f, 12f, 10f)).Gap(6f))
             {
                 ui.Text(Loc.Instance["speech.settings.protocol"]).FontSize(ForgeMetrics.FontSizeBase).UiBold().TextColor(p.TextPrimary);
-                using (ui.Column().Gap(6f))
+                using (ui.RadioGroup(label: Loc.Instance["speech.settings.protocol"]).Gap(6f))
                 {
-                    ui.ForgeRadioButton(Loc.Instance["speech.settings.protocol.transcriptions"], _speechProtocolIndex == 0, SelectSpeechProtocolCommand(0), id: "speech_protocol_transcriptions");
-                    ui.ForgeRadioButton(Loc.Instance["speech.settings.protocol.chatAudio"], _speechProtocolIndex == 1, SelectSpeechProtocolCommand(1), id: "speech_protocol_chat_audio");
+                    ui.Radio(Loc.Instance["speech.settings.protocol.transcriptions"], _speechProtocolIndex == 0, SelectSpeechProtocolCommand(0), id: "speech_protocol_transcriptions");
+                    ui.Radio(Loc.Instance["speech.settings.protocol.chatAudio"], _speechProtocolIndex == 1, SelectSpeechProtocolCommand(1), id: "speech_protocol_chat_audio");
                 }
             }
 

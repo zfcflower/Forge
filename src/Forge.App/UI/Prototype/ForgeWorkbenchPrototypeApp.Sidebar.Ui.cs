@@ -106,7 +106,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             else
             {
                 ui.ForgeIconButton(
-                    ForgeIcons.Plus,
+                    ForgeIcons.ChatAdd,
                     Loc.Instance["project.newGeneralSession"],
                     NewRegularChatCommand,
                     size: ForgeIconButtonSize.Medium,
@@ -1767,11 +1767,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                                 {
                                     for (var i = 0; i < _sidebarSparseDirectories.Count; i++)
                                     {
-                                        ui.ForgeCheckbox(
+                                        ui.Checkbox(
                                             _sidebarSparseDirectories[i],
                                             _sidebarSparseSelected[i],
                                             ToggleSidebarWorkspaceSparseDirectoryCommand(i),
-                                            ForgeIcons.Check,
                                             id: _sidebarSparseIds[i]);
                                     }
                                 }
@@ -2202,24 +2201,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         ElementId id,
         bool disabled = false)
     {
-        var trackFill = disabled ? p.SurfaceSubtle : value ? p.BrandAction : p.SurfaceSubtle;
-        var trackBorder = disabled ? p.Border : value ? p.BrandAction : p.BorderStrong;
-        var thumbFill = disabled ? p.TextDisabled : value ? p.TextOnBrand : p.TextSecondary;
-        var row = ui.Row(id: id, role: Role.Checkbox, label: label)
-            .FillWidth()
-            .MinHeight(24f)
-            .Gap(10f)
-            .ItemsCenter();
+        var row = ui.Row().FillWidth().MinHeight(24f).Gap(10f).ItemsCenter();
         if (disabled)
         {
-            row.Disabled(true).Cursor(PointerCursor.Default);
+            row.Disabled(true);
         }
         else
         {
-            row.Cursor(PointerCursor.Pointer)
-                .Focusable(true)
-                .FocusRing(true)
-                .OnClick(onClick);
+            row.OnClick(onClick).Cursor(PointerCursor.Pointer);
         }
 
         using (row)
@@ -2229,18 +2218,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 .FontSize(13f)
                 .TextColor(disabled ? p.TextDisabled : p.TextSecondary)
                 .KeepSize();
-            using (ui.Row()
-                .Width(38f)
-                .Height(22f)
-                .PadX(3f)
-                .Radius(11f)
-                .Fill(trackFill)
-                .Border(1f, trackBorder)
-                .ItemsCenter()
-                .Justify(value ? Justify.End : Justify.Start))
-            {
-                ui.Box().Size(14f).Radius(7f).Fill(thumbFill).KeepSize();
-            }
+            ui.Switch(value, onClick, ForgeThemeFactory.SwitchStyleFor(p), id: id, label: label).Disabled(disabled);
         }
     }
 
@@ -2268,7 +2246,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 }
                 else
                 {
-                    using (ui.Column()
+                    using (ui.RadioGroup(label: ForgeSidebarText.LinkTitle())
                         .FillWidth()
                         .MaxHeight(360f)
                         .ScrollY()
@@ -2278,13 +2256,23 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                         for (var i = 0; i < _sidebarLinkCandidates.Count; i++)
                         {
                             var candidate = _sidebarLinkCandidates[i];
-                            ui.ForgeRadioOption(
-                                _sidebarLinkCandidateLabels[i],
-                                candidate.DisabledReason,
-                                i == _sidebarLinkSelectedIndex,
-                                SelectSidebarLinkCandidateCommand(i),
-                                disabled: candidate.DisabledReason is not null,
-                                id: _sidebarLinkCandidateIds[i]);
+                            using (ui.Column(id: 90000 + i).FillWidth().Gap(1f))
+                            {
+                                var radio = ui.Radio(
+                                    _sidebarLinkCandidateLabels[i],
+                                    i == _sidebarLinkSelectedIndex,
+                                    SelectSidebarLinkCandidateCommand(i),
+                                    id: _sidebarLinkCandidateIds[i]);
+                                if (candidate.DisabledReason is not null)
+                                {
+                                    radio.Disabled(true);
+                                    ui.Text(candidate.DisabledReason)
+                                        .FontSize(ForgeMetrics.FontSizeXs)
+                                        .TextColor(p.TextMuted)
+                                        .Pad(new Edges(26f, 0f, 0f, 0f))
+                                        .Wrap();
+                                }
+                            }
                         }
                     }
                 }

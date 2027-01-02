@@ -173,6 +173,7 @@ internal sealed partial class ForgeSettingsWindowApp
 
         protected override void Render()
         {
+            ForgeTextContextMenu.BeginRender(this);
             var ui = CurrentUi;
             var p = ui.Palette();
             WindowTitle(Title);
@@ -207,14 +208,11 @@ internal sealed partial class ForgeSettingsWindowApp
                                     {
                                         using (ui.Column().Cell(0, 0, 1, 1).Margin(new Edges(0f, 2f, 0f, 0f)))
                                         {
-                                            ui.ForgeCheckbox(
-                                                string.Empty,
+                                            ui.Checkbox(
                                                 isChecked && addable,
                                                 ToggleCandidateCommand(i),
-                                                ForgeIcons.Check,
-                                                disabled: !addable,
                                                 id: 73000 + i,
-                                                accessibleName: c.Name);
+                                                label: c.Name).Disabled(!addable);
                                         }
 
                                         using (ui.Column(id: 74000 + i).Cell(1, 0, 1, 1).FillWidth().MinWidth(0f).Gap(1f))
@@ -248,6 +246,8 @@ internal sealed partial class ForgeSettingsWindowApp
                         ui.ForgeButton(_owner._skillAddConfirmText, ConfirmAddCommand, tier: ForgeButtonTier.Primary, size: ForgeButtonSize.Large, disabled: selected == 0, id: "skills_add_confirm");
                     }
                 }
+
+                ForgeTextContextMenu.Render(ui, this);
             }
         }
     }

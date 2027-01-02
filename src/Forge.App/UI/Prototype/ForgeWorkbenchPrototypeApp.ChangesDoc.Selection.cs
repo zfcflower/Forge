@@ -267,6 +267,30 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     }
 
     [Command]
+    private void OpenChangesDocContextMenu()
+    {
+        DismissAllContextMenus();
+        _changesDocContextMenuOpen = true;
+    }
+
+    [Command]
+    private void DismissChangesDocContextMenu() => _changesDocContextMenuOpen = false;
+
+    [Command]
+    private void CopyChangesDocMenuSelection()
+    {
+        _changesDocContextMenuOpen = false;
+        ChangesDocCopyTextSelection();
+    }
+
+    [Command]
+    private void SelectAllChangesDocMenu()
+    {
+        _changesDocContextMenuOpen = false;
+        SelectAllChangesDocText();
+    }
+
+    [Command]
     private void ChangesDocCopyTextSelection()
     {
         var state = ActiveChangesDocumentState();

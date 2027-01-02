@@ -595,6 +595,7 @@ internal sealed partial class ForgeSettingsWindowApp
 
         protected override void Render()
         {
+            ForgeTextContextMenu.BeginRender(this);
             var ui = CurrentUi;
             var p = ui.Palette();
             WindowTitle(Loc.Instance["providers.acp.title"]);
@@ -633,6 +634,8 @@ internal sealed partial class ForgeSettingsWindowApp
                         ui.ForgeButton(Loc.Instance["providers.acp.close"], CloseCatalogCommand, tier: ForgeButtonTier.Outlined, size: ForgeButtonSize.Small, id: "acp_close");
                     }
                 }
+
+                ForgeTextContextMenu.Render(ui, this);
             }
         }
     }

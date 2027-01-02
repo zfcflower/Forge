@@ -22,6 +22,7 @@ internal sealed partial class ForgeSettingsWindowApp
     private string[] _skillCollectionLabels = new ForgeLocalizedLabels("skills.root.regular", "skills.root.main", "providers.agents.scout", "providers.agents.worker", "providers.agents.plan", "providers.agents.reviewer").Value;
     private readonly List<string> _skillAgentNames = [];
     private bool[] _skillMembershipCache = [];
+    private readonly Dictionary<int, ChipState> _skillCollectionChipStates = new();
     private static readonly ForgeLocalizedLabels McpPresetLabels = new("settings.mcp.preset.filesystem", "settings.mcp.preset.context7", "settings.mcp.preset.memory", "settings.mcp.preset.playwright", "git.settings.section", "settings.mcp.preset.fetch", "settings.mcp.preset.time");
 
     private readonly record struct BuiltInToolDef(string Name, string GroupKey, bool CanDisable = true)
@@ -297,9 +298,9 @@ internal sealed partial class ForgeSettingsWindowApp
     }
 
     [Command]
-    private void SelectWebSearchBackend(int idx)
+    private void SelectWebSearchBackend()
     {
-        _webSearchBackendIdx = Math.Clamp(idx, 0, WebSearchBackendTokens.Length - 1);
+        _webSearchBackendIdx = Math.Clamp(_selectStates[30].Selected, 0, WebSearchBackendTokens.Length - 1);
         _openDropdownId = 0;
         _webSearch = _webSearch with { SearchBackend = WebSearchBackendTokens[_webSearchBackendIdx] };
         _webSearchApiKeyEditor.SetText(string.Empty);
@@ -609,6 +610,7 @@ internal sealed partial class ForgeSettingsWindowApp
         RefreshSkillCollections();
         _skills.Clear();
         _skills.AddRange(discovered);
+        _skillCollectionChipStates.Clear();
         RebuildSkillMembershipCache();
         RefreshSkillSummaryTexts();
     }
@@ -1111,7 +1113,72 @@ internal sealed partial class ForgeSettingsWindowApp
             .Replace("%7C", "|", StringComparison.Ordinal)
             .Replace("%25", "%", StringComparison.Ordinal);
 
+    private void SyncSkillCollectionChips(int skillIndex, ChipState state)
+    {
+        var same = true;
+        var expected = 0;
+        for (var c = 0; c < _skillCollectionKeys.Length && c < _skillCollectionLabels.Length && c < 16; c++)
+        {
+            if (!IsSkillInCollectionCached(skillIndex, c))
+            {
+                continue;
+            }
+
+            if (expected >= state.Chips.Count ||
+                !string.Equals(state.Chips[expected], _skillCollectionLabels[c], StringComparison.OrdinalIgnoreCase))
+            {
+                same = false;
+                break;
+            }
+
+            expected++;
+        }
+
+        if (same && expected == state.Chips.Count)
+        {
+            return;
+        }
+
+        state.Chips.Clear();
+        for (var c = 0; c < _skillCollectionKeys.Length && c < _skillCollectionLabels.Length && c < 16; c++)
+        {
+            if (IsSkillInCollectionCached(skillIndex, c))
+            {
+                state.Chips.Add(_skillCollectionLabels[c]);
+            }
+        }
+    }
+
     [Command]
+    private void SkillCollectionsChanged(int skillIndex)
+    {
+        if (skillIndex < 0 || skillIndex >= _skills.Count ||
+            !_skillCollectionChipStates.TryGetValue(skillIndex, out var state) ||
+            !_skills[skillIndex].IsEffective)
+        {
+            return;
+        }
+
+        for (var c = 0; c < _skillCollectionKeys.Length && c < _skillCollectionLabels.Length && c < 16; c++)
+        {
+            var label = _skillCollectionLabels[c];
+            var selected = false;
+            for (var chip = 0; chip < state.Chips.Count; chip++)
+            {
+                if (string.Equals(state.Chips[chip], label, StringComparison.OrdinalIgnoreCase))
+                {
+                    selected = true;
+                    break;
+                }
+            }
+
+            if (selected != IsSkillInCollectionCached(skillIndex, c))
+            {
+                ToggleSkillCollectionMembership((skillIndex * 16) + c);
+            }
+        }
+    }
+
     private void ToggleSkillCollectionMembership(int packedIdx)
     {
         var skillIdx = packedIdx / 16;
@@ -3418,10 +3485,10 @@ internal sealed partial class ForgeSettingsWindowApp
             using (ui.Column(id: "tools_perm_col").FillWidth().Pad(new Edges(12f, 10f, 12f, 10f)).Gap(8f))
             {
                 var isAll = string.Equals(_prefs.ToolsPermission, "all", StringComparison.OrdinalIgnoreCase);
-                using (ui.Row().Gap(18f).ItemsCenter())
+                using (ui.RadioGroup(label: Loc.Instance["settings.tools.permission.heading"]).Direction(Axis.Row).Gap(18f).ItemsCenter())
                 {
-                    ui.ForgeRadioButton(Loc.Instance["settings.tools.permission.workspace"], !isAll, SetToolsPermissionCommand(0), id: "tool_perm_ws");
-                    ui.ForgeRadioButton(Loc.Instance["settings.tools.permission.all"], isAll, SetToolsPermissionCommand(1), id: "tool_perm_all");
+                    ui.Radio(Loc.Instance["settings.tools.permission.workspace"], !isAll, SetToolsPermissionCommand(0), id: "tool_perm_ws");
+                    ui.Radio(Loc.Instance["settings.tools.permission.all"], isAll, SetToolsPermissionCommand(1), id: "tool_perm_all");
                 }
 
                 ui.Text(Loc.Instance["settings.tools.permission.hint"]).FontSize(ForgeMetrics.FontSizeSm).TextColor(p.TextMuted).Wrap();
@@ -3633,7 +3700,7 @@ internal sealed partial class ForgeSettingsWindowApp
 
                             if (def.CanDisable)
                             {
-                                ui.ForgeToggleSwitch(isEnabled, ToggleBuiltInToolCommand(i), def.Name, id: 20000 + i);
+                                ui.Switch(isEnabled, ToggleBuiltInToolCommand(i), ForgeThemeFactory.SwitchStyleFor(p), id: 20000 + i, label: def.Name);
                             }
                         }
                     }
@@ -3772,7 +3839,7 @@ internal sealed partial class ForgeSettingsWindowApp
                             {
                                 using (ui.Row().Margin(new Edges(0f, 2f, 0f, 0f)))
                                 {
-                                    ui.ForgeCheckbox(string.Empty, isChecked && addable, ToggleSkillCandidateCommand(i), ForgeIcons.Check, disabled: !addable, id: 4100 + i, accessibleName: c.Name);
+                                    ui.Checkbox(isChecked && addable, ToggleSkillCandidateCommand(i), id: 4100 + i, label: c.Name).Disabled(!addable);
                                 }
                                 using (ui.Column().Grow().MinWidth(0f).Gap(1f))
                                 {
@@ -3904,14 +3971,20 @@ internal sealed partial class ForgeSettingsWindowApp
 
                             if (sk.IsEffective)
                             {
-                                using (ui.Row().Gap(6f).Wrap().ItemsCenter())
+                                if (!_skillCollectionChipStates.TryGetValue(i, out var chipState))
                                 {
-                                    for (var c = 0; c < _skillCollectionKeys.Length && c < _skillCollectionLabels.Length && c < 16; c++)
-                                    {
-                                        var inSet = IsSkillInCollectionCached(i, c);
-                                        ui.ForgeChipToggle(_skillCollectionLabels[c], inSet, ToggleSkillCollectionMembershipCommand((i * 16) + c), disabled: !enabled, id: 8000 + (i * 16) + c);
-                                    }
+                                    chipState = new ChipState { MustMatch = true };
+                                    _skillCollectionChipStates[i] = chipState;
                                 }
+
+                                SyncSkillCollectionChips(i, chipState);
+                                ui.ChipField(
+                                    chipState,
+                                    _skillCollectionLabels,
+                                    SkillCollectionsChangedCommand(i),
+                                    placeholder: string.Empty,
+                                    id: 8000 + i,
+                                    label: sk.Name).FillWidth().Disabled(!enabled);
                             }
                         }
 
@@ -3919,7 +3992,7 @@ internal sealed partial class ForgeSettingsWindowApp
                         {
                             using (ui.Row().Cell(1, 0, 1, 1).Margin(new Edges(0f, 2f, 0f, 0f)).Tooltip(Loc.Instance["skills.row.enabledHint"]))
                             {
-                                ui.ForgeCheckbox(string.Empty, enabled, ToggleSkillEnabledCommand(i), ForgeIcons.Check, id: 6300 + i, accessibleName: sk.Name);
+                                ui.Checkbox(enabled, ToggleSkillEnabledCommand(i), id: 6300 + i, label: sk.Name);
                             }
                         }
                     }
@@ -4051,7 +4124,7 @@ internal sealed partial class ForgeSettingsWindowApp
                         ui.Text(statusLabel).Id(20300 + i).Cell(1, 0, 1, 1).FontSize(ForgeMetrics.FontSizeXs).TextColor(p.TextMuted).Ellipsis();
                         using (ui.Row(id: 20400 + i).Cell(2, 0, 1, 1).ItemsCenter())
                         {
-                            ui.ForgeToggleSwitch(!srv.Disabled, ToggleMcpServerEnabledCommand(i), srv.Name, id: 20500 + i);
+                            ui.Switch(!srv.Disabled, ToggleMcpServerEnabledCommand(i), ForgeThemeFactory.SwitchStyleFor(p), id: 20500 + i, label: srv.Name);
                         }
 
                         using (ui.Row(id: 20600 + i).Cell(3, 0, 1, 1).Gap(4f).Wrap().ItemsCenter())
@@ -4227,10 +4300,10 @@ internal sealed partial class ForgeSettingsWindowApp
                     using (ui.Grid().FillWidth().Margin(new Edges(0f, 2f, 0f, 2f)).Columns(Track.Px(150f), Track.Fr(1f)).ItemsCenter())
                     {
                         ui.Text(Loc.Instance["settings.mcp.editor.transport"]).Cell(0, 0, 1, 1).FontSize(ForgeMetrics.FontSizeBase).TextColor(p.TextSecondary);
-                        using (ui.Row().Cell(1, 0, 1, 1).FillWidth().Gap(12f).ItemsCenter())
+                        using (ui.RadioGroup(label: Loc.Instance["settings.mcp.editor.transport"]).Cell(1, 0, 1, 1).FillWidth().Direction(Axis.Row).Gap(12f).ItemsCenter())
                         {
-                            ui.ForgeRadioButton(Loc.Instance["settings.mcp.editor.transport.stdio"], !_mcpEditorIsHttp, SetMcpEditorTransportCommand(0), id: "mcp_tr_stdio");
-                            ui.ForgeRadioButton(Loc.Instance["settings.mcp.editor.transport.http"], _mcpEditorIsHttp, SetMcpEditorTransportCommand(1), id: "mcp_tr_http");
+                            ui.Radio(Loc.Instance["settings.mcp.editor.transport.stdio"], !_mcpEditorIsHttp, SetMcpEditorTransportCommand(0), id: "mcp_tr_stdio");
+                            ui.Radio(Loc.Instance["settings.mcp.editor.transport.http"], _mcpEditorIsHttp, SetMcpEditorTransportCommand(1), id: "mcp_tr_http");
                         }
                     }
 
@@ -4347,12 +4420,12 @@ internal sealed partial class ForgeSettingsWindowApp
                     using (ui.Grid().FillWidth().Margin(new Edges(0f, 2f, 0f, 2f)).Columns(Track.Px(150f), Track.Fr(1f)).ItemsStart())
                     {
                         ui.Text(Loc.Instance["settings.mcp.editor.saveTarget"]).Cell(0, 0, 1, 1).FontSize(ForgeMetrics.FontSizeBase).TextColor(p.TextSecondary);
-                        using (ui.Column().Cell(1, 0, 1, 1).FillWidth().Gap(2f))
+                        using (ui.RadioGroup(label: Loc.Instance["settings.mcp.editor.saveTarget"]).Cell(1, 0, 1, 1).FillWidth().Gap(2f))
                         {
-                            ui.ForgeRadioButton(_mcpGlobalTargetText, !_mcpEditorIsProject, SetMcpEditorScopeCommand(0), id: "mcp_ed_target_global");
+                            ui.Radio(_mcpGlobalTargetText, !_mcpEditorIsProject, SetMcpEditorScopeCommand(0), id: "mcp_ed_target_global");
                             if (_mcpHasProjectTarget)
                             {
-                                ui.ForgeRadioButton(_mcpProjectTargetText, _mcpEditorIsProject, SetMcpEditorScopeCommand(1), id: "mcp_ed_target_project");
+                                ui.Radio(_mcpProjectTargetText, _mcpEditorIsProject, SetMcpEditorScopeCommand(1), id: "mcp_ed_target_project");
                             }
                         }
                     }
@@ -4388,12 +4461,12 @@ internal sealed partial class ForgeSettingsWindowApp
                 {
                     ui.Text(Loc.Instance["settings.mcp.import.title"]).FontSize(ForgeMetrics.FontSizeMd).UiBold().TextColor(p.TextPrimary);
                     ui.Text(Loc.Instance["settings.mcp.import.hint"]).FontSize(ForgeMetrics.FontSizeXs).TextColor(p.TextMuted).Wrap();
-                    using (ui.Row().Gap(12f).ItemsCenter())
+                    using (ui.RadioGroup(label: Loc.Instance["settings.mcp.import.title"]).Direction(Axis.Row).Gap(12f).ItemsCenter())
                     {
-                        ui.ForgeRadioButton(_mcpGlobalTargetText, !_mcpImportToProject, SetMcpImportTargetCommand(0), id: "mcp_imp_global");
+                        ui.Radio(_mcpGlobalTargetText, !_mcpImportToProject, SetMcpImportTargetCommand(0), id: "mcp_imp_global");
                         if (_mcpHasProjectTarget)
                         {
-                            ui.ForgeRadioButton(_mcpProjectTargetText, _mcpImportToProject, SetMcpImportTargetCommand(1), id: "mcp_imp_project");
+                            ui.Radio(_mcpProjectTargetText, _mcpImportToProject, SetMcpImportTargetCommand(1), id: "mcp_imp_project");
                         }
                     }
 
@@ -4411,7 +4484,7 @@ internal sealed partial class ForgeSettingsWindowApp
                         var c = _mcpImportCandidates[i];
                         using (ui.Row(id: 4100 + i).FillWidth().Margin(new Edges(0f, 2f, 0f, 2f)).Gap(8f).ItemsCenter())
                         {
-                            ui.ForgeCheckbox(string.Empty, _mcpImportChecked[i], ToggleMcpImportCandidateCommand(i), ForgeIcons.Check, id: 4200 + i, accessibleName: c.Name);
+                            ui.Checkbox(_mcpImportChecked[i], ToggleMcpImportCandidateCommand(i), id: 4200 + i, label: c.Name);
                             ui.Text(c.Name).Id(4250 + i).FontSize(ForgeMetrics.FontSizeBase).TextColor(p.TextPrimary);
                             if (c.Detail.Length > 0)
                             {
@@ -4515,13 +4588,13 @@ internal sealed partial class ForgeSettingsWindowApp
                     {
                         using (ui.Grid(id: 4100 + i).FillWidth().Columns(Track.Auto, Track.Fr(1f), Track.Auto).Gap(8f).ItemsCenter())
                         {
-                            ui.Text(ext.Id).Id(4200 + i).Cell(0, 0, 1, 1).Font(ForgeFonts.Code).FontSize(ForgeMetrics.FontSizeCode).TextColor(p.TextPrimary).Selectable(true);
+                            ui.Text(ext.Id).Id(4200 + i).Cell(0, 0, 1, 1).Font(ForgeFonts.Code).FontSize(ForgeMetrics.FontSizeCode).TextColor(p.TextPrimary).Selectable(true).OnContextMenuCommand(ForgeTextContextMenu.SelectableCommand(4200 + i));
                             ui.Text(ext.Version).Id(4300 + i).Cell(1, 0, 1, 1).FontSize(ForgeMetrics.FontSizeXs).TextColor(p.TextMuted).Ellipsis();
                             if (string.IsNullOrEmpty(ext.Error))
                             {
                                 using (ui.Row(id: 4400 + i).Cell(2, 0, 1, 1).ItemsCenter())
                                 {
-                                    ui.ForgeToggleSwitch(ext.Enabled, ToggleExtensionEnabledCommand(i), ext.Id, id: 4500 + i);
+                                    ui.Switch(ext.Enabled, ToggleExtensionEnabledCommand(i), ForgeThemeFactory.SwitchStyleFor(p), id: 4500 + i, label: ext.Id);
                                 }
                             }
                         }
@@ -4597,7 +4670,7 @@ internal sealed partial class ForgeSettingsWindowApp
                         {
                             using (ui.Grid(id: 5100 + i).FillWidth().Columns(Track.Auto, Track.Fr(1f), Track.Auto, Track.Auto).Gap(8f).ItemsCenter())
                             {
-                                ui.Text(pkg.Id).Id(5200 + i).Cell(0, 0, 1, 1).Font(ForgeFonts.Code).FontSize(ForgeMetrics.FontSizeCode).TextColor(p.TextPrimary).Selectable(true);
+                                ui.Text(pkg.Id).Id(5200 + i).Cell(0, 0, 1, 1).Font(ForgeFonts.Code).FontSize(ForgeMetrics.FontSizeCode).TextColor(p.TextPrimary).Selectable(true).OnContextMenuCommand(ForgeTextContextMenu.SelectableCommand(5200 + i));
                                 ui.Text(pkg.Version).Id(5300 + i).Cell(1, 0, 1, 1).FontSize(ForgeMetrics.FontSizeXs).TextColor(p.TextMuted).Ellipsis();
                                 using (ui.Column(id: 6300 + i).Cell(2, 0, 1, 1))
                                 {

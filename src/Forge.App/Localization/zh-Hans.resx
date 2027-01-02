@@ -5085,7 +5085,7 @@
     <value>二进制文件</value>
   </data>
   <data name="files.preview.binary.reason" feature="preview" xml:space="preserve">
-    <value>二进制内容无法作为文本显示。</value>
+    <value>不支持打开二进制格式</value>
   </data>
   <data name="files.preview.pdf.caption" feature="preview" xml:space="preserve">
     <value>PDF 文档</value>
@@ -5752,6 +5752,9 @@
   <data name="providers.cacheTtl.tooltip" feature="provider" xml:space="preserve">
     <value>提示词缓存的存活时间。一小时档写入按 2 倍输入价、五分钟档 1.25 倍，读取都是 0.1 倍且读一次就续命；“自动”在会话停顿超过 5 分钟后才升到一小时，那时短档本来已经过期，升档不多付一次写入</value>
   </data>
+  <data name="providers.cacheTtl.label" feature="provider" xml:space="preserve">
+    <value>提示词缓存时长</value>
+  </data>
   <data name="providers.store.settingsMissing" feature="provider" xml:space="preserve">
     <value>找不到 settings.json</value>
   </data>
@@ -6369,7 +6372,22 @@
     <value>显示</value>
   </data>
   <data name="providers.meta.visibilityTooltip" feature="provider" xml:space="preserve">
-    <value>全选 / 取消全选当前提供商的模型；改动随「保存」生效</value>
+    <value>显示或隐藏当前提供商的全部模型；改动随「保存」生效</value>
+  </data>
+  <data name="providers.meta.visibilityMaster" feature="provider" xml:space="preserve">
+    <value>可见模型</value>
+  </data>
+  <data name="providers.meta.visibilityCount" feature="provider" xml:space="preserve">
+    <value>已显示 {0} / {1}</value>
+  </data>
+  <data name="providers.meta.visibilityAll" feature="provider" xml:space="preserve">
+    <value>全部可见</value>
+  </data>
+  <data name="providers.meta.visibilityPartial" feature="provider" xml:space="preserve">
+    <value>部分可见</value>
+  </data>
+  <data name="providers.meta.visibilityNone" feature="provider" xml:space="preserve">
+    <value>全部隐藏</value>
   </data>
   <data name="providers.section.modelStats" feature="provider" xml:space="preserve">
     <value>全部模型（可见 {0} 个/共 {1} 个）</value>
@@ -8282,13 +8300,16 @@
     <value>Web 工具</value>
   </data>
   <data name="web.hint" feature="web" xml:space="preserve">
-    <value>web_fetch 始终可用;web_search 默认走 Exa(无需密钥)。下拉里带绿点的后端现在就能用。两个工具都会联网,但它们是只读工具,按下面的权限设置直接放行,不会弹批准卡。API 密钥保存在加密密钥库,不写入 settings.json。</value>
+    <value>web_fetch 始终可用;web_search 默认走 Exa(无需密钥)。标有“可立即搜索”或选择器旁带绿点的后端现在就能用。两个工具都会联网,但它们是只读工具,按下面的权限设置直接放行,不会弹批准卡。API 密钥保存在加密密钥库,不写入 settings.json。</value>
   </data>
   <data name="web.backend" feature="web" xml:space="preserve">
     <value>搜索后端</value>
   </data>
   <data name="web.backend.none" feature="web" xml:space="preserve">
     <value>未配置</value>
+  </data>
+  <data name="web.backend.ready" feature="web" xml:space="preserve">
+    <value>可立即搜索</value>
   </data>
   <data name="web.apiKey" feature="web" xml:space="preserve">
     <value>API 密钥</value>
@@ -10078,9 +10099,6 @@
   <data name="workbench.status.sessionCreated" feature="workbench" xml:space="preserve">
     <value>已创建新会话</value>
   </data>
-  <data name="workbench.tab.sessionLabel" feature="workbench" xml:space="preserve">
-    <value>会话标签 {0}</value>
-  </data>
   <data name="workbench.status.subagentHistoryReopened" feature="workbench" xml:space="preserve">
     <value>已重新打开 SubAgent 历史记录：{0}</value>
   </data>
@@ -10140,12 +10158,6 @@
   </data>
   <data name="workbench.tabs.regionName" feature="workbench" xml:space="preserve">
     <value>工作区标签页</value>
-  </data>
-  <data name="workbench.tabs.newTab" feature="workbench" xml:space="preserve">
-    <value>新建标签页</value>
-  </data>
-  <data name="workbench.tabs.newTabTooltip" feature="workbench" xml:space="preserve">
-    <value>打开新标签页</value>
   </data>
   <data name="workbench.tabs.dragRegionTooltip" feature="workbench" xml:space="preserve">
     <value>拖动以与其他区域互换位置</value>

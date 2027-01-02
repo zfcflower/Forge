@@ -9,7 +9,7 @@
     <ApplicationIcon>Assets\forge.ico</ApplicationIcon>
     <WarningsNotAsErrors>NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
     <DefineConstants Condition="'$(Configuration)' == 'Debug' or '$(ForgeIncludeVerifyHarnesses)' == 'true'">$(DefineConstants);FORGE_VERIFY_HARNESS</DefineConstants>
-    <CushtyDevTools Condition="'$(Configuration)' == 'Release' and '$(ForgeIncludeVerifyHarnesses)' != 'true'">false</CushtyDevTools>
+    <CushtyImageFormats>png;jpeg;webp;gif;bmp</CushtyImageFormats>
     <OptimizationPreference Condition="'$(Configuration)' == 'Release'">Size</OptimizationPreference>
     <EventSourceSupport Condition="'$(Configuration)' == 'Release'">false</EventSourceSupport>
     <MetricsSupport Condition="'$(Configuration)' == 'Release'">false</MetricsSupport>
@@ -33,7 +33,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="CushtyUI" Version="0.2.4" />
+    <PackageReference Include="CushtyUI" Version="0.3.0" />
     <PackageReference Include="Microsoft.Extensions.Logging" Version="11.*" />
     <PackageReference Include="SoundFlow" Version="1.4.2" />
     <PackageReference Include="ZLogger" Version="2.6.2" />

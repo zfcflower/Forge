@@ -229,6 +229,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private long _changesDocScopeVersion;
     private readonly PointerDrag _changesDocLineDrag = new();
     private char[] _changesDocSelectionBuffer = new char[1024];
+    private bool _changesDocContextMenuOpen;
     private int _changesDocVisibleFirstRow = -1;
     private int _changesDocVisibleEndRow = -1;
 
@@ -1215,7 +1216,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     .OnKey(Keys.A, KeyModifiers.Ctrl, SelectAllChangesDocTextCommand)
                     .OnKey(Keys.Escape, ClearChangesDocTextSelectionCommand)
                     .Scrollbars(ForgeMetrics.ScrollBarSize, true)
-                    .Virtualize(state.Rows, ChangesDocEdgesCommand))
+                    .Virtualize(state.Rows, ChangesDocEdgesCommand)
+                    .OnContextMenu(OpenChangesDocContextMenuCommand))
                 {
                     if (state.ReviewComposer.IsOpen)
                     {
@@ -1236,6 +1238,31 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             RenderChangesDocFooter(ui, p, state);
             RenderChangesDocSelectionAddIcon(ui, p, state);
             RenderChangesDocComposerOverlay(ui, state);
+            RenderChangesDocContextMenu(ui, state);
+        }
+    }
+
+    private void RenderChangesDocContextMenu(Ui<Command> ui, ChangesDocumentState state)
+    {
+        if (!_changesDocContextMenuOpen)
+        {
+            return;
+        }
+
+        using (ui.ForgeContextMenu(DismissChangesDocContextMenuCommand, minWidth: 168f, maxWidth: 240f, id: "changes_doc_context_menu"))
+        {
+            ui.ForgeMenuRow(
+                Loc.Instance["chat.selection.copy"],
+                CopyChangesDocMenuSelectionCommand,
+                icon: ForgeIcons.Copy,
+                shortcut: "Ctrl+C",
+                disabled: !state.TextSelectionActive);
+            ui.ForgeMenuRow(
+                Loc.Instance["chat.selection.selectAll"],
+                SelectAllChangesDocMenuCommand,
+                icon: ForgeIcons.Text,
+                shortcut: "Ctrl+A",
+                disabled: state.Files.Count == 0);
         }
     }
 
@@ -1743,31 +1770,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                         id: "changes_doc_file_open");
                 }
 
-                using (ui.Row(id: "changes_doc_file_viewed", role: Role.Checkbox, label: file.ViewedLabel)
-                    .Size(24f)
-                    .Radius(ForgeMetrics.RadiusSm)
-                    .HoverFill(p.SurfaceHover)
-                    .Cursor(PointerCursor.Pointer)
-                    .ItemsCenter()
-                    .JustifyCenter()
-                    .OnClick(ChangesDocToggleViewedCommand(fileIndex))
-                    .Tooltip(Loc.Instance["changes.diff.viewed"]))
-                {
-                    using (ui.Row(id: "changes_doc_file_viewed_box")
-                        .Width(15f)
-                        .Height(15f)
-                        .Radius(3f)
-                        .Fill(viewed ? p.BrandAction : p.SurfaceInput)
-                        .Border(1f, viewed ? p.BrandAction : p.Border)
-                        .ItemsCenter()
-                        .Justify(Justify.Center))
-                    {
-                        if (viewed)
-                        {
-                            ui.Icon(ForgeIcons.Check).Size(10f).TextColor(p.TextOnBrandFill).Decorative();
-                        }
-                    }
-                }
+                ui.Checkbox(
+                    viewed,
+                    ChangesDocToggleViewedCommand(fileIndex),
+                    id: "changes_doc_file_viewed",
+                    label: file.ViewedLabel).Tooltip(Loc.Instance["changes.diff.viewed"]);
             }
 
             RenderChangesDocHeaderComments(ui, state, rowIndex, fileIndex, file);

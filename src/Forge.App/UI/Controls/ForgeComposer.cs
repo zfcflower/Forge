@@ -1564,13 +1564,16 @@ public static class ForgeComposer
                     ui.Text(Loc.Instance["session.composer.effort"])
                         .FontSize(ForgeMetrics.FontSizeBase)
                         .TextColor(p.TextSecondary);
-                    RenderEffortSegmentPicker(
-                        ui,
-                        p,
-                        model.Efforts,
-                        model.SelectedEffortIndex,
-                        callbacks.OnSelectEffort,
-                        disabled: !model.HasModel || model.Efforts.Count == 0);
+                    var effortSelected = model.Efforts.Count == 0
+                        ? 0
+                        : Math.Clamp(model.SelectedEffortIndex, 0, model.Efforts.Count - 1);
+                    using (ui.Segmented(id: "composer_effort_capsule", label: Loc.Instance["session.composer.effort"]).Accent().FillWidth().MinHeight(ForgeMetrics.SegmentHeight).Fill(p.BrandTint).Border(1f, p.BrandTintBorder).Disabled(!model.HasModel || model.Efforts.Count == 0))
+                    {
+                        for (var i = 0; i < model.Efforts.Count; i++)
+                        {
+                            ui.Segment(model.Efforts[i].Label, i == effortSelected, callbacks.OnSelectEffort(i), id: i).Share().PadY(2f).HoverFill(ForgeThemeFactory.SegmentHoverFill(p, i == effortSelected));
+                        }
+                    }
                 }
 
                 if (!string.IsNullOrEmpty(model.ModelStatus))
@@ -2008,64 +2011,6 @@ public static class ForgeComposer
             }
 
             ui.Icon(ForgeIcons.ChevronDown).Size(12f).TextColor(p.TextSecondary).Decorative();
-        }
-    }
-
-    /// <summary>
-    /// Non-tabbed capsule effort selector: selected pill sits inside the outer 1px border with an exact 1px gap.
-    /// </summary>
-    private static void RenderEffortSegmentPicker<TMessage>(
-        Ui<TMessage> ui,
-        ForgePalette p,
-        IReadOnlyList<ForgeComposerOption> efforts,
-        int selectedIndex,
-        Func<int, TMessage> onSelect,
-        bool disabled = false)
-        where TMessage : struct
-    {
-        using (ui.Row(id: "composer_effort_capsule")
-            .FillWidth()
-            .Pad(2f)
-            .Gap(1f)
-            .Radius(ForgeMetrics.RadiusPill)
-            .Fill(p.BrandTint)
-            .Border(1f, p.BrandTintBorder)
-            .ItemsCenter())
-        {
-            for (var i = 0; i < efforts.Count; i++)
-            {
-                var isSel = i == selectedIndex;
-                var seg = ui.Row(id: i, role: Role.Tab, label: efforts[i].Label)
-                    .Grow()
-                    .MinWidth(0f)
-                    .MinHeight(24f)
-                    .PadX(6f)
-                    .Radius(ForgeMetrics.RadiusPill)
-                    .Fill(isSel ? p.BrandAction : ColorF.Transparent)
-                    .ItemsCenter()
-                    .Justify(Justify.Center);
-                if (disabled)
-                {
-                    seg.Disabled(true).Cursor(PointerCursor.Default);
-                }
-                else
-                {
-                    seg.HoverFill(isSel ? p.BrandAction : p.BrandTintHover)
-                        .PressedFill(isSel ? p.BrandAction : p.BrandTintHover)
-                        .Cursor(PointerCursor.Pointer)
-                        .Focusable(true)
-                        .FocusRing(true)
-                        .OnClick(onSelect(i));
-                }
-
-                using (seg)
-                {
-                    ui.Text(efforts[i].Label)
-                        .FontSize(ForgeMetrics.FontSizeBase)
-                        .TextColor(disabled ? p.TextDisabled : isSel ? p.TextOnBrand : p.TextSecondary)
-                        .Ellipsis();
-                }
-            }
         }
     }
 

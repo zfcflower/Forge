@@ -219,7 +219,7 @@ internal static partial class Program
             var verificationInitialProblems = host.Check().Count;
             var formalClicked = ClickSettingsButton(host, Loc.Instance["verification.mode.formalE2e"], Role.RadioButton);
             var verificationAfterProblems = host.Check().Count;
-            var traceabilityClicked = ClickSettingsButton(host, Loc.Instance["verification.traceability"], Role.Checkbox);
+            var traceabilityClicked = ClickSettingsButton(host, Loc.Instance["verification.traceability"], Role.Switch);
             var verificationFinalProblems = host.Check().Count;
             sb.AppendLine($"[SettingsVerificationPage] Initial={verificationInitialProblems}, FormalClicked={formalClicked}, After={verificationAfterProblems}, TraceabilityClicked={traceabilityClicked}, Final={verificationFinalProblems}");
             if (verificationInitialProblems != 0 || !formalClicked || verificationAfterProblems != 0 ||
@@ -235,12 +235,12 @@ internal static partial class Program
             settings.NavigateToSection("appearance");
             host.Pump();
             host.Settle();
-            var englishTheme = host.FindAll("Dark", Role.Tab).Count > 0 && host.Check().Count == 0;
+            var englishTheme = host.FindAll("Dark", Role.RadioButton).Count > 0 && host.Check().Count == 0;
             Loc.Instance.Apply("zh-Hans");
             settings.SyncLanguage("zh-Hans");
             host.Pump();
             host.Settle();
-            var chineseTheme = host.FindAll("深色", Role.Tab).Count > 0 && host.Check().Count == 0;
+            var chineseTheme = host.FindAll("深色", Role.RadioButton).Count > 0 && host.Check().Count == 0;
             sb.AppendLine($"[SettingsLanguageSwitch] English={englishTheme}, Chinese={chineseTheme}");
             if (!englishTheme || !chineseTheme)
             {

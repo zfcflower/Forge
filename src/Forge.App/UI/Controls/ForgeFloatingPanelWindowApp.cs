@@ -63,9 +63,7 @@ public sealed partial class ForgeFloatingPanelWindowApp : CushtyUI.App, IForgeFl
     private readonly IForgeFloatingPanelHost _host;
     private readonly ForgeFloatingItem _item;
     private readonly ForgeNotificationCenter _notificationCenter = ForgeNotificationCenter.Current;
-    private readonly ForgeNotificationView[] _notificationViewBuffer = new ForgeNotificationView[ForgeNotificationCenter.MaxItems];
-    private Func<string, Command>? _dismissNotificationCommandFactory;
-    private Func<string, Command>? _invokeNotificationActionCommandFactory;
+    private readonly ForgeNotificationToasts _notificationToasts = new();
     private bool _windowTracked;
     private AppWindow? _trackedWindow;
     private bool _closedNotified;
@@ -172,19 +170,11 @@ public sealed partial class ForgeFloatingPanelWindowApp : CushtyUI.App, IForgeFl
     private void FloatingCloseWindow() => Window.Close();
 
     [Command]
-    private void DismissNotification(string key) => _notificationCenter.Dismiss(key);
-
-    [Command]
-    private void InvokeNotificationAction(string key) => _notificationCenter.InvokeAction(key);
-
-    private Func<string, Command> DismissNotificationCommandFactory =>
-        _dismissNotificationCommandFactory ??= DismissNotificationCommand;
-
-    private Func<string, Command> InvokeNotificationActionCommandFactory =>
-        _invokeNotificationActionCommandFactory ??= InvokeNotificationActionCommand;
+    private void NotificationToastChanged() => _notificationToasts.HandleEvent();
 
     protected override void Render()
     {
+        ForgeTextContextMenu.BeginRender(this);
         var ui = CurrentUi;
         var p = ui.Palette();
         var title = _host.GetFloatingItemTitle(_item);
@@ -201,13 +191,8 @@ public sealed partial class ForgeFloatingPanelWindowApp : CushtyUI.App, IForgeFl
                 _host.RenderFloatingItemContent(ui, p, _item, width, height, this);
             }
 
-            ForgeNotificationOverlay.Render(
-                ui,
-                p,
-                _notificationCenter,
-                _notificationViewBuffer,
-                DismissNotificationCommandFactory,
-                InvokeNotificationActionCommandFactory);
+            _notificationToasts.Render(ui, _notificationCenter, NotificationToastChangedCommand);
+            ForgeTextContextMenu.Render(ui, this);
         }
     }
 

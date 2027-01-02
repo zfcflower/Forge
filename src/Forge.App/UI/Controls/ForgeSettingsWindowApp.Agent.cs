@@ -529,9 +529,9 @@ internal sealed partial class ForgeSettingsWindowApp
     }
 
     [Command]
-    private void SelectProviderProtocol(int idx)
+    private void SelectProviderProtocol()
     {
-        _providerProtocolIdx = Math.Clamp(idx, 0, ProtocolChoices.Length - 1);
+        _providerProtocolIdx = Math.Clamp(_selectStates[5].Selected, 0, ProtocolChoices.Length - 1);
         _openDropdownId = 0;
         MarkProviderUntested();
     }
@@ -954,20 +954,11 @@ internal sealed partial class ForgeSettingsWindowApp
         }
     }
 
-    private static void OpenExternalUrl(string url)
+    private void OpenExternalUrl(string url)
     {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out _))
+        if (!OpenUrl(url))
         {
-            return;
-        }
-
-        try
-        {
-            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
-        }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
-        {
-            Forge.Logging.ForgeLog.Warn("settings", "opening provider sign-in page failed: " + ex.Message);
+            Forge.Logging.ForgeLog.Warn("settings", "opening external page failed: " + url);
         }
     }
 
@@ -2050,15 +2041,17 @@ internal sealed partial class ForgeSettingsWindowApp
         }
     }
 
-    private Func<int, Command> ProviderRowCacheTtlSelector(int providerIndex) =>
-        ttlIndex => SelectProviderRowCacheTtlCommand((providerIndex * 8) + ttlIndex);
-
     [Command]
-    private async void SelectProviderRowCacheTtl(int packed)
+    private async void SelectProviderRowCacheTtl(int providerIndex)
     {
         _openDropdownId = 0;
-        var index = packed / 8;
-        var ttlIndex = packed % 8;
+        if (!_selectStates.TryGetValue(400 + providerIndex, out var state))
+        {
+            return;
+        }
+
+        var index = providerIndex;
+        var ttlIndex = state.Selected;
         var providers = CurrentEditableProviders();
         if (index < 0 || index >= providers.Count || !CanPersist)
         {
@@ -3435,9 +3428,9 @@ internal sealed partial class ForgeSettingsWindowApp
     }
 
     [Command]
-    private void SelectNewPromptKind(int idx)
+    private void SelectNewPromptKind()
     {
-        var clamped = Math.Clamp(idx, 0, PromptKindLabels.Length - 1);
+        var clamped = Math.Clamp(_selectStates[25].Selected, 0, PromptKindLabels.Length - 1);
         _newPromptKindIdx = clamped;
         _openDropdownId = 0;
         if (_isCreatingPrompt)
@@ -3456,8 +3449,8 @@ internal sealed partial class ForgeSettingsWindowApp
     }
 
     [Command]
-    private void SelectNewPromptScope(int idx) =>
-        _newPromptScopeIdx = string.IsNullOrWhiteSpace(WorkspaceDir) ? 0 : Math.Clamp(idx, 0, 1);
+    private void SelectNewPromptScope() =>
+        _newPromptScopeIdx = string.IsNullOrWhiteSpace(WorkspaceDir) ? 0 : Math.Clamp(_selectStates[26].Selected, 0, 1);
 
     [Command]
     private async void CopyPromptToScope(int scopeIdx)
@@ -3978,18 +3971,12 @@ internal sealed partial class ForgeSettingsWindowApp
                         ui.Text(rowCache.CredentialText).FontSize(ForgeMetrics.FontSizeBase).TextColor(p.TextMuted).Ellipsis();
                         if (rowCache.SupportsCacheTtl)
                         {
-                            ui.ForgeDropdown(
-                                CacheTtlLabels.Value,
-                                ProviderCacheTtlIndex(prov.CacheTtl),
-                                _openDropdownId == 400 + i,
-                                ToggleDropdownCommand(400 + i),
-                                DismissDropdownCommand,
-                                ProviderRowCacheTtlSelector(i),
-                                ForgeIcons.ChevronDown,
-                                ForgeIcons.Check,
-                                minWidth: 104f,
+                            ui.Select(
+                                SelectStateFor(400 + i, ProviderCacheTtlIndex(prov.CacheTtl), CacheTtlLabels.Length),
+                                SelectOptionsFor(400 + i, CacheTtlLabels.Value),
+                                SelectProviderRowCacheTtlCommand(i),
                                 id: 400 + i,
-                                tooltip: ProviderCacheTtlTooltipText);
+                                label: Loc.Instance["providers.cacheTtl.label"]).MinWidth(104f).Tooltip(ProviderCacheTtlTooltipText);
                         }
 
                         ui.Box().Size(8f).Radius(4f).Fill(statusColor).Tooltip(rowCache.StatusTooltip);
@@ -4193,12 +4180,11 @@ internal sealed partial class ForgeSettingsWindowApp
         {
             using (ui.Row().Width(ModelMetaVisibilityWidth).KeepSize().Height(30f).ItemsCenter().Justify(Justify.Center).BorderBottom(1f, p.Border))
             {
-                ui.ForgeCheckbox(
-                    string.Empty,
+                ui.Checkbox(
                     row.Visible,
                     ToggleModelMetaModelCommand(index),
-                    ForgeIcons.Check,
-                    id: 6300 + index);
+                    id: 6300 + index,
+                    label: row.Model);
             }
 
             var modelCell = ui.Row().Grow().MinWidth(80f).Height(30f).PadX(8f).BorderBottom(1f, p.Border).ItemsCenter();
@@ -4332,7 +4318,7 @@ internal sealed partial class ForgeSettingsWindowApp
                         {
                             using (ui.Row().Width(ModelMetaVisibilityWidth).KeepSize().Height(30f).Fill(p.SurfaceSubtle).PadX(4f).BorderBottom(1f, p.Border).ItemsCenter())
                             {
-                                ui.ForgeCheckbox(Loc.Instance["providers.meta.visibility"], allShown, ToggleAllModelMetaCommand, ForgeIcons.Check, id: "model_meta_all_shown");
+                                ui.Checkbox(Loc.Instance["providers.meta.visibility"], allShown, ToggleAllModelMetaCommand, id: "model_meta_all_shown");
                             }
 
                             RenderModelMetaHeaderCell(ui, p, 0f, Loc.Instance["providers.meta.model"], grow: true);
@@ -4697,11 +4683,11 @@ internal sealed partial class ForgeSettingsWindowApp
             {
                 using (ui.Row(id: "pr_left_toolbar").FillWidth().Gap(8f).ItemsCenter())
                 {
-                    using (ui.Row(id: "pr_filters").Gap(4f).ItemsCenter())
+                    using (ui.RadioGroup(id: "pr_filters", label: Loc.Instance["prompts.section.title"]).Direction(Axis.Row).Gap(4f).ItemsCenter())
                     {
-                        ui.ForgeRadioButton(Loc.Instance["prompts.filter.all"], _promptFilterIdx == 0, SetPromptFilterCommand(0), id: "prompts_filter_all");
-                        ui.ForgeRadioButton(Loc.Instance["prompts.filter.builtIn"], _promptFilterIdx == 1, SetPromptFilterCommand(1), id: "prompts_filter_builtin");
-                        ui.ForgeRadioButton(Loc.Instance["prompts.filter.custom"], _promptFilterIdx == 2, SetPromptFilterCommand(2), id: "prompts_filter_custom");
+                        ui.Radio(Loc.Instance["prompts.filter.all"], _promptFilterIdx == 0, SetPromptFilterCommand(0), id: "prompts_filter_all");
+                        ui.Radio(Loc.Instance["prompts.filter.builtIn"], _promptFilterIdx == 1, SetPromptFilterCommand(1), id: "prompts_filter_builtin");
+                        ui.Radio(Loc.Instance["prompts.filter.custom"], _promptFilterIdx == 2, SetPromptFilterCommand(2), id: "prompts_filter_custom");
                     }
 
                     ui.Spacer();
@@ -4906,13 +4892,24 @@ internal sealed partial class ForgeSettingsWindowApp
                             ui.Text(Loc.Instance["prompts.editor.kind"]).Cell(0, 0, 1, 1).FontSize(ForgeMetrics.FontSizeBase).TextColor(p.TextSecondary);
                             using (ui.Column(id: "pr_new_kind_cell").Cell(1, 0, 1, 1).FillWidth())
                             {
-                                ui.ForgeDropdown(PromptKindLabels.Value, _newPromptKindIdx, _openDropdownId == 25, ToggleDropdownCommand(25), DismissDropdownCommand, SelectNewPromptKindCommand, ForgeIcons.ChevronDown, ForgeIcons.Check, minWidth: 180f, id: 25);
+                                ui.Select(
+                                    SelectStateFor(25, _newPromptKindIdx, PromptKindLabels.Length),
+                                    SelectOptionsFor(25, PromptKindLabels.Value),
+                                    SelectNewPromptKindCommand,
+                                    id: 25,
+                                    label: Loc.Instance["prompts.editor.kind"]).MinWidth(180f);
                             }
 
                             ui.Text(Loc.Instance["prompts.editor.scope"]).Cell(0, 1, 1, 1).FontSize(ForgeMetrics.FontSizeBase).TextColor(p.TextSecondary);
                             using (ui.Column(id: "pr_new_scope_cell").Cell(1, 1, 1, 1).FillWidth())
                             {
-                                ui.ForgeDropdown(string.IsNullOrWhiteSpace(WorkspaceDir) ? PromptGlobalScopeLabels.Value : PromptScopeLabels.Value, _newPromptScopeIdx, _openDropdownId == 26, ToggleDropdownCommand(26), DismissDropdownCommand, SelectNewPromptScopeCommand, ForgeIcons.ChevronDown, ForgeIcons.Check, minWidth: 180f, id: 26);
+                                var scopeLabels = string.IsNullOrWhiteSpace(WorkspaceDir) ? PromptGlobalScopeLabels.Value : PromptScopeLabels.Value;
+                                ui.Select(
+                                    SelectStateFor(26, _newPromptScopeIdx, scopeLabels.Length),
+                                    SelectOptionsFor(26, scopeLabels),
+                                    SelectNewPromptScopeCommand,
+                                    id: 26,
+                                    label: Loc.Instance["prompts.editor.scope"]).MinWidth(180f);
                             }
 
                             ui.Text(Loc.Instance["prompts.editor.id"]).Cell(0, 2, 1, 1).FontSize(ForgeMetrics.FontSizeBase).TextColor(p.TextSecondary);
@@ -5032,10 +5029,10 @@ internal sealed partial class ForgeSettingsWindowApp
         {
             using (ui.Column(id: "ver_scope_row").FillWidth().Pad(new Edges(12f, 10f, 12f, 10f)).Gap(8f))
             {
-                using (ui.Row().Gap(16f).ItemsCenter())
+                using (ui.RadioGroup(label: Loc.Instance["verification.scope"]).Direction(Axis.Row).Gap(16f).ItemsCenter())
                 {
-                    ui.ForgeRadioButton(Loc.Instance["verification.scope.global"], !_verificationWorkspaceScope, SetVerificationScopeCommand(0), id: "ver_scope_global");
-                    ui.ForgeRadioButton(Loc.Instance["verification.scope.workspace"], _verificationWorkspaceScope, SetVerificationScopeCommand(1), id: "ver_scope_workspace");
+                    ui.Radio(Loc.Instance["verification.scope.global"], !_verificationWorkspaceScope, SetVerificationScopeCommand(0), id: "ver_scope_global");
+                    ui.Radio(Loc.Instance["verification.scope.workspace"], _verificationWorkspaceScope, SetVerificationScopeCommand(1), id: "ver_scope_workspace");
                 }
 
                 if (_verificationWorkspaceScope)
@@ -5065,13 +5062,13 @@ internal sealed partial class ForgeSettingsWindowApp
             }
 
             RenderGroupDivider(ui, p, 1);
-            using (ui.Column(id: "ver_mode_row").FillWidth().Pad(new Edges(12f, 10f, 12f, 10f)).Gap(6f))
+            using (ui.RadioGroup(id: "ver_mode_row", label: Loc.Instance["verification.mode"]).FillWidth().Pad(new Edges(12f, 10f, 12f, 10f)).Gap(6f))
             {
                 ui.Text(Loc.Instance["verification.mode"]).FontSize(ForgeMetrics.FontSizeBase).UiBold().TextColor(p.TextPrimary);
                 var isFormal = string.Equals(_verification.Mode, "formal-e2e", StringComparison.OrdinalIgnoreCase);
-                ui.ForgeRadioButton(Loc.Instance["verification.mode.hybrid"], !isFormal, SetVerificationModeCommand(0), id: "ver_mode_hybrid");
+                ui.Radio(Loc.Instance["verification.mode.hybrid"], !isFormal, SetVerificationModeCommand(0), id: "ver_mode_hybrid");
                 ui.Text(Loc.Instance["verification.mode.hybridHint"]).FontSize(ForgeMetrics.FontSizeSm).TextColor(p.TextMuted).Pad(new Edges(24f, 0f, 0f, 4f)).Wrap();
-                ui.ForgeRadioButton(Loc.Instance["verification.mode.formalE2e"], isFormal, SetVerificationModeCommand(1), id: "ver_mode_formal");
+                ui.Radio(Loc.Instance["verification.mode.formalE2e"], isFormal, SetVerificationModeCommand(1), id: "ver_mode_formal");
                 ui.Text(Loc.Instance["verification.mode.formalE2eHint"]).FontSize(ForgeMetrics.FontSizeSm).TextColor(p.TextMuted).Pad(new Edges(24f, 0f, 0f, 0f)).Wrap();
             }
         }

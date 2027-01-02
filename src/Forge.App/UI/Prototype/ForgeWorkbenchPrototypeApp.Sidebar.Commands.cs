@@ -2411,6 +2411,78 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
     }
 
+    [Command]
+    private void NewSessionInCurrentBranch()
+    {
+        if (ResolveCurrentBranchSidebarNode() is { } branch)
+        {
+            ActionNewSession(branch);
+        }
+    }
+
+    private SidebarNode? ResolveCurrentBranchSidebarNode()
+    {
+        if (_activeLiveSession is { } active)
+        {
+            var directory = active.WorktreePath is { Length: > 0 } worktreePath ? worktreePath : active.WorkspacePath;
+            foreach (var node in _sidebarNodesByKey.Values)
+            {
+                if (node.Kind == SidebarNodeKind.Worktree
+                    && SidebarSameDirectory(node.Directory, directory)
+                    && (string.IsNullOrEmpty(active.ProjectId)
+                        || string.Equals(node.ProjectId, active.ProjectId, StringComparison.Ordinal)))
+                {
+                    return node;
+                }
+            }
+
+            if (!string.IsNullOrEmpty(active.ProjectId)
+                && FindSidebarNode("project:" + active.ProjectId) is { } activeProject)
+            {
+                return FirstSidebarBranchNode(activeProject);
+            }
+        }
+
+        if (_homePageActive
+            && ResolveHomeProject() is { } homeProject
+            && FindSidebarNode("project:" + homeProject.Id) is { } homeNode)
+        {
+            return FirstSidebarBranchNode(homeNode);
+        }
+
+        for (var i = 0; i < _sidebarProjectRoots.Count; i++)
+        {
+            if (FirstSidebarBranchNode(_sidebarProjectRoots[i]) is { } branch)
+            {
+                return branch;
+            }
+        }
+
+        return null;
+    }
+
+    private static SidebarNode? FirstSidebarBranchNode(SidebarNode projectNode)
+    {
+        SidebarNode? first = null;
+        for (var i = 0; i < projectNode.Children.Count; i++)
+        {
+            var child = projectNode.Children[i];
+            if (child.Kind != SidebarNodeKind.Worktree)
+            {
+                continue;
+            }
+
+            if (child.IsMainCheckout)
+            {
+                return child;
+            }
+
+            first ??= child;
+        }
+
+        return first;
+    }
+
     private void ActionNewSession(SidebarNode node)
     {
         if (node.Kind == SidebarNodeKind.Project)

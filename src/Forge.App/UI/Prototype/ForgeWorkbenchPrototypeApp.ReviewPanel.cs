@@ -2698,24 +2698,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             if (row.IsSelectable)
             {
-                var checkedFill = row.IsSelected ? p.BrandAction : p.SurfaceInput;
-                using (ui.Row(role: Role.Checkbox, label: row.Body)
-                    .Width(18f)
-                    .Height(18f)
-                    .KeepSize()
-                    .Radius(4f)
-                    .Fill(checkedFill)
-                    .Border(1f, row.IsSelected ? p.BrandAction : p.Border)
-                    .Cursor(PointerCursor.Pointer)
-                    .ItemsCenter()
-                    .Justify(Justify.Center)
-                    .OnClick(ToggleReviewRowSelectedCommand(row.Id)))
-                {
-                    if (row.IsSelected)
-                    {
-                        ui.Icon(ForgeIcons.Check).Size(11f).TextColor(p.TextOnBrandFill).Decorative();
-                    }
-                }
+                ui.Checkbox(row.IsSelected, ToggleReviewRowSelectedCommand(row.Id), label: row.Body).KeepSize();
             }
 
             var contentColumn = ui.Column().Grow().MinWidth(0f).Gap(1f);

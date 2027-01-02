@@ -373,6 +373,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         Enumerable.Range(0, MaxPaletteResultLimit).Select(static i => "palette_row_" + i.ToString(CultureInfo.InvariantCulture)).ToArray();
 
     private int _paletteResultLimit = DefaultPaletteResultLimit;
+    private const float PaletteDialogWidth = 920f;
+    private const float PalettePreviewMaxWidth = PaletteDialogWidth - 2f - PreviewMinWidth - 1f;
+    private float _palettePreviewWidth = 330f;
+    private float _dragStartPalettePreviewWidth;
+    private readonly PointerDrag _splitterPalettePreviewDrag = new();
 
     private PaletteSourceKind _paletteManualSource = PaletteSourceKind.Files;
     private PaletteSourceKind _paletteSource = PaletteSourceKind.Files;
@@ -383,6 +388,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private int _paletteSelectedIndex = -1;
     private string _palettePreviewTitle = string.Empty;
     private string _palettePreviewText = string.Empty;
+    private ImageSource? _palettePreviewImage;
     private string _paletteStatusText = string.Empty;
     private string? _paletteCachedWorkspaceRoot;
     private DateTime _paletteCacheTimestampUtc;
@@ -396,6 +402,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     {
         _paletteSearchVersion++;
         _palettePreviewVersion++;
+        _palettePreviewImage?.Dispose();
+        _palettePreviewImage = null;
 
         // Only cancel here; each background Task's finally block owns Dispose().
         var searchCts = Interlocked.Exchange(ref _paletteSearchCts, null);
@@ -505,6 +513,27 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         _paletteLastEvaluatedSource = (PaletteSourceKind)(-1);
         RefreshPaletteResultsIfNeeded(force: true);
         Focus(CommandPaletteInputId);
+    }
+
+    [Command]
+    private void DragPalettePreviewSplitter()
+    {
+        if (_splitterPalettePreviewDrag.Phase == DragPhase.Down)
+        {
+            _dragStartPalettePreviewWidth = _palettePreviewWidth;
+            return;
+        }
+
+        if (_splitterPalettePreviewDrag.Phase != DragPhase.Move)
+        {
+            return;
+        }
+
+        var deltaX = _splitterPalettePreviewDrag.WindowPoint.X - _splitterPalettePreviewDrag.StartWindowPoint.X;
+        _palettePreviewWidth = Math.Clamp(
+            _dragStartPalettePreviewWidth - deltaX,
+            PreviewMinWidth,
+            PalettePreviewMaxWidth);
     }
 
     private string GetActiveWorkspaceRootForPalette()
@@ -1095,6 +1124,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         var previewVersion = ++_palettePreviewVersion;
+        _palettePreviewImage?.Dispose();
+        _palettePreviewImage = null;
 
         if (_paletteSelectedIndex < 0 || _paletteSelectedIndex >= _paletteResults.Count)
         {
@@ -1116,9 +1147,86 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             var fullPath = item.FullPath;
             var ext = Path.GetExtension(fullPath);
+            if (IsPreviewImagePath(fullPath) || IsIcoImagePath(fullPath))
+            {
+                var imageCts = new CancellationTokenSource();
+                var imageToken = imageCts.Token;
+                _palettePreviewCts = imageCts;
+                _palettePreviewText = "正在加载预览…";
+                var backend = _backend;
+                _ = Task.Run(async () =>
+                {
+                    ImageSource? image = null;
+                    string? error = null;
+                    try
+                    {
+                        if (backend is null)
+                        {
+                            error = Loc.Instance.Format("files.preview.image.readFailed", fullPath, Loc.Instance["files.readFailed"]);
+                        }
+                        else
+                        {
+                            var res = await backend.ReadPreviewImageAsync(fullPath, imageToken).ConfigureAwait(false);
+                            imageToken.ThrowIfCancellationRequested();
+                            if (res.Bytes is null)
+                            {
+                                error = res.Error ?? Loc.Instance.Format("files.preview.image.decodeFailed", fullPath);
+                            }
+                            else
+                            {
+                                var imageBytes = IsIcoBytes(res.Bytes) ? ExtractIcoFrame(res.Bytes) : res.Bytes;
+                                if (imageBytes is null)
+                                {
+                                    error = Loc.Instance.Format("files.preview.image.decodeFailed", fullPath);
+                                }
+                                else
+                                {
+                                    image = ImageSource.FromEncoded(imageBytes);
+                                    if (!image.Wait(TimeSpan.FromSeconds(30)) || image.State == ImageState.Failed)
+                                    {
+                                        error = Loc.Instance.Format("files.preview.image.decodeFailed", fullPath)
+                                            + (string.IsNullOrEmpty(image.Error) ? string.Empty : " " + image.Error);
+                                        image.Dispose();
+                                        image = null;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return;
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        error = Loc.Instance.Format("files.preview.image.decodeFailed", fullPath) + " " + ex.Message;
+                    }
+                    finally
+                    {
+                        Interlocked.CompareExchange(ref _palettePreviewCts, null, imageCts);
+                        imageCts.Dispose();
+                    }
+
+                    EnqueueUiUpdate(() =>
+                    {
+                        if (_isCommandPaletteOpen && previewVersion == _palettePreviewVersion)
+                        {
+                            _palettePreviewImage?.Dispose();
+                            _palettePreviewImage = image;
+                            _palettePreviewText = error ?? string.Empty;
+                        }
+                        else
+                        {
+                            image?.Dispose();
+                        }
+                    });
+                });
+                return;
+            }
+
             if (PaletteBinaryExtensions.Contains(ext))
             {
-                _palettePreviewText = "(二进制文件，不支持文本预览)";
+                _palettePreviewText = Loc.Instance["files.preview.binary.reason"];
                 return;
             }
 
@@ -1367,8 +1475,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             ui.Height,
             out var paletteOffset);
         using (ui.Dialog(id: "workbench_command_palette", label: Loc.Instance["keymap.action.window.openCommandPalette"])
-            .Width(920f)
-            .MaxWidth(920f)
+            .Width(PaletteDialogWidth)
+            .MaxWidth(PaletteDialogWidth)
             .Height(584f)
             .MaxHeight(600f)
             .Pad(1f)
@@ -1477,11 +1585,15 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                             .OnKey(Keys.Up, PaletteMoveSelectionCommand(-1))
                             .OnKey(Keys.Down, PaletteMoveSelectionCommand(1))
                             .OnKey(Keys.Enter, PaletteActivateSelectedCommand)
-                            .OnKey(Keys.Escape, CloseCommandPaletteCommand);
+                            .OnKey(Keys.Escape, CloseCommandPaletteCommand)
+                            .OnContextMenuCommand(ForgeTextContextMenu.EditableCommand(
+                                _commandPaletteEditor,
+                                CommandPaletteInputId,
+                                editable: true));
                     }
                 }
 
-                // Main split: Left results list (*) | Right 330px preview pane
+                // Main split: Left results list (*) | draggable preview pane
                 using (ui.Row().Grow().FillWidth().MinHeight(0f).Gap(0f))
                 {
                     // Left: results list
@@ -1555,13 +1667,15 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                         }
                     }
 
-                    // Right: 330px preview pane
+                    ui.ForgeVerticalSplitterGap();
+
+                    // Right: preview pane
                     using (ui.Column()
-                        .Width(330f)
+                        .Width(_palettePreviewWidth)
                         .FillHeight()
+                        .KeepSize()
                         .MinHeight(0f)
-                        .Fill(p.SurfaceSubtle)
-                        .Border(new Edges(1f, 0f, 0f, 0f), p.Border))
+                        .Fill(p.SurfaceSubtle))
                     {
                         using (ui.Row()
                             .FillWidth()
@@ -1586,20 +1700,34 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                                     actionLabel,
                                     PaletteActivateSelectedCommand,
                                     ForgeButtonTier.Primary,
-                                    ForgeButtonSize.Compact);
+                                    ForgeButtonSize.Compact)
+                                    .KeepSize();
                             }
                         }
 
-                        using (ui.Column()
+                        using (ui.Column(id: "palette_preview_text")
                             .Grow()
                             .MinHeight(0f)
                             .Pad(12f)
                             .ScrollX()
                             .ScrollY()
                             .Scrollbars(ForgeMetrics.ScrollBarSize, false)
-                            .Selectable(true))
+                            .Selectable(true)
+                            .OnContextMenuCommand(ForgeTextContextMenu.SelectableCommand("palette_preview_text")))
                         {
-                            if (!string.IsNullOrEmpty(_palettePreviewText))
+                            if (_palettePreviewImage is not null)
+                            {
+                                using (ui.Column().Grow().FillWidth().MinHeight(0f).Pad(8f).ItemsCenter().JustifyCenter())
+                                {
+                                    ui.Image(_palettePreviewImage)
+                                        .Label(_palettePreviewTitle)
+                                        .Fit(ImageFit.Contain)
+                                        .Grow()
+                                        .MinWidth(0f)
+                                        .MinHeight(0f);
+                                }
+                            }
+                            else if (!string.IsNullOrEmpty(_palettePreviewText))
                             {
                                 ui.Text(_palettePreviewText)
                                     .Font(ForgeFonts.Code)
@@ -1614,6 +1742,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                             }
                         }
                     }
+
+                    ui.ForgeVerticalSplitterOverlay(
+                        _splitterPalettePreviewDrag,
+                        DragPalettePreviewSplitterCommand,
+                        "workbench_splitter_command_palette_preview",
+                        Align.End,
+                        _palettePreviewWidth,
+                        Loc.Instance["workbench.preview"]);
                 }
 
                 // Footer: keyboard hints + status text
@@ -1635,6 +1771,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     ui.Spacer();
                     ui.Text(_paletteStatusText).FontSize(ForgeMetrics.FontSize2xs).TextColor(p.TextMuted);
                 }
+
+                ForgeTextContextMenu.Render(ui, this, insideModal: true);
             }
         }
     }
@@ -3171,7 +3309,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                         .FontSize(ForgeMetrics.FontSizeBase)
                         .TextColor(p.TextPrimary)
                         .OnChange(cmds.SearchChanged)
-                        .OnKey(Keys.Enter, cmds.StepNext);
+                        .OnKey(Keys.Enter, cmds.StepNext)
+                        .OnContextMenuCommand(ForgeTextContextMenu.EditableCommand(
+                            state.SearchEditor,
+                            state.SearchInputId,
+                            editable: true,
+                            onChange: cmds.SearchChanged));
 
                     using (ui.Row().Pad(new Edges(6f, 0f, 0f, 0f)).ItemsCenter())
                     {

@@ -724,12 +724,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     .FontSize(13f)
                     .TextColor(p.TextPrimary)
                     .Wrap();
-                ui.ForgeSegmentPicker(
-                    AddProjectSegmentLabels(),
-                    _addProjectChoiceIndex,
-                    SelectAddProjectSegmentCommand,
-                    stretch: false,
-                    id: "add_project_source_segments");
+                var segmentLabels = AddProjectSegmentLabels();
+                using (ui.Segmented(id: "add_project_source_segments", label: ForgeSidebarText.AddProjectQuestion()).Accent().MinHeight(ForgeMetrics.SegmentHeight).Fill(p.BrandTint).Border(1f, p.BrandTintBorder).SelfStart())
+                {
+                    for (var i = 0; i < segmentLabels.Length; i++)
+                    {
+                        ui.Segment(segmentLabels[i], i == _addProjectChoiceIndex, SelectAddProjectSegmentCommand(i), id: i).PadY(2f).HoverFill(ForgeThemeFactory.SegmentHoverFill(p, i == _addProjectChoiceIndex));
+                    }
+                }
             }
 
             using (ui.BeginForgeDialogFooter())

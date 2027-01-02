@@ -284,9 +284,9 @@ internal sealed partial class ForgeSettingsWindowApp
     };
 
     [Command]
-    private void SelectGitPullStrategy(int idx)
+    private void SelectGitPullStrategy()
     {
-        var clamped = Math.Clamp(idx, 0, GitPullTokens.Length - 1);
+        var clamped = Math.Clamp(_selectStates[40].Selected, 0, GitPullTokens.Length - 1);
         _openDropdownId = 0;
         _prefs = _prefs with { GitPullStrategy = GitPullTokens[clamped] };
         SavePreferences(string.Empty);
@@ -521,11 +521,7 @@ internal sealed partial class ForgeSettingsWindowApp
     [Command]
     private void OpenGitSetupPage()
     {
-        try
-        {
-            using var process = Process.Start(new ProcessStartInfo { FileName = "https://cli.github.com/", UseShellExecute = true });
-        }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        if (!OpenUrl("https://cli.github.com/"))
         {
             _gitPlatformStatus = string.Format(Loc.Instance["git.settings.platformNoBrowser"], "https://cli.github.com/");
         }
@@ -655,9 +651,9 @@ internal sealed partial class ForgeSettingsWindowApp
     }
 
     [Command]
-    private void SelectIdleArchiveScope(int idx)
+    private void SelectIdleArchiveScope()
     {
-        var clamped = Math.Clamp(idx, 0, IdleArchiveScopeTokens.Length - 1);
+        var clamped = Math.Clamp(_selectStates[41].Selected, 0, IdleArchiveScopeTokens.Length - 1);
         _openDropdownId = 0;
         _prefs = _prefs with { IdleArchiveScope = IdleArchiveScopeTokens[clamped] };
         SavePreferences(string.Empty);
@@ -879,11 +875,11 @@ internal sealed partial class ForgeSettingsWindowApp
 
         using (BeginGroupCard(ui, p, Loc.Instance["network.dns"], "network_dns"))
         {
-            using (ui.Row(id: "network_dns_modes").FillWidth().Pad(new Edges(12f, 10f, 12f, 10f)).Gap(16f).ItemsCenter())
+            using (ui.RadioGroup(id: "network_dns_modes", label: Loc.Instance["network.dns"]).Direction(Axis.Row).FillWidth().Pad(new Edges(12f, 10f, 12f, 10f)).Gap(16f).ItemsCenter())
             {
-                ui.ForgeRadioButton(Loc.Instance["network.dns.system"], _netDnsMode == "system", SelectNetworkDnsModeCommand(0), id: "network_dns_system");
-                ui.ForgeRadioButton(Loc.Instance["network.dns.servers"], _netDnsMode == "servers", SelectNetworkDnsModeCommand(1), id: "network_dns_servers");
-                ui.ForgeRadioButton(Loc.Instance["network.dns.doh"], _netDnsMode == "doh", SelectNetworkDnsModeCommand(2), id: "network_dns_doh");
+                ui.Radio(Loc.Instance["network.dns.system"], _netDnsMode == "system", SelectNetworkDnsModeCommand(0), id: "network_dns_system");
+                ui.Radio(Loc.Instance["network.dns.servers"], _netDnsMode == "servers", SelectNetworkDnsModeCommand(1), id: "network_dns_servers");
+                ui.Radio(Loc.Instance["network.dns.doh"], _netDnsMode == "doh", SelectNetworkDnsModeCommand(2), id: "network_dns_doh");
             }
 
             if (_netDnsMode == "servers")
@@ -916,11 +912,11 @@ internal sealed partial class ForgeSettingsWindowApp
 
         using (BeginGroupCard(ui, p, Loc.Instance["network.proxy"], "network_proxy"))
         {
-            using (ui.Row(id: "network_proxy_modes").FillWidth().Pad(new Edges(12f, 10f, 12f, 10f)).Gap(16f).ItemsCenter())
+            using (ui.RadioGroup(id: "network_proxy_modes", label: Loc.Instance["network.proxy"]).Direction(Axis.Row).FillWidth().Pad(new Edges(12f, 10f, 12f, 10f)).Gap(16f).ItemsCenter())
             {
-                ui.ForgeRadioButton(Loc.Instance["network.proxy.system"], _netProxyMode == "system", SelectNetworkProxyModeCommand(0), id: "network_proxy_system");
-                ui.ForgeRadioButton(Loc.Instance["network.proxy.none"], _netProxyMode == "none", SelectNetworkProxyModeCommand(1), id: "network_proxy_none");
-                ui.ForgeRadioButton(Loc.Instance["network.proxy.manual"], _netProxyMode == "manual", SelectNetworkProxyModeCommand(2), id: "network_proxy_manual");
+                ui.Radio(Loc.Instance["network.proxy.system"], _netProxyMode == "system", SelectNetworkProxyModeCommand(0), id: "network_proxy_system");
+                ui.Radio(Loc.Instance["network.proxy.none"], _netProxyMode == "none", SelectNetworkProxyModeCommand(1), id: "network_proxy_none");
+                ui.Radio(Loc.Instance["network.proxy.manual"], _netProxyMode == "manual", SelectNetworkProxyModeCommand(2), id: "network_proxy_manual");
             }
 
             if (_netProxyMode == "manual")
@@ -1138,18 +1134,18 @@ internal sealed partial class ForgeSettingsWindowApp
     }
 
     [Command]
-    private void SelectUpdateFrequency(int idx)
+    private void SelectUpdateFrequency()
     {
-        var clamped = Math.Clamp(idx, 0, UpdateFrequencyTokens.Length - 1);
+        var clamped = Math.Clamp(_selectStates[42].Selected, 0, UpdateFrequencyTokens.Length - 1);
         _openDropdownId = 0;
         _prefs = _prefs with { UpdatesCheckFrequency = UpdateFrequencyTokens[clamped] };
         SavePreferences(string.Empty);
     }
 
     [Command]
-    private void SelectUpdateChannel(int idx)
+    private void SelectUpdateChannel()
     {
-        var clamped = Math.Clamp(idx, 0, UpdateChannelTokens.Length - 1);
+        var clamped = Math.Clamp(_selectStates[43].Selected, 0, UpdateChannelTokens.Length - 1);
         _openDropdownId = 0;
         _prefs = _prefs with { UpdatesChannel = UpdateChannelTokens[clamped] };
         SavePreferences(string.Empty);
@@ -1347,7 +1343,7 @@ internal sealed partial class ForgeSettingsWindowApp
             using (ui.Column(id: "updates_manifest_col").FillWidth().Pad(new Edges(12f, 10f, 12f, 10f)).Gap(4f))
             {
                 ui.Text(Loc.Instance["updates.settings.manifestUrl"]).FontSize(ForgeMetrics.FontSizeBase).UiBold().TextColor(p.TextPrimary);
-                ui.Text(_updateManifestDisplay).Font(ForgeFonts.Code).FontSize(ForgeMetrics.FontSizeCode).TextColor(p.TextPrimary).Wrap().Selectable(true);
+                ui.Text(_updateManifestDisplay).Id("updates_manifest_text").Font(ForgeFonts.Code).FontSize(ForgeMetrics.FontSizeCode).TextColor(p.TextPrimary).Wrap().Selectable(true).OnContextMenuCommand(ForgeTextContextMenu.SelectableCommand("updates_manifest_text"));
                 ui.Text(Loc.Instance["updates.settings.manifestUrlHint"]).FontSize(ForgeMetrics.FontSizeSm).TextColor(p.TextMuted).Wrap();
             }
 
@@ -1954,13 +1950,9 @@ internal sealed partial class ForgeSettingsWindowApp
             return;
         }
 
-        try
+        if (!OpenUrl(url))
         {
-            using var process = Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
-        }
-        catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
-        {
-            Forge.Logging.ForgeLog.Warn("settings", "opening the environment download page failed: " + exception.Message, exception);
+            Forge.Logging.ForgeLog.Warn("settings", "opening the environment download page failed: " + url);
         }
     }
 
@@ -2934,32 +2926,34 @@ internal sealed partial class ForgeSettingsWindowApp
     private void ToggleAutomationEditCatchUp() => _automationEditCatchUp = !_automationEditCatchUp;
 
     [Command]
-    private void SelectAutomationEditAction(int idx)
+    private void SelectAutomationEditAction()
     {
         _openDropdownId = 0;
-        _automationEditAction = Math.Clamp(idx, 0, 1);
+        _automationEditAction = Math.Clamp(_selectStates[300].Selected, 0, 1);
     }
 
     [Command]
-    private void SelectAutomationEditPlacement(int idx)
+    private void SelectAutomationEditPlacement()
     {
         _openDropdownId = 0;
-        _automationEditPlacement = Math.Clamp(idx, 0, 2);
+        _automationEditPlacement = Math.Clamp(_selectStates[301].Selected, 0, 2);
     }
 
     [Command]
-    private void SelectAutomationEditProject(int idx)
+    private void SelectAutomationEditProject()
     {
         _openDropdownId = 0;
+        var idx = _selectStates[302].Selected;
         _automationEditProjectId = idx >= 0 && idx < _automationEditorProjects.Count
             ? _automationEditorProjects[idx].Id
             : string.Empty;
     }
 
     [Command]
-    private void SelectAutomationEditSession(int idx)
+    private void SelectAutomationEditSession()
     {
         _openDropdownId = 0;
+        var idx = _selectStates[303].Selected;
         _automationEditSessionId = idx >= 0 && idx < _automationEditorSessions.Count
             ? _automationEditorSessions[idx].Id
             : string.Empty;
@@ -2985,20 +2979,19 @@ internal sealed partial class ForgeSettingsWindowApp
     [Command]
     private void AutomationPreviewChanged() => RecomputeAutomationPreview();
 
-    private Func<int, Command> AutomationTriggerKindSelector(int triggerIndex) =>
-        kind => SelectAutomationTriggerKindCommand((triggerIndex * 4) + kind);
-
     [Command]
-    private void SelectAutomationTriggerKind(int packed)
+    private void SelectAutomationTriggerKind(int triggerIndex)
     {
         _openDropdownId = 0;
-        var idx = packed / 4;
-        var kind = packed % 4;
-        if (idx >= 0 && idx < _automationTriggerDrafts.Count)
+        if (triggerIndex < 0 || triggerIndex >= _automationTriggerDrafts.Count ||
+            !_selectStates.TryGetValue(200 + triggerIndex, out var state))
         {
-            _automationTriggerDrafts[idx].Kind = kind;
-            RecomputeAutomationPreview();
+            return;
         }
+
+        var kind = Math.Clamp(state.Selected, 0, AutomationTriggerKindLabels.Length - 1);
+        _automationTriggerDrafts[triggerIndex].Kind = kind;
+        RecomputeAutomationPreview();
     }
 
     [Command]
@@ -3424,7 +3417,12 @@ internal sealed partial class ForgeSettingsWindowApp
                     ui.Text(Loc.Instance["automations.settings.global.hint"]).FontSize(ForgeMetrics.FontSizeSm).TextColor(p.TextMuted).Wrap();
                 }
 
-                ui.ForgeToggleSwitch(!_automationConfig.Paused, ToggleAutomationPausedCommand, _automationConfig.Paused ? Loc.Instance["automations.settings.global.paused"] : Loc.Instance["automations.settings.global.running"], id: "automations_global_switch");
+                ui.Switch(
+                    !_automationConfig.Paused,
+                    ToggleAutomationPausedCommand,
+                    ForgeThemeFactory.SwitchStyleFor(p),
+                    id: "automations_global_switch",
+                    label: _automationConfig.Paused ? Loc.Instance["automations.settings.global.paused"] : Loc.Instance["automations.settings.global.running"]);
                 ui.ForgeButton(Loc.Instance["automations.settings.list.new"], OpenNewAutomationEditorCommand, tier: ForgeButtonTier.Primary, size: ForgeButtonSize.Large, id: "automations_new");
             }
         }
@@ -3584,7 +3582,7 @@ internal sealed partial class ForgeSettingsWindowApp
                         }
                     }
 
-                    ui.ForgeToggleSwitch(enabled, ToggleAutomationEnabledCommand(id), name, id: "automation_enabled");
+                    ui.Switch(enabled, ToggleAutomationEnabledCommand(id), ForgeThemeFactory.SwitchStyleFor(p), id: "automation_enabled", label: name);
                     ui.ForgeButton(Loc.Instance["automations.settings.list.runNow"], RunAutomationNowCommand(id), tier: ForgeButtonTier.Outlined, size: ForgeButtonSize.Small, disabled: !canRunNow, id: "automation_run");
 
                     if (canEdit)
@@ -3614,7 +3612,7 @@ internal sealed partial class ForgeSettingsWindowApp
                                     {
                                         var project = _automationCiProjects[pIdx];
                                         var autoPush = !_automationConfig.CiAutoPushOffProjects.Contains(project.Id, StringComparer.Ordinal);
-                                        ui.ForgeCheckbox(project.Name, autoPush, ToggleAutomationCiProjectPushCommand(project.Id), ForgeIcons.Check, id: 6100 + pIdx);
+                                        ui.Checkbox(project.Name, autoPush, ToggleAutomationCiProjectPushCommand(project.Id), id: 6100 + pIdx);
                                     }
                                 }
                             }
