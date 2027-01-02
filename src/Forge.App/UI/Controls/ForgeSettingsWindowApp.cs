@@ -74,7 +74,7 @@ internal sealed partial class ForgeSettingsWindowApp : CushtyUI.App, IDisposable
     private readonly record struct SettingsNavGroup(string Key, string TitleKey, SettingsNavItem[] Items);
 
     private static readonly string DotNetVersionText = Environment.Version.ToString();
-    private static readonly string AppVersionText = typeof(ForgeSettingsWindowApp).Assembly.GetName().Version?.ToString(2) ?? "0.09";
+    private static readonly string AppVersionText = typeof(ForgeSettingsWindowApp).Assembly.GetName().Version?.ToString(2) ?? "0.10";
 
     private static readonly SettingsNavGroup[] NavGroups =
     [
