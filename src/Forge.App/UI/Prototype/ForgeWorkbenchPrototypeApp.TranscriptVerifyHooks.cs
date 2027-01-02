@@ -33,6 +33,30 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     internal string ComposerTextForTest => _composerEditor.Value;
 
+    internal bool IsComposerSuggestionPopupOpenForTest =>
+        _composerPopup is ForgeComposerPopupKind.AtMention or ForgeComposerPopupKind.SlashCommand;
+
+    internal IReadOnlyList<(string Group, string Title)> ComposerSuggestionEntriesForTest
+    {
+        get
+        {
+            var entries = new List<(string Group, string Title)>(_composerSuggestionEntries.Count);
+            for (var i = 0; i < _composerSuggestionEntries.Count; i++)
+            {
+                var entry = _composerSuggestionEntries[i];
+                entries.Add((ComposerSuggestionGroupLabel(entry.Kind), entry.Title));
+            }
+
+            return entries;
+        }
+    }
+
+    internal string ComposerAgentKindForTest => _composerAgentKind?.Name ?? string.Empty;
+
+    internal string ActiveLiveSessionTitleForTest => _activeLiveSession?.Title ?? string.Empty;
+
+    internal string ComposerSkillInvocationNameForTest(string text) => MatchComposerSkillInvocation(text)?.Name ?? string.Empty;
+
     internal string ComposerPlaceholderForTest
     {
         get
@@ -404,6 +428,45 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     internal bool HasPendingRevertForTest => _pendingRevert is not null;
 
     internal string? ActiveLiveSessionIdForTest => _activeLiveSession?.Id;
+
+    internal bool IsCommandPaletteOpenForTest => _isCommandPaletteOpen;
+
+    internal int PaletteResultCountForTest => _paletteResults.Count;
+
+    internal string PaletteResultTitleForTest(int index) =>
+        (uint)index < (uint)_paletteResults.Count ? _paletteResults[index].Title : string.Empty;
+
+    internal string PalettePreviewTextForTest => _palettePreviewText;
+
+    internal ForgeCodeLanguage PalettePreviewLanguageForTest => _palettePreviewLanguage;
+
+    internal System.Numerics.Vector2 PalettePreviewScrollForTest => ScrollOffsetOf("palette_preview_text");
+
+    internal System.Numerics.Vector2 PalettePreviewScrollRangeForTest => ScrollRangeOf("palette_preview_text");
+
+    internal int ActiveCodeSelectionStartLineForTest
+    {
+        get
+        {
+            if (ActiveCodeState is not { } state)
+            {
+                return 0;
+            }
+
+            var text = state.Editor.Text;
+            var offset = Math.Clamp(Math.Min(state.Editor.Anchor, state.Editor.Caret), 0, text.Length);
+            var line = 1;
+            for (var i = 0; i < offset; i++)
+            {
+                if (text[i] == '\n')
+                {
+                    line++;
+                }
+            }
+
+            return line;
+        }
+    }
 
     internal bool IsLiveSessionLoadingForTest => _liveSessionLoading;
 

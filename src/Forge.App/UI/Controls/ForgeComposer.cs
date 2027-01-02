@@ -66,7 +66,8 @@ public readonly record struct ForgeComposerSuggestion(
     string? Detail = null,
     string? Badge = null,
     bool IsAvailable = true,
-    string? UnavailableReason = null);
+    string? UnavailableReason = null,
+    string? Group = null);
 
 /// <summary>
 /// Immutable option descriptor for the Model/Effort, Orchestration Mode, or Usage pickers.
@@ -361,9 +362,22 @@ public static class ForgeComposer
                         id: isMention ? "composer_mention_flyout" : "composer_slash_flyout",
                         passThrough: true))
                     {
+                        string? lastGroup = null;
                         for (var i = 0; i < model.Suggestions.Count; i++)
                         {
                             var sug = model.Suggestions[i];
+                            if (!string.IsNullOrEmpty(sug.Group) &&
+                                !string.Equals(sug.Group, lastGroup, StringComparison.Ordinal))
+                            {
+                                if (lastGroup is not null)
+                                {
+                                    ui.ForgeMenuDivider(id: "composer_suggestion_group_divider:" + sug.Group);
+                                }
+
+                                ui.ForgeMenuGroupHeader(sug.Group, id: "composer_suggestion_group_header:" + sug.Group);
+                                lastGroup = sug.Group;
+                            }
+
                             var selected = i == model.SelectedSuggestionIndex;
                             var available = sug.IsAvailable;
                             var row = ui.Row(id: sug.Id, role: Role.MenuItem, label: sug.Label)

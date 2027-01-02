@@ -127,13 +127,13 @@ public static class ForgeShadows
     public static readonly BoxShadow StickyLight = new(0f, 8f, 18f, new ColorF(0f, 0f, 0f, 0.18f));
     public static readonly BoxShadow MdLight = new(0f, 8f, 24f, new ColorF(0f, 0f, 0f, 0.20f));
     public static readonly BoxShadow CardLight = new(0f, 4f, 16f, new ColorF(0f, 0f, 0f, 0.14f));
-    public static readonly BoxShadow PopoverLight = new(0f, 10f, 30f, new ColorF(0f, 0f, 0f, 0.22f));
+    public static readonly BoxShadow PopoverLight = new(0f, 3f, 5f, new ColorF(0f, 0f, 0f, 0.16f));
 
     public static readonly BoxShadow SmDark = new(0f, 1f, 2f, new ColorF(0f, 0f, 0f, 0x20 / 255f), 0f);
     public static readonly BoxShadow StickyDark = new(0f, 8f, 18f, new ColorF(0f, 0f, 0f, 0x2E / 255f), -4f);
     public static readonly BoxShadow MdDark = new(0f, 8f, 24f, new ColorF(0f, 0f, 0f, 0x33 / 255f), -8f);
     public static readonly BoxShadow CardDark = new(0f, 4f, 16f, new ColorF(0f, 0f, 0f, 0x40 / 255f), 0f);
-    public static readonly BoxShadow PopoverDark = new(0f, 10f, 30f, new ColorF(0f, 0f, 0f, 0x3A / 255f), 0f);
+    public static readonly BoxShadow PopoverDark = new(0f, 3f, 5f, new ColorF(0f, 0f, 0f, 0x2A / 255f), 0f);
 }
 
 /// <summary>

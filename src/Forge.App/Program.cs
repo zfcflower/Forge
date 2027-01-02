@@ -61,6 +61,13 @@ internal static partial class Program
             return await RunHeadlessPaletteVerification(reportPath).ConfigureAwait(false);
         }
 
+        var verifyComposerIdx = Array.FindIndex(args, a => string.Equals(a, "--verify-composer-suggestions", StringComparison.OrdinalIgnoreCase));
+        if (verifyComposerIdx >= 0)
+        {
+            var reportPath = verifyComposerIdx + 1 < args.Length ? args[verifyComposerIdx + 1] : null;
+            return await RunHeadlessComposerSuggestionsVerification(reportPath).ConfigureAwait(false);
+        }
+
         var verifyTranscriptIdx = Array.FindIndex(args, a => string.Equals(a, "--verify-transcript-interactions", StringComparison.OrdinalIgnoreCase));
         if (verifyTranscriptIdx >= 0)
         {

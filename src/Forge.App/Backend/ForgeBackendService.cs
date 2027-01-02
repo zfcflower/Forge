@@ -2471,6 +2471,9 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         return page.Messages;
     }
 
+    public Task<SessionSearchResult> SearchSessionsAsync(SessionSearchQuery query, CancellationToken ct = default) =>
+        _sessions.SearchSessionsAsync(query, ct);
+
     public async Task<IReadOnlyList<TurnMetric>> LoadSessionTurnMetricsAsync(string sessionId, CancellationToken ct = default)
     {
         try

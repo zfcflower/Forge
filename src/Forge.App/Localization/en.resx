@@ -4593,14 +4593,8 @@ Try again once it is idle.</value>
   <data name="palette.source.sessions" feature="palette" xml:space="preserve">
     <value>Sessions</value>
   </data>
-  <data name="palette.source.history" feature="palette" xml:space="preserve">
-    <value>History</value>
-  </data>
   <data name="palette.source.commands" feature="palette" xml:space="preserve">
     <value>Commands</value>
-  </data>
-  <data name="palette.source.symbols" feature="palette" xml:space="preserve">
-    <value>Symbols</value>
   </data>
   <data name="palette.placeholder.files" feature="palette" xml:space="preserve">
     <value>Search files by name or path (fuzzy)</value>
@@ -4609,16 +4603,10 @@ Try again once it is idle.</value>
     <value>Search the workspace text</value>
   </data>
   <data name="palette.placeholder.sessions" feature="palette" xml:space="preserve">
-    <value>Search sessions by title, project or branch</value>
-  </data>
-  <data name="palette.placeholder.history" feature="palette" xml:space="preserve">
-    <value>Search all session messages</value>
+    <value>Search sessions by title, project, branch or message content</value>
   </data>
   <data name="palette.placeholder.commands" feature="palette" xml:space="preserve">
     <value>Type a command name</value>
-  </data>
-  <data name="palette.placeholder.symbols" feature="palette" xml:space="preserve">
-    <value>Jump to a symbol in the current file</value>
   </data>
   <data name="palette.empty.files" feature="palette" xml:space="preserve">
     <value>No matching files</value>
@@ -4632,26 +4620,11 @@ Try again once it is idle.</value>
   <data name="palette.empty.sessions" feature="palette" xml:space="preserve">
     <value>No matching sessions</value>
   </data>
-  <data name="palette.empty.history" feature="palette" xml:space="preserve">
-    <value>No matching messages</value>
-  </data>
-  <data name="palette.empty.historyQuery" feature="palette" xml:space="preserve">
-    <value>Type the text to search for</value>
-  </data>
   <data name="palette.empty.commands" feature="palette" xml:space="preserve">
     <value>No matching commands</value>
   </data>
-  <data name="palette.empty.symbols" feature="palette" xml:space="preserve">
-    <value>No matching symbols</value>
-  </data>
   <data name="palette.notice.noWorkspace" feature="palette" xml:space="preserve">
     <value>No session is open, so files cannot be searched.</value>
-  </data>
-  <data name="palette.notice.noDocument" feature="palette" xml:space="preserve">
-    <value>No editor file is open, so symbols cannot be listed.</value>
-  </data>
-  <data name="palette.notice.symbolsUnavailable" feature="palette" xml:space="preserve">
-    <value>No language server is available for this file.</value>
   </data>
   <data name="palette.notice.searchFailed" feature="palette" xml:space="preserve">
     <value>The search failed: {0}</value>
@@ -4662,9 +4635,6 @@ Try again once it is idle.</value>
   <data name="palette.notice.sessionsFailed" feature="palette" xml:space="preserve">
     <value>Reading sessions failed: {0}</value>
   </data>
-  <data name="palette.notice.historyFailed" feature="palette" xml:space="preserve">
-    <value>Searching sessions failed: {0}</value>
-  </data>
   <data name="palette.status.searching" feature="palette" xml:space="preserve">
     <value>Searching…</value>
   </data>
@@ -4673,9 +4643,6 @@ Try again once it is idle.</value>
   </data>
   <data name="palette.status.truncated" feature="palette" xml:space="preserve">
     <value>Showing the first {0}</value>
-  </data>
-  <data name="palette.status.symbolDocument" feature="palette" xml:space="preserve">
-    <value>Symbols in {0}</value>
   </data>
   <data name="palette.preview.file" feature="palette" xml:space="preserve">
     <value>File</value>
@@ -4689,9 +4656,6 @@ Try again once it is idle.</value>
   <data name="palette.preview.command" feature="palette" xml:space="preserve">
     <value>Command</value>
   </data>
-  <data name="palette.preview.symbol" feature="palette" xml:space="preserve">
-    <value>Symbol</value>
-  </data>
   <data name="palette.preview.notice" feature="palette" xml:space="preserve">
     <value>Notice</value>
   </data>
@@ -4700,6 +4664,9 @@ Try again once it is idle.</value>
   </data>
   <data name="palette.preview.aroundLine" feature="palette" xml:space="preserve">
     <value>Around line {0}</value>
+  </data>
+  <data name="palette.preview.binary" feature="palette" xml:space="preserve">
+    <value>Binary files are not supported</value>
   </data>
   <data name="palette.hint.navigate" feature="palette" xml:space="preserve">
     <value>↑↓ to choose</value>
@@ -4711,25 +4678,10 @@ Try again once it is idle.</value>
     <value>Esc to close</value>
   </data>
   <data name="palette.hint.sources" feature="palette" xml:space="preserve">
-    <value>&gt; commands · # text · : sessions · @ symbols</value>
+    <value>&gt; commands · # text · : sessions</value>
   </data>
   <data name="palette.automation.name" feature="palette" xml:space="preserve">
     <value>Command palette</value>
-  </data>
-  <data name="palette.symbol.type" feature="palette" xml:space="preserve">
-    <value>type</value>
-  </data>
-  <data name="palette.symbol.function" feature="palette" xml:space="preserve">
-    <value>function</value>
-  </data>
-  <data name="palette.symbol.member" feature="palette" xml:space="preserve">
-    <value>member</value>
-  </data>
-  <data name="palette.symbol.variable" feature="palette" xml:space="preserve">
-    <value>variable</value>
-  </data>
-  <data name="palette.symbol.unknown" feature="palette" xml:space="preserve">
-    <value>symbol</value>
   </data>
   <data name="palette.badge.archived" feature="palette" xml:space="preserve">
     <value>archived</value>
@@ -4757,9 +4709,6 @@ Try again once it is idle.</value>
   </data>
   <data name="palette.command.sessions" feature="palette" xml:space="preserve">
     <value>Search sessions…</value>
-  </data>
-  <data name="palette.command.symbols" feature="palette" xml:space="preserve">
-    <value>Go to symbol in file…</value>
   </data>
   <data name="palette.command.commands" feature="palette" xml:space="preserve">
     <value>Show all commands</value>

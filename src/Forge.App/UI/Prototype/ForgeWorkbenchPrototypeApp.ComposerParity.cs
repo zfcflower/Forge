@@ -27,8 +27,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         SlashAgent,
         Session,
         File,
-        Skill,
-        Agent,
     }
 
     private sealed class ComposerSuggestionEntry
@@ -49,9 +47,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         public string? FilePath { get; init; }
         public int LineStart { get; init; }
         public int LineEnd { get; init; }
-        public string? SkillId { get; init; }
-        public string? SkillName { get; init; }
-        public string? SkillPath { get; init; }
         public string? SessionId { get; init; }
     }
 

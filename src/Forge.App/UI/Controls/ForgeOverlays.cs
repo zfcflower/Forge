@@ -219,8 +219,8 @@ public static class ForgeOverlays
             .MaxWidth(maxWidth)
             .Pad(ForgeMetrics.MenuPadding)
             .Fill(p.CardBg)
-            .Border(1f, p.Border)
-            .Radius(ForgeMetrics.RadiusOverlay)
+            .Border(1f, p.BorderStrong)
+            .Radius(ForgeMetrics.RadiusMd)
             .Shadow(p.ShadowPopover);
         if (anchorBounds.Width > 0 || anchorBounds.Height > 0)
         {
@@ -335,27 +335,29 @@ public static class ForgeOverlays
     public static void ForgeMenuGroupHeader<TMessage>(
         this Ui<TMessage> ui,
         string title,
+        ElementId? id = null,
         [CallerFilePath] string callerFile = "",
         [CallerLineNumber] int callerLine = 0,
         [CallerMemberName] string callerMember = "")
         where TMessage : struct
     {
         var p = ui.Palette();
-        using (ui.Row(callerFile: callerFile, callerLine: callerLine, callerMember: callerMember).Pad(new Edges(8f, 6f, 8f, 2f)).ItemsCenter())
+        using (ui.Row(id: id, callerFile: callerFile, callerLine: callerLine, callerMember: callerMember).FillWidth().Pad(new Edges(8f, 6f, 8f, 2f)).ItemsCenter())
         {
-            ui.Text(title).FontSize(ForgeMetrics.FontSizeBase).UiBold().TextColor(p.TextPrimary).Ellipsis();
+            ui.Text(title).FontSize(ForgeMetrics.FontSizeBase).UiBold().Bold().TextColor(p.TextPrimary).Ellipsis().Grow();
         }
     }
 
     public static void ForgeMenuDivider<TMessage>(
         this Ui<TMessage> ui,
+        ElementId? id = null,
         [CallerFilePath] string callerFile = "",
         [CallerLineNumber] int callerLine = 0,
         [CallerMemberName] string callerMember = "")
         where TMessage : struct
     {
         var p = ui.Palette();
-        using (ui.Row(callerFile: callerFile, callerLine: callerLine, callerMember: callerMember).Pad(new Edges(8f, 4f, 8f, 4f)))
+        using (ui.Row(id: id, callerFile: callerFile, callerLine: callerLine, callerMember: callerMember).FillWidth().Pad(new Edges(8f, 4f, 8f, 4f)))
         {
             ui.Box().FillWidth().Height(1f).Fill(p.DividerSubtle);
         }
@@ -609,6 +611,14 @@ public static class ForgeOverlays
     }
 
     private static readonly ConditionalWeakTable<object, ForgeDialogState> DialogStates = new();
+
+    internal static void SetOverlayDragOffset(PointerDrag drag, Vector2 offset)
+    {
+        if (drag is ForgeDialogDragHandle handle)
+        {
+            handle.Offset = offset;
+        }
+    }
 
     internal static PointerDrag PrepareOverlayDrag(
         object owner,

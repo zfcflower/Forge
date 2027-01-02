@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Globalization;
+using System.Numerics;
 using System.Text;
 using Forge.App.Terminal;
 using Forge.App.Terminal.Vt;
@@ -8,6 +9,7 @@ using CushtyUI;
 using CushtyUI.Imaging;
 using CushtyUI.Platform;
 using CushtyUI.Text;
+using Forge.Abstractions;
 using Forge.App.Backend;
 using Forge.App.Models;
 using Forge.App.Speech;
@@ -294,9 +296,15 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         Files = 0,
         Content = 1,
         Sessions = 2,
-        History = 3,
-        Commands = 4,
-        Symbols = 5,
+        Commands = 3,
+    }
+
+    private enum PaletteResizeEdge
+    {
+        Left,
+        Right,
+        Top,
+        Bottom,
     }
 
     private sealed record PaletteSourceTab(PaletteSourceKind Kind, string Label, string Gesture);
@@ -312,7 +320,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         int SessionIndex = -1,
         int RegularChatIndex = -1,
         string? CommandId = null,
-        string? PreviewOverride = null);
+        string? PreviewOverride = null,
+        SessionInfo? Session = null);
 
     private sealed record PaletteCommandDef(string Id, string Title, string Category, string Gesture);
 
@@ -321,9 +330,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         new(PaletteSourceKind.Files, Loc.Instance["files.name"], "Ctrl+P"),
         new(PaletteSourceKind.Content, Loc.Instance["palette.source.content"], "Ctrl+Shift+F"),
         new(PaletteSourceKind.Sessions, Loc.Instance["agentSession.mention.badge"], string.Empty),
-        new(PaletteSourceKind.History, Loc.Instance["palette.source.history"], string.Empty),
         new(PaletteSourceKind.Commands, Loc.Instance["extensions.tool.mcpCommand"], "Ctrl+Shift+P"),
-        new(PaletteSourceKind.Symbols, Loc.Instance["palette.source.symbols"], string.Empty),
     ];
 
     private static readonly PaletteCommandDef[] PaletteBuiltInCommands =
@@ -331,7 +338,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         new("palette.files", "转到文件", "导航", "Ctrl+P"),
         new("palette.content", "在工作区中搜索", "导航", "Ctrl+Shift+F"),
         new("palette.sessions", "切换会话", "导航", string.Empty),
-        new("palette.symbols", "转到符号", "导航", string.Empty),
         new("palette.commands", Loc.Instance["keymap.action.window.openCommandPalette"], "导航", "Ctrl+Shift+P"),
         new("view.changes", "查看变更", Loc.Instance["keymap.scope.view"], string.Empty),
         new("view.terminal", Loc.Instance["keymap.action.window.newTerminal"], Loc.Instance["keymap.scope.view"], "Ctrl+`"),
@@ -365,19 +371,37 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private const int MinPaletteResultLimit = 10;
     private const int DefaultPaletteResultLimit = 50;
     private const int MaxPaletteResultLimit = 500;
+    private const int MaxPaletteSessionSearchLimit = 20;
 
     private static readonly string[] PaletteSourceIds =
-        Enumerable.Range(0, 6).Select(static i => "palette_src_" + i.ToString(CultureInfo.InvariantCulture)).ToArray();
+        Enumerable.Range(0, PaletteSourcesList.Length).Select(static i => "palette_src_" + i.ToString(CultureInfo.InvariantCulture)).ToArray();
 
     private static readonly string[] PaletteRowIds =
         Enumerable.Range(0, MaxPaletteResultLimit).Select(static i => "palette_row_" + i.ToString(CultureInfo.InvariantCulture)).ToArray();
 
     private int _paletteResultLimit = DefaultPaletteResultLimit;
-    private const float PaletteDialogWidth = 920f;
-    private const float PalettePreviewMaxWidth = PaletteDialogWidth - 2f - PreviewMinWidth - 1f;
-    private float _palettePreviewWidth = 330f;
+    private const float PaletteDialogDefaultWidth = 920f;
+    private const float PaletteDialogDefaultHeight = 584f;
+    private const float PaletteDialogMinWidth = 560f;
+    private const float PaletteDialogMinHeight = 360f;
+    private const float PaletteDialogWindowMargin = 8f;
+    private const float PaletteResizeHitSize = 6f;
+    private float _paletteDialogWidth = PaletteDialogDefaultWidth;
+    private float _paletteDialogHeight = PaletteDialogDefaultHeight;
+    private float _palettePreviewRatio = 0.5f;
     private float _dragStartPalettePreviewWidth;
+    private float _paletteWindowWidth = 1440f;
+    private float _paletteWindowHeight = 900f;
+    private Vector2 _paletteDialogOffset;
+    private Vector2 _paletteResizeStartOffset;
+    private float _paletteResizeStartWidth;
+    private float _paletteResizeStartHeight;
+    private PointerDrag? _paletteDialogDrag;
     private readonly PointerDrag _splitterPalettePreviewDrag = new();
+    private readonly PointerDrag _paletteResizeLeftDrag = new();
+    private readonly PointerDrag _paletteResizeRightDrag = new();
+    private readonly PointerDrag _paletteResizeTopDrag = new();
+    private readonly PointerDrag _paletteResizeBottomDrag = new();
 
     private PaletteSourceKind _paletteManualSource = PaletteSourceKind.Files;
     private PaletteSourceKind _paletteSource = PaletteSourceKind.Files;
@@ -388,7 +412,13 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private int _paletteSelectedIndex = -1;
     private string _palettePreviewTitle = string.Empty;
     private string _palettePreviewText = string.Empty;
+    private ForgeCodeLanguage _palettePreviewLanguage = ForgeCodeLanguage.PlainText;
     private ImageSource? _palettePreviewImage;
+    private ShapedGlyph[] _palettePreviewGlyphs = new ShapedGlyph[256];
+    private string _palettePreviewMeasuredText = string.Empty;
+    private float _palettePreviewMeasuredFontSize = -1f;
+    private int _palettePreviewMeasuredFontVersion = -1;
+    private float _palettePreviewMeasuredWidth;
     private string _paletteStatusText = string.Empty;
     private string? _paletteCachedWorkspaceRoot;
     private DateTime _paletteCacheTimestampUtc;
@@ -520,7 +550,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     {
         if (_splitterPalettePreviewDrag.Phase == DragPhase.Down)
         {
-            _dragStartPalettePreviewWidth = _palettePreviewWidth;
+            _dragStartPalettePreviewWidth = PalettePreviewWidthFor(PaletteSplitWidth());
             return;
         }
 
@@ -529,11 +559,119 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return;
         }
 
+        var splitWidth = PaletteSplitWidth();
+        if (splitWidth <= 0f)
+        {
+            return;
+        }
+
         var deltaX = _splitterPalettePreviewDrag.WindowPoint.X - _splitterPalettePreviewDrag.StartWindowPoint.X;
-        _palettePreviewWidth = Math.Clamp(
-            _dragStartPalettePreviewWidth - deltaX,
-            PreviewMinWidth,
-            PalettePreviewMaxWidth);
+        var max = MathF.Max(PreviewMinWidth, splitWidth - PreviewMinWidth);
+        var width = Math.Clamp(_dragStartPalettePreviewWidth - deltaX, PreviewMinWidth, max);
+        _palettePreviewRatio = width / splitWidth;
+    }
+
+    [Command]
+    private void DragPaletteLeftEdge() => DragPaletteEdge(PaletteResizeEdge.Left, _paletteResizeLeftDrag);
+
+    [Command]
+    private void DragPaletteRightEdge() => DragPaletteEdge(PaletteResizeEdge.Right, _paletteResizeRightDrag);
+
+    [Command]
+    private void DragPaletteTopEdge() => DragPaletteEdge(PaletteResizeEdge.Top, _paletteResizeTopDrag);
+
+    [Command]
+    private void DragPaletteBottomEdge() => DragPaletteEdge(PaletteResizeEdge.Bottom, _paletteResizeBottomDrag);
+
+    private void DragPaletteEdge(PaletteResizeEdge edge, PointerDrag drag)
+    {
+        if (drag.Phase == DragPhase.Down)
+        {
+            _paletteResizeStartWidth = _paletteDialogWidth;
+            _paletteResizeStartHeight = _paletteDialogHeight;
+            _paletteResizeStartOffset = _paletteDialogOffset;
+            return;
+        }
+
+        if (drag.Phase != DragPhase.Move)
+        {
+            return;
+        }
+
+        var deltaX = drag.WindowPoint.X - drag.StartWindowPoint.X;
+        var deltaY = drag.WindowPoint.Y - drag.StartWindowPoint.Y;
+        var width = _paletteResizeStartWidth;
+        var height = _paletteResizeStartHeight;
+        var offset = _paletteResizeStartOffset;
+        if (edge == PaletteResizeEdge.Left)
+        {
+            width = ClampPaletteDialogWidth(_paletteResizeStartWidth - deltaX);
+            offset.X -= (width - _paletteResizeStartWidth) * 0.5f;
+        }
+        else if (edge == PaletteResizeEdge.Right)
+        {
+            width = ClampPaletteDialogWidth(_paletteResizeStartWidth + deltaX);
+            offset.X += (width - _paletteResizeStartWidth) * 0.5f;
+        }
+        else if (edge == PaletteResizeEdge.Top)
+        {
+            height = ClampPaletteDialogHeight(_paletteResizeStartHeight - deltaY);
+            offset.Y -= (height - _paletteResizeStartHeight) * 0.5f;
+        }
+        else
+        {
+            height = ClampPaletteDialogHeight(_paletteResizeStartHeight + deltaY);
+            offset.Y += (height - _paletteResizeStartHeight) * 0.5f;
+        }
+
+        offset = ClampPaletteDialogOffset(offset, width, height, _paletteWindowWidth, _paletteWindowHeight);
+        _paletteDialogWidth = width;
+        _paletteDialogHeight = height;
+        _paletteDialogOffset = offset;
+        if (_paletteDialogDrag is { } dialogDrag)
+        {
+            ForgeOverlays.SetOverlayDragOffset(dialogDrag, offset);
+        }
+    }
+
+    private float PaletteSplitWidth() => MathF.Max(0f, _paletteDialogWidth - 3f);
+
+    private float PalettePreviewWidthFor(float splitWidth)
+    {
+        if (splitWidth <= 0f)
+        {
+            return 0f;
+        }
+
+        var min = MathF.Min(PreviewMinWidth, splitWidth * 0.5f);
+        var max = MathF.Max(min, splitWidth - PreviewMinWidth);
+        return Math.Clamp(splitWidth * _palettePreviewRatio, min, max);
+    }
+
+    private float ClampPaletteDialogWidth(float width) =>
+        Math.Clamp(
+            width,
+            PaletteDialogMinWidth,
+            MathF.Max(PaletteDialogMinWidth, _paletteWindowWidth - (PaletteDialogWindowMargin * 2f)));
+
+    private float ClampPaletteDialogHeight(float height) =>
+        Math.Clamp(
+            height,
+            PaletteDialogMinHeight,
+            MathF.Max(PaletteDialogMinHeight, _paletteWindowHeight - (PaletteDialogWindowMargin * 2f)));
+
+    private static Vector2 ClampPaletteDialogOffset(
+        Vector2 offset,
+        float width,
+        float height,
+        float windowWidth,
+        float windowHeight)
+    {
+        var maxX = MathF.Max(0f, ((windowWidth - width) * 0.5f) - PaletteDialogWindowMargin);
+        var maxY = MathF.Max(0f, ((windowHeight - height) * 0.5f) - PaletteDialogWindowMargin);
+        return new Vector2(
+            Math.Clamp(offset.X, -maxX, maxX),
+            Math.Clamp(offset.Y, -maxY, maxY));
     }
 
     private string GetActiveWorkspaceRootForPalette()
@@ -564,7 +702,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             '>' => PaletteSourceKind.Commands,
             '#' => PaletteSourceKind.Content,
             ':' => PaletteSourceKind.Sessions,
-            '@' => PaletteSourceKind.Symbols,
             _ => null,
         };
 
@@ -731,20 +868,71 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return;
         }
 
+        if (_paletteSource == PaletteSourceKind.Sessions && !string.IsNullOrEmpty(q) && _backend is not null)
+        {
+            var limit = Math.Min(_paletteResultLimit, MaxPaletteSessionSearchLimit);
+            var cts = new CancellationTokenSource();
+            var token = cts.Token;
+            _paletteSearchCts = cts;
+            _paletteStatusText = Loc.Instance["palette.status.searching"];
+            var backend = _backend;
+            _ = Task.Run(async () =>
+            {
+                SessionSearchResult? result = null;
+                string? error = null;
+                try
+                {
+                    result = await backend.SearchSessionsAsync(
+                        new SessionSearchQuery(q, Subagents: false, Limit: limit),
+                        token).ConfigureAwait(false);
+                    token.ThrowIfCancellationRequested();
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    error = ex.Message;
+                }
+                finally
+                {
+                    Interlocked.CompareExchange(ref _paletteSearchCts, null, cts);
+                    cts.Dispose();
+                }
+
+                EnqueueUiUpdate(() =>
+                {
+                    if (!_isCommandPaletteOpen || version != _paletteSearchVersion)
+                    {
+                        return;
+                    }
+
+                    var seen = new HashSet<string>(StringComparer.Ordinal);
+                    PopulatePaletteSessionSearchResults(result, limit, seen);
+                    if (_paletteResults.Count < limit)
+                    {
+                        PopulatePaletteSessions(q, seen, limit);
+                    }
+
+                    _paletteSelectedIndex = _paletteResults.Count > 0 ? 0 : -1;
+                    _paletteStatusText = error is null
+                        ? PaletteResultStatus(_paletteResults.Count, limit)
+                        : Loc.Instance.Format("palette.notice.searchFailed", error);
+                    UpdatePalettePreview();
+                });
+            });
+            return;
+        }
+
         _paletteResults.Clear();
         switch (_paletteSource)
         {
             case PaletteSourceKind.Sessions:
                 PopulatePaletteSessions(q);
                 break;
-            case PaletteSourceKind.History:
-                PopulatePaletteHistory(q);
-                break;
             case PaletteSourceKind.Commands:
                 PopulatePaletteCommands(q);
-                break;
-            case PaletteSourceKind.Symbols:
-                PopulatePaletteSymbols(q);
                 break;
         }
 
@@ -903,9 +1091,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         return rows;
     }
 
-    private void PopulatePaletteSessions(string query)
+    private void PopulatePaletteSessions(string query, HashSet<string>? excludeIds = null, int? limit = null)
     {
-        var scored = new List<(PaletteResultRow Row, int Rank)>();
+        var scored = new List<(PaletteResultRow Row, int Rank, string Id)>();
         for (var i = 0; i < _sessions.Count; i++)
         {
             var s = _sessions[i];
@@ -918,7 +1106,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     string.IsNullOrEmpty(s.Subtitle) ? s.TimeText : $"{s.Subtitle} · {s.TimeText}",
                     s.IsArchived ? Loc.Instance["palette.badge.archived"] : (s.IsRunning ? Loc.Instance["automations.settings.global.running"] : string.Empty),
                     SessionIndex: i,
-                    PreviewOverride: $"会话：{s.Title}\n状态：{(s.IsRunning ? Loc.Instance["automations.settings.global.running"] : s.IsArchived ? Loc.Instance["palette.badge.archived"] : "空闲")}\n时间：{s.TimeText}\n摘要：{s.Subtitle}"), rank));
+                    PreviewOverride: $"会话：{s.Title}\n状态：{(s.IsRunning ? Loc.Instance["automations.settings.global.running"] : s.IsArchived ? Loc.Instance["palette.badge.archived"] : "空闲")}\n时间：{s.TimeText}\n摘要：{s.Subtitle}"), rank, s.Id));
             }
         }
 
@@ -934,74 +1122,201 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     "常规对话 · " + r.TimeText,
                     r.IsArchived ? Loc.Instance["palette.badge.archived"] : string.Empty,
                     RegularChatIndex: i,
-                    PreviewOverride: $"常规对话：{r.Title}\n时间：{r.TimeText}"), rank));
+                    PreviewOverride: $"常规对话：{r.Title}\n时间：{r.TimeText}"), rank, r.Id));
             }
         }
 
         scored.Sort(static (a, b) => a.Rank.CompareTo(b.Rank));
-        var take = Math.Min(scored.Count, _paletteResultLimit);
-        for (var i = 0; i < take; i++)
+        var max = Math.Min(scored.Count, limit ?? _paletteResultLimit);
+        var added = 0;
+        for (var i = 0; i < scored.Count && added < max; i++)
         {
-            _paletteResults.Add(scored[i].Row);
-        }
-    }
-
-    private void PopulatePaletteHistory(string query)
-    {
-        if (string.IsNullOrWhiteSpace(query))
-        {
-            // Show recent transcript messages when empty
-            var max = Math.Min(_transcriptItems.Count, _paletteResultLimit);
-            for (var i = _transcriptItems.Count - 1; i >= _transcriptItems.Count - max && i >= 0; i--)
-            {
-                var row = _transcriptItems[i];
-                if (string.IsNullOrWhiteSpace(row.Text))
-                {
-                    continue;
-                }
-
-                var role = row.Kind == ForgeTranscriptRowKind.UserMessage ? "用户" : "助手";
-                var snippet = row.Text.Replace('\r', ' ').Replace('\n', ' ').Trim();
-                if (snippet.Length > 100)
-                {
-                    snippet = snippet[..100] + "…";
-                }
-
-                _paletteResults.Add(new PaletteResultRow(
-                    PaletteSourceKind.History,
-                    $"{role} · {row.Timestamp}",
-                    snippet,
-                    "当前会话",
-                    SessionIndex: _selectedSessionIndex,
-                    PreviewOverride: row.Text));
-            }
-
-            return;
-        }
-
-        for (var i = _transcriptItems.Count - 1; i >= 0 && _paletteResults.Count < _paletteResultLimit; i--)
-        {
-            var row = _transcriptItems[i];
-            if (string.IsNullOrWhiteSpace(row.Text) || !row.Text.Contains(query, StringComparison.OrdinalIgnoreCase))
+            if (excludeIds is not null && !excludeIds.Add(scored[i].Id))
             {
                 continue;
             }
 
-            var role = row.Kind == ForgeTranscriptRowKind.UserMessage ? "用户" : "助手";
-            var snippet = row.Text.Replace('\r', ' ').Replace('\n', ' ').Trim();
-            if (snippet.Length > 100)
+            _paletteResults.Add(scored[i].Row);
+            added++;
+        }
+    }
+
+    private void PopulatePaletteSessionSearchResults(SessionSearchResult? result, int limit, HashSet<string> seen)
+    {
+        _paletteResults.Clear();
+        if (result?.Results is not { Count: > 0 } hits)
+        {
+            return;
+        }
+
+        var take = Math.Min(hits.Count, limit);
+        for (var i = 0; i < take; i++)
+        {
+            var hit = hits[i];
+            var session = hit.Session;
+            if (!seen.Add(session.Id))
             {
-                snippet = snippet[..100] + "…";
+                continue;
+            }
+
+            var title = SidebarSessionName(session.Title) ?? session.Title;
+            var matches = hit.Matches;
+            SessionSearchMatch? firstMatch = null;
+            for (var m = 0; m < matches.Count; m++)
+            {
+                var match = matches[m];
+                if (!string.Equals(match.Type, "title", StringComparison.Ordinal))
+                {
+                    firstMatch = match;
+                    break;
+                }
+
+                firstMatch ??= match;
+            }
+
+            var detail = firstMatch is null ? string.Empty : PaletteSnippet(firstMatch.Text);
+            var archived = session.Status == SessionStatus.Archived;
+            var running = IsSidebarLiveSessionRunning(session.Id);
+            var badge = archived
+                ? Loc.Instance["palette.badge.archived"]
+                : running ? Loc.Instance["automations.settings.global.running"] : string.Empty;
+            var preview = new StringBuilder();
+            preview.Append("会话：").Append(title).Append('\n');
+            preview.Append("时间：").Append(FormatRelativeTime(session.LastActiveAt)).Append('\n');
+            preview.Append("状态：").Append(archived
+                ? Loc.Instance["palette.badge.archived"]
+                : running ? Loc.Instance["automations.settings.global.running"] : "空闲");
+            for (var m = 0; m < matches.Count; m++)
+            {
+                var match = matches[m];
+                var label = match.Type switch
+                {
+                    "title" => "标题",
+                    "user" => "用户",
+                    "assistant" => "助手",
+                    "compaction" => "压缩摘要",
+                    _ => match.Type,
+                };
+                preview.Append('\n').Append(label).Append('：').Append(match.Text);
             }
 
             _paletteResults.Add(new PaletteResultRow(
-                PaletteSourceKind.History,
-                $"{role} · {row.Timestamp}",
-                snippet,
-                "当前会话",
-                SessionIndex: _selectedSessionIndex,
-                PreviewOverride: row.Text));
+                PaletteSourceKind.Sessions,
+                title,
+                detail,
+                badge,
+                Session: session,
+                PreviewOverride: preview.ToString()));
         }
+    }
+
+    private static string PaletteSnippet(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return string.Empty;
+        }
+
+        var snippet = text.Replace('\r', ' ').Replace('\n', ' ').Trim();
+        return snippet.Length > 120 ? snippet[..120] + "…" : snippet;
+    }
+
+    private float PalettePreviewContentWidth(string text, float fontSize)
+    {
+        if (ReferenceEquals(text, _palettePreviewMeasuredText) &&
+            MathF.Abs(_palettePreviewMeasuredFontSize - fontSize) < 0.01f &&
+            _palettePreviewMeasuredFontVersion == ForgeFonts.Version)
+        {
+            return _palettePreviewMeasuredWidth;
+        }
+
+        var width = 0f;
+        if (Context.Shaper is { } shaper && text.Length > 0)
+        {
+            var lineStart = 0;
+            while (lineStart <= text.Length)
+            {
+                var lineEnd = text.IndexOf('\n', lineStart);
+                if (lineEnd < 0)
+                {
+                    lineEnd = text.Length;
+                }
+
+                var length = lineEnd - lineStart;
+                if (length > 0 && text[lineEnd - 1] == '\r')
+                {
+                    length--;
+                }
+
+                if (length > 0)
+                {
+                    if (_palettePreviewGlyphs.Length < length)
+                    {
+                        Array.Resize(ref _palettePreviewGlyphs, Math.Max(length, _palettePreviewGlyphs.Length * 2));
+                    }
+
+                    var count = shaper.Shape(text.AsSpan(lineStart, length), ForgeFonts.Code, fontSize, ref _palettePreviewGlyphs);
+                    var lineWidth = 0f;
+                    for (var i = 0; i < count && i < _palettePreviewGlyphs.Length; i++)
+                    {
+                        lineWidth += _palettePreviewGlyphs[i].Advance;
+                    }
+
+                    if (lineWidth > width)
+                    {
+                        width = lineWidth;
+                    }
+                }
+
+                if (lineEnd >= text.Length)
+                {
+                    break;
+                }
+
+                lineStart = lineEnd + 1;
+            }
+        }
+
+        if (width <= 0f)
+        {
+            var cellWidth = ForgeFonts.CodeCellWidth(fontSize);
+            if (cellWidth <= 0f)
+            {
+                cellWidth = fontSize * 0.6f;
+            }
+
+            var maxLine = 0;
+            var current = 0;
+            for (var i = 0; i < text.Length; i++)
+            {
+                if (text[i] == '\n')
+                {
+                    if (current > maxLine)
+                    {
+                        maxLine = current;
+                    }
+
+                    current = 0;
+                }
+                else if (text[i] != '\r')
+                {
+                    current++;
+                }
+            }
+
+            if (current > maxLine)
+            {
+                maxLine = current;
+            }
+
+            width = maxLine * cellWidth;
+        }
+
+        _palettePreviewMeasuredText = text;
+        _palettePreviewMeasuredFontSize = fontSize;
+        _palettePreviewMeasuredFontVersion = ForgeFonts.Version;
+        _palettePreviewMeasuredWidth = MathF.Ceiling(width);
+        return _palettePreviewMeasuredWidth;
     }
 
     private void PopulatePaletteCommands(string query)
@@ -1026,92 +1341,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 cmd.Title,
                 cmd.Category,
                 cmd.Gesture,
-                CommandId: cmd.Id,
-                PreviewOverride: $"命令：{cmd.Title}\n分类：{cmd.Category}\n快捷键：{(string.IsNullOrEmpty(cmd.Gesture) ? "无" : cmd.Gesture)}"));
-        }
-    }
-
-    private void PopulatePaletteSymbols(string query)
-    {
-        var activeTab = _activeTabIndex >= 0 && _activeTabIndex < _tabs.Count ? _tabs[_activeTabIndex] : null;
-        var text = activeTab?.CodeState?.Editor.Text.ToString() ?? activeTab?.CodePreview;
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return;
-        }
-
-        var lines = text.Split('\n');
-        var scored = new List<(PaletteResultRow Row, int Rank)>();
-        for (var i = 0; i < lines.Length; i++)
-        {
-            var trimmed = lines[i].Trim();
-            if (trimmed.Length == 0)
-            {
-                continue;
-            }
-
-            string? kind = null;
-            if (trimmed.StartsWith("public ", StringComparison.Ordinal) ||
-                trimmed.StartsWith("internal ", StringComparison.Ordinal) ||
-                trimmed.StartsWith("private ", StringComparison.Ordinal) ||
-                trimmed.StartsWith("protected ", StringComparison.Ordinal))
-            {
-                if (trimmed.Contains(" class ", StringComparison.Ordinal) ||
-                    trimmed.Contains(" struct ", StringComparison.Ordinal) ||
-                    trimmed.Contains(" record ", StringComparison.Ordinal) ||
-                    trimmed.Contains(" interface ", StringComparison.Ordinal) ||
-                    trimmed.Contains(" enum ", StringComparison.Ordinal))
-                {
-                    kind = Loc.Instance["palette.symbol.type"];
-                }
-                else if (trimmed.Contains('(') && !trimmed.EndsWith(';'))
-                {
-                    kind = "方法";
-                }
-            }
-            else if (trimmed.StartsWith("# ", StringComparison.Ordinal) ||
-                     trimmed.StartsWith("## ", StringComparison.Ordinal) ||
-                     trimmed.StartsWith("### ", StringComparison.Ordinal))
-            {
-                kind = Loc.Instance["git.ship.dialog.titleLabel"];
-            }
-
-            if (kind is null)
-            {
-                continue;
-            }
-
-            var rank = ScorePaletteText(trimmed, query);
-            if (rank >= 0)
-            {
-                var lineNo = i + 1;
-                var start = Math.Max(0, i - 2);
-                var end = Math.Min(lines.Length - 1, i + 12);
-                var sb = new StringBuilder();
-                for (var k = start; k <= end; k++)
-                {
-                    sb.Append((k + 1).ToString(CultureInfo.InvariantCulture).PadLeft(4));
-                    sb.Append(" | ");
-                    sb.AppendLine(lines[k].TrimEnd('\r'));
-                }
-
-                scored.Add((new PaletteResultRow(
-                    PaletteSourceKind.Symbols,
-                    trimmed,
-                    $"{activeTab!.Title}:{lineNo}",
-                    kind,
-                    FullPath: activeTab.CodeState?.FullPath,
-                    RelativePath: activeTab.CodeState?.RelativePath ?? activeTab.Title,
-                    LineNumber: lineNo,
-                    PreviewOverride: sb.ToString()), rank));
-            }
-        }
-
-        scored.Sort(static (a, b) => a.Rank.CompareTo(b.Rank));
-        var take = Math.Min(scored.Count, _paletteResultLimit);
-        for (var i = 0; i < take; i++)
-        {
-            _paletteResults.Add(scored[i].Row);
+                CommandId: cmd.Id));
         }
     }
 
@@ -1126,6 +1356,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         var previewVersion = ++_palettePreviewVersion;
         _palettePreviewImage?.Dispose();
         _palettePreviewImage = null;
+        _palettePreviewLanguage = ForgeCodeLanguage.PlainText;
+
+        if (_paletteSource == PaletteSourceKind.Commands)
+        {
+            _palettePreviewTitle = string.Empty;
+            _palettePreviewText = string.Empty;
+            return;
+        }
 
         if (_paletteSelectedIndex < 0 || _paletteSelectedIndex >= _paletteResults.Count)
         {
@@ -1226,7 +1464,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
             if (PaletteBinaryExtensions.Contains(ext))
             {
-                _palettePreviewText = Loc.Instance["files.preview.binary.reason"];
+                _palettePreviewText = Loc.Instance["palette.preview.binary"];
                 return;
             }
 
@@ -1236,15 +1474,22 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             _palettePreviewText = "正在加载预览…";
             var targetLine = item.LineNumber > 0 ? item.LineNumber : 1;
             var highlightLine = item.LineNumber;
+            var language = ForgeSyntaxHighlighter.DetectLanguage(fullPath);
+            var binaryMessage = Loc.Instance["palette.preview.binary"];
 
             _ = Task.Run(() =>
             {
                 string preview;
+                var previewLanguage = ForgeCodeLanguage.PlainText;
                 try
                 {
                     if (!File.Exists(fullPath))
                     {
                         preview = "(文件不存在)";
+                    }
+                    else if (IsPaletteBinaryFile(fullPath))
+                    {
+                        preview = binaryMessage;
                     }
                     else
                     {
@@ -1265,7 +1510,15 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                             sb.AppendLine(line);
                         }
 
-                        preview = sb.Length > 0 ? sb.ToString() : "(空文件)";
+                        if (sb.Length > 0)
+                        {
+                            preview = sb.ToString();
+                            previewLanguage = language;
+                        }
+                        else
+                        {
+                            preview = "(空文件)";
+                        }
                     }
                 }
                 catch (OperationCanceledException)
@@ -1287,6 +1540,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     if (_isCommandPaletteOpen && previewVersion == _palettePreviewVersion)
                     {
                         _palettePreviewText = preview;
+                        _palettePreviewLanguage = previewLanguage;
                     }
                 });
             });
@@ -1294,6 +1548,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         _palettePreviewText = item.Detail;
+    }
+
+    private static bool IsPaletteBinaryFile(string fullPath)
+    {
+        using var stream = File.OpenRead(fullPath);
+        Span<byte> buffer = stackalloc byte[8192];
+        var read = stream.Read(buffer);
+        return read > 0 && buffer[..read].IndexOf((byte)0) >= 0;
     }
 
     private void ActivatePaletteResult(int index)
@@ -1311,7 +1573,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 CloseCommandPalette();
                 if (!string.IsNullOrEmpty(item.FullPath) && !string.IsNullOrEmpty(item.RelativePath))
                 {
-                    OpenCodeFileTab(item.FullPath, item.RelativePath);
+                    OpenCodeFileTab(
+                        item.FullPath,
+                        item.RelativePath,
+                        revealStartLine: item.LineNumber,
+                        revealEndLine: item.LineNumber);
                     if (item.LineNumber > 0)
                     {
                         _statusMessage = $"已定位到 {item.RelativePath}:{item.LineNumber}";
@@ -1320,9 +1586,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 break;
 
             case PaletteSourceKind.Sessions:
-            case PaletteSourceKind.History:
                 CloseCommandPalette();
-                if (item.RegularChatIndex >= 0)
+                if (item.Session is { } session)
+                {
+                    OpenLiveSidebarSession(session);
+                }
+                else if (item.RegularChatIndex >= 0)
                 {
                     SelectRegularChat(item.RegularChatIndex);
                 }
@@ -1330,11 +1599,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 {
                     SelectSession(item.SessionIndex);
                 }
-                break;
-
-            case PaletteSourceKind.Symbols:
-                CloseCommandPalette();
-                _statusMessage = $"已跳转到符号：{item.Detail}";
                 break;
 
             case PaletteSourceKind.Commands:
@@ -1355,9 +1619,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 return;
             case "palette.sessions":
                 OpenPaletteWithSource(PaletteSourceKind.Sessions);
-                return;
-            case "palette.symbols":
-                OpenPaletteWithSource(PaletteSourceKind.Symbols);
                 return;
             case "palette.commands":
                 OpenPaletteWithSource(PaletteSourceKind.Commands);
@@ -1441,9 +1702,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     {
         PaletteSourceKind.Content => Loc.Instance["palette.placeholder.content"],
         PaletteSourceKind.Sessions => Loc.Instance["palette.placeholder.sessions"],
-        PaletteSourceKind.History => "搜索当前会话消息",
         PaletteSourceKind.Commands => Loc.Instance["palette.placeholder.commands"],
-        PaletteSourceKind.Symbols => Loc.Instance["palette.placeholder.symbols"],
         _ => Loc.Instance["palette.placeholder.files"],
     };
 
@@ -1453,9 +1712,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             ? "输入关键词以在工作区文本中搜索"
             : "未找到匹配的工作区内容",
         PaletteSourceKind.Sessions => "未找到匹配的会话",
-        PaletteSourceKind.History => "未找到匹配的会话消息",
         PaletteSourceKind.Commands => "未找到匹配的命令",
-        PaletteSourceKind.Symbols => "当前打开的文件没有可用符号",
         _ => "未找到匹配的文件",
     };
 
@@ -1468,17 +1725,37 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         RefreshPaletteResultsIfNeeded();
 
+        var windowWidth = MathF.Max(1f, ui.Width);
+        var windowHeight = MathF.Max(1f, ui.Height);
+        _paletteWindowWidth = windowWidth;
+        _paletteWindowHeight = windowHeight;
+        _paletteDialogWidth = ClampPaletteDialogWidth(_paletteDialogWidth);
+        _paletteDialogHeight = ClampPaletteDialogHeight(_paletteDialogHeight);
         var paletteDrag = ForgeOverlays.PrepareOverlayDrag(
             ui,
             "workbench_command_palette",
-            ui.Width,
-            ui.Height,
+            windowWidth,
+            windowHeight,
             out var paletteOffset);
+        var paletteDialogOffset = ClampPaletteDialogOffset(
+            paletteOffset,
+            _paletteDialogWidth,
+            _paletteDialogHeight,
+            windowWidth,
+            windowHeight);
+        if (MathF.Abs(paletteDialogOffset.X - paletteOffset.X) > 0.01f ||
+            MathF.Abs(paletteDialogOffset.Y - paletteOffset.Y) > 0.01f)
+        {
+            ForgeOverlays.SetOverlayDragOffset(paletteDrag, paletteDialogOffset);
+        }
+
+        _paletteDialogDrag = paletteDrag;
+        _paletteDialogOffset = paletteDialogOffset;
+        var showPreview = _paletteSource != PaletteSourceKind.Commands;
+        var previewWidth = showPreview ? PalettePreviewWidthFor(PaletteSplitWidth()) : 0f;
         using (ui.Dialog(id: "workbench_command_palette", label: Loc.Instance["keymap.action.window.openCommandPalette"])
-            .Width(PaletteDialogWidth)
-            .MaxWidth(PaletteDialogWidth)
-            .Height(584f)
-            .MaxHeight(600f)
+            .Width(_paletteDialogWidth)
+            .Height(_paletteDialogHeight)
             .Pad(1f)
             .Gap(0f)
             .Fill(p.CardBg)
@@ -1487,7 +1764,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             .Shadow(p.ShadowMd)
             .Scrim(ColorF.Transparent)
             .Clip()
-            .Translate(paletteOffset.X, paletteOffset.Y)
+            .Translate(paletteDialogOffset.X, paletteDialogOffset.Y)
             .OnDismiss(CloseCommandPaletteCommand)
             .DismissOnScrim())
         {
@@ -1513,7 +1790,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                         tooltip: "关闭 (Esc)");
                 }
 
-                // Source strip: 文件 / 内容 / 会话 / 历史 / 命令 / 符号
+                // Source strip: 文件 / 内容 / 会话 / 命令
                 using (ui.Row()
                     .FillWidth()
                     .Pad(new Edges(12f, 8f, 12f, 6f))
@@ -1593,11 +1870,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     }
                 }
 
-                // Main split: Left results list (*) | draggable preview pane
+                // Main split: Left results list (*) | draggable preview pane (except commands)
                 using (ui.Row().Grow().FillWidth().MinHeight(0f).Gap(0f))
                 {
                     // Left: results list
-                    using (ui.Column()
+                    using (ui.Column(id: "palette_results_list")
                         .Grow()
                         .MinWidth(0f)
                         .MinHeight(0f)
@@ -1667,89 +1944,109 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                         }
                     }
 
-                    ui.ForgeVerticalSplitterGap();
-
-                    // Right: preview pane
-                    using (ui.Column()
-                        .Width(_palettePreviewWidth)
-                        .FillHeight()
-                        .KeepSize()
-                        .MinHeight(0f)
-                        .Fill(p.SurfaceSubtle))
+                    if (showPreview)
                     {
-                        using (ui.Row()
-                            .FillWidth()
-                            .MinHeight(30f)
-                            .Pad(new Edges(12f, 6f, 8f, 6f))
-                            .Gap(6f)
-                            .BorderBottom(1f, p.Border)
-                            .ItemsCenter())
-                        {
-                            ui.Text(string.IsNullOrEmpty(_palettePreviewTitle) ? Loc.Instance["changes.diff.preview"] : _palettePreviewTitle)
-                                .FontSize(ForgeMetrics.FontSizeXs)
-                                .UiBold()
-                                .TextColor(p.TextSecondary)
-                                .Ellipsis()
-                                .Grow()
-                                .MinWidth(0f);
+                        ui.ForgeVerticalSplitterGap();
 
-                            if (_paletteSelectedIndex >= 0 && _paletteSelectedIndex < _paletteResults.Count)
-                            {
-                                var actionLabel = _paletteSource == PaletteSourceKind.Commands ? Loc.Instance["extensions.sideEffect.execute"] : Loc.Instance["files.open"];
-                                ui.ForgeButton(
-                                    actionLabel,
-                                    PaletteActivateSelectedCommand,
-                                    ForgeButtonTier.Primary,
-                                    ForgeButtonSize.Compact)
-                                    .KeepSize();
-                            }
-                        }
-
-                        using (ui.Column(id: "palette_preview_text")
-                            .Grow()
+                        // Right: preview pane
+                        using (ui.Column()
+                            .Width(previewWidth)
+                            .FillHeight()
+                            .KeepSize()
                             .MinHeight(0f)
-                            .Pad(12f)
-                            .ScrollX()
-                            .ScrollY()
-                            .Scrollbars(ForgeMetrics.ScrollBarSize, false)
-                            .Selectable(true)
-                            .OnContextMenuCommand(ForgeTextContextMenu.SelectableCommand("palette_preview_text")))
+                            .Fill(p.SurfaceSubtle))
                         {
-                            if (_palettePreviewImage is not null)
+                            using (ui.Row()
+                                .FillWidth()
+                                .MinHeight(30f)
+                                .Pad(new Edges(12f, 6f, 8f, 6f))
+                                .Gap(6f)
+                                .BorderBottom(1f, p.Border)
+                                .ItemsCenter())
                             {
-                                using (ui.Column().Grow().FillWidth().MinHeight(0f).Pad(8f).ItemsCenter().JustifyCenter())
+                                ui.Text(string.IsNullOrEmpty(_palettePreviewTitle) ? Loc.Instance["changes.diff.preview"] : _palettePreviewTitle)
+                                    .FontSize(ForgeMetrics.FontSizeXs)
+                                    .UiBold()
+                                    .TextColor(p.TextSecondary)
+                                    .Ellipsis()
+                                    .Grow()
+                                    .MinWidth(0f);
+
+                                if (_paletteSelectedIndex >= 0 && _paletteSelectedIndex < _paletteResults.Count)
                                 {
-                                    ui.Image(_palettePreviewImage)
-                                        .Label(_palettePreviewTitle)
-                                        .Fit(ImageFit.Contain)
-                                        .Grow()
-                                        .MinWidth(0f)
-                                        .MinHeight(0f);
+                                    ui.ForgeButton(
+                                        Loc.Instance["files.open"],
+                                        PaletteActivateSelectedCommand,
+                                        ForgeButtonTier.Primary,
+                                        ForgeButtonSize.Compact)
+                                        .KeepSize();
                                 }
                             }
-                            else if (!string.IsNullOrEmpty(_palettePreviewText))
+
+                            using (ui.Column(id: "palette_preview_text")
+                                .Grow()
+                                .MinHeight(0f)
+                                .Pad(12f)
+                                .ScrollBoth()
+                                .Scrollbars(ForgeMetrics.ScrollBarSize, true)
+                                .ItemsStart()
+                                .Selectable(true)
+                                .OnContextMenuCommand(ForgeTextContextMenu.SelectableCommand("palette_preview_text")))
                             {
-                                ui.Text(_palettePreviewText)
-                                    .Font(ForgeFonts.Code)
-                                    .FontSize(ForgeMetrics.FontSizeXs)
-                                    .TextColor(p.TextPrimary);
-                            }
-                            else
-                            {
-                                ui.Text("选择左侧结果项可在此查看预览。")
-                                    .FontSize(ForgeMetrics.FontSizeXs)
-                                    .TextColor(p.TextMuted);
+                                if (_palettePreviewImage is not null)
+                                {
+                                    using (ui.Column().Grow().FillWidth().MinHeight(0f).Pad(8f).ItemsCenter().JustifyCenter())
+                                    {
+                                        ui.Image(_palettePreviewImage)
+                                            .Label(_palettePreviewTitle)
+                                            .Fit(ImageFit.Contain)
+                                            .Grow()
+                                            .MinWidth(0f)
+                                            .MinHeight(0f);
+                                    }
+                                }
+                                else if (!string.IsNullOrEmpty(_palettePreviewText))
+                                {
+                                    if (_palettePreviewLanguage != ForgeCodeLanguage.PlainText)
+                                    {
+                                        var contentWidth = PalettePreviewContentWidth(_palettePreviewText, ForgeMetrics.FontSizeXs);
+                                        ui.Paragraph(
+                                                ForgeSyntaxHighlighter.CreateStyledText(_palettePreviewText, _palettePreviewLanguage),
+                                                ForgeSyntaxHighlighter.GetParagraphLooks(p))
+                                            .Font(ForgeFonts.Code)
+                                            .FontSize(ForgeMetrics.FontSizeXs)
+                                            .Wrap(false)
+                                            .Width(contentWidth);
+                                    }
+                                    else
+                                    {
+                                        var contentWidth = PalettePreviewContentWidth(_palettePreviewText, ForgeMetrics.FontSizeXs);
+                                        ui.Text(_palettePreviewText)
+                                            .Font(ForgeFonts.Code)
+                                            .FontSize(ForgeMetrics.FontSizeXs)
+                                            .TextColor(p.TextPrimary)
+                                            .Wrap(false)
+                                            .Width(contentWidth);
+                                    }
+                                }
+                                else
+                                {
+                                    ui.Text("选择左侧结果项可在此查看预览。")
+                                        .FontSize(ForgeMetrics.FontSizeXs)
+                                        .TextColor(p.TextMuted)
+                                        .KeepSize();
+                                }
                             }
                         }
-                    }
 
-                    ui.ForgeVerticalSplitterOverlay(
-                        _splitterPalettePreviewDrag,
-                        DragPalettePreviewSplitterCommand,
-                        "workbench_splitter_command_palette_preview",
-                        Align.End,
-                        _palettePreviewWidth,
-                        Loc.Instance["workbench.preview"]);
+                        ui.ForgeVerticalSplitterOverlay(
+                            _splitterPalettePreviewDrag,
+                            DragPalettePreviewSplitterCommand,
+                            "workbench_splitter_command_palette_preview",
+                            Align.End,
+                            previewWidth,
+                            Loc.Instance["workbench.preview"]);
+                    }
                 }
 
                 // Footer: keyboard hints + status text
@@ -1772,8 +2069,63 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     ui.Text(_paletteStatusText).FontSize(ForgeMetrics.FontSize2xs).TextColor(p.TextMuted);
                 }
 
+                RenderPaletteResizeHandles(ui);
+
                 ForgeTextContextMenu.Render(ui, this, insideModal: true);
             }
+        }
+    }
+
+    private void RenderPaletteResizeHandles(Ui<Command> ui)
+    {
+        var widthLabel = Loc.Instance["layout.resizeWidth"];
+        var heightLabel = Loc.Instance["layout.resizeHeight"];
+        using (ui.Row(id: "palette_resize_left", role: Role.Separator, label: widthLabel)
+            .Pin(Align.Start, Align.Start)
+            .Width(PaletteResizeHitSize)
+            .FillHeight()
+            .KeepSize()
+            .Fill(ColorF.Transparent)
+            .HoverFill(ColorF.Transparent)
+            .Cursor(PointerCursor.ResizeHorizontal)
+            .OnDrag(_paletteResizeLeftDrag, DragPaletteLeftEdgeCommand))
+        {
+        }
+
+        using (ui.Row(id: "palette_resize_right", role: Role.Separator, label: widthLabel)
+            .Pin(Align.End, Align.Start)
+            .Width(PaletteResizeHitSize)
+            .FillHeight()
+            .KeepSize()
+            .Fill(ColorF.Transparent)
+            .HoverFill(ColorF.Transparent)
+            .Cursor(PointerCursor.ResizeHorizontal)
+            .OnDrag(_paletteResizeRightDrag, DragPaletteRightEdgeCommand))
+        {
+        }
+
+        using (ui.Column(id: "palette_resize_top", role: Role.Separator, label: heightLabel)
+            .Pin(Align.Start, Align.Start)
+            .FillWidth()
+            .Height(PaletteResizeHitSize)
+            .KeepSize()
+            .Fill(ColorF.Transparent)
+            .HoverFill(ColorF.Transparent)
+            .Cursor(PointerCursor.ResizeVertical)
+            .OnDrag(_paletteResizeTopDrag, DragPaletteTopEdgeCommand))
+        {
+        }
+
+        using (ui.Column(id: "palette_resize_bottom", role: Role.Separator, label: heightLabel)
+            .Pin(Align.Start, Align.End)
+            .FillWidth()
+            .Height(PaletteResizeHitSize)
+            .KeepSize()
+            .Fill(ColorF.Transparent)
+            .HoverFill(ColorF.Transparent)
+            .Cursor(PointerCursor.ResizeVertical)
+            .OnDrag(_paletteResizeBottomDrag, DragPaletteBottomEdgeCommand))
+        {
         }
     }
 

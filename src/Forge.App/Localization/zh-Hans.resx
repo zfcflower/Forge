@@ -4602,14 +4602,8 @@
   <data name="palette.source.sessions" feature="palette" xml:space="preserve">
     <value>会话</value>
   </data>
-  <data name="palette.source.history" feature="palette" xml:space="preserve">
-    <value>历史</value>
-  </data>
   <data name="palette.source.commands" feature="palette" xml:space="preserve">
     <value>命令</value>
-  </data>
-  <data name="palette.source.symbols" feature="palette" xml:space="preserve">
-    <value>符号</value>
   </data>
   <data name="palette.placeholder.files" feature="palette" xml:space="preserve">
     <value>按文件名或路径搜索（支持模糊匹配）</value>
@@ -4618,16 +4612,10 @@
     <value>在工作区文本中搜索</value>
   </data>
   <data name="palette.placeholder.sessions" feature="palette" xml:space="preserve">
-    <value>按标题、项目或分支搜索会话</value>
-  </data>
-  <data name="palette.placeholder.history" feature="palette" xml:space="preserve">
-    <value>搜索所有会话消息</value>
+    <value>按标题、项目、分支或消息内容搜索会话</value>
   </data>
   <data name="palette.placeholder.commands" feature="palette" xml:space="preserve">
     <value>输入命令名</value>
-  </data>
-  <data name="palette.placeholder.symbols" feature="palette" xml:space="preserve">
-    <value>跳转到当前文件中的符号</value>
   </data>
   <data name="palette.empty.files" feature="palette" xml:space="preserve">
     <value>没有匹配的文件</value>
@@ -4641,26 +4629,11 @@
   <data name="palette.empty.sessions" feature="palette" xml:space="preserve">
     <value>没有匹配的会话</value>
   </data>
-  <data name="palette.empty.history" feature="palette" xml:space="preserve">
-    <value>没有匹配的消息</value>
-  </data>
-  <data name="palette.empty.historyQuery" feature="palette" xml:space="preserve">
-    <value>输入要搜索的文本</value>
-  </data>
   <data name="palette.empty.commands" feature="palette" xml:space="preserve">
     <value>没有匹配的命令</value>
   </data>
-  <data name="palette.empty.symbols" feature="palette" xml:space="preserve">
-    <value>没有匹配的符号</value>
-  </data>
   <data name="palette.notice.noWorkspace" feature="palette" xml:space="preserve">
     <value>没有打开的会话，无法搜索文件。</value>
-  </data>
-  <data name="palette.notice.noDocument" feature="palette" xml:space="preserve">
-    <value>没有打开的编辑器文件，无法列出符号。</value>
-  </data>
-  <data name="palette.notice.symbolsUnavailable" feature="palette" xml:space="preserve">
-    <value>当前文件没有可用的语言服务器。</value>
   </data>
   <data name="palette.notice.searchFailed" feature="palette" xml:space="preserve">
     <value>搜索失败：{0}</value>
@@ -4671,9 +4644,6 @@
   <data name="palette.notice.sessionsFailed" feature="palette" xml:space="preserve">
     <value>读取会话失败：{0}</value>
   </data>
-  <data name="palette.notice.historyFailed" feature="palette" xml:space="preserve">
-    <value>搜索会话失败：{0}</value>
-  </data>
   <data name="palette.status.searching" feature="palette" xml:space="preserve">
     <value>搜索中…</value>
   </data>
@@ -4682,9 +4652,6 @@
   </data>
   <data name="palette.status.truncated" feature="palette" xml:space="preserve">
     <value>只显示前 {0} 项</value>
-  </data>
-  <data name="palette.status.symbolDocument" feature="palette" xml:space="preserve">
-    <value>{0} 中的符号</value>
   </data>
   <data name="palette.preview.file" feature="palette" xml:space="preserve">
     <value>文件</value>
@@ -4698,9 +4665,6 @@
   <data name="palette.preview.command" feature="palette" xml:space="preserve">
     <value>命令</value>
   </data>
-  <data name="palette.preview.symbol" feature="palette" xml:space="preserve">
-    <value>符号</value>
-  </data>
   <data name="palette.preview.notice" feature="palette" xml:space="preserve">
     <value>提示</value>
   </data>
@@ -4709,6 +4673,9 @@
   </data>
   <data name="palette.preview.aroundLine" feature="palette" xml:space="preserve">
     <value>第 {0} 行附近</value>
+  </data>
+  <data name="palette.preview.binary" feature="palette" xml:space="preserve">
+    <value>不支持二进制文件</value>
   </data>
   <data name="palette.hint.navigate" feature="palette" xml:space="preserve">
     <value>↑↓ 选择</value>
@@ -4720,25 +4687,10 @@
     <value>Esc 关闭</value>
   </data>
   <data name="palette.hint.sources" feature="palette" xml:space="preserve">
-    <value>&gt; 命令 · # 内容 · : 会话 · @ 符号</value>
+    <value>&gt; 命令 · # 内容 · : 会话</value>
   </data>
   <data name="palette.automation.name" feature="palette" xml:space="preserve">
     <value>命令面板</value>
-  </data>
-  <data name="palette.symbol.type" feature="palette" xml:space="preserve">
-    <value>类型</value>
-  </data>
-  <data name="palette.symbol.function" feature="palette" xml:space="preserve">
-    <value>函数</value>
-  </data>
-  <data name="palette.symbol.member" feature="palette" xml:space="preserve">
-    <value>成员</value>
-  </data>
-  <data name="palette.symbol.variable" feature="palette" xml:space="preserve">
-    <value>变量</value>
-  </data>
-  <data name="palette.symbol.unknown" feature="palette" xml:space="preserve">
-    <value>符号</value>
   </data>
   <data name="palette.badge.archived" feature="palette" xml:space="preserve">
     <value>已归档</value>
@@ -4766,9 +4718,6 @@
   </data>
   <data name="palette.command.sessions" feature="palette" xml:space="preserve">
     <value>搜索会话…</value>
-  </data>
-  <data name="palette.command.symbols" feature="palette" xml:space="preserve">
-    <value>跳转到符号…</value>
   </data>
   <data name="palette.command.commands" feature="palette" xml:space="preserve">
     <value>显示所有命令</value>

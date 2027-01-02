@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text;
 using CushtyUI;
 using CushtyUI.Platform;
@@ -190,12 +189,13 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             var e = _composerSuggestionEntries[i];
             _composerSuggestionModels.Add(new ForgeComposerSuggestion(
-                e.Value,
+                ComposerSuggestionId(e),
                 e.Title,
                 e.Detail,
                 e.Badge,
                 e.IsAvailable,
-                e.UnavailableReason));
+                e.UnavailableReason,
+                ComposerSuggestionGroupLabel(e.Kind)));
         }
 
         if (_composerSuggestionEntries.Count == 0)
@@ -329,34 +329,20 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 }
             }
 
-            var mentionName = entry.Kind switch
-            {
-                ComposerSuggestionKind.File => entry.FilePath ?? entry.Value,
-                ComposerSuggestionKind.Skill => entry.SkillName ?? entry.Title,
-                ComposerSuggestionKind.Agent => entry.AgentName ?? entry.Value,
-                _ => entry.Title,
-            };
+            var isFile = entry.Kind == ComposerSuggestionKind.File;
+            var mentionName = isFile ? entry.FilePath ?? entry.Value : entry.Title;
             _composerPickedMentions.Add(new ForgePickedMention(
                 kind,
                 start,
                 end,
                 tokenText,
-                entry.Kind switch
-                {
-                    ComposerSuggestionKind.Session => entry.SessionId ?? entry.Value,
-                    ComposerSuggestionKind.Skill => entry.SkillId ?? entry.Value,
-                    ComposerSuggestionKind.Agent => entry.AgentName ?? entry.Value,
-                    _ => entry.FilePath ?? entry.Value,
-                },
+                entry.Kind == ComposerSuggestionKind.Session
+                    ? entry.SessionId ?? entry.Value
+                    : entry.FilePath ?? entry.Value,
                 mentionName,
-                entry.Kind == ComposerSuggestionKind.File ? entry.LineStart : 0,
-                entry.Kind == ComposerSuggestionKind.File ? entry.LineEnd : 0,
-                entry.Kind switch
-                {
-                    ComposerSuggestionKind.Skill => entry.SkillPath,
-                    ComposerSuggestionKind.File => entry.FilePath,
-                    _ => null,
-                }));
+                isFile ? entry.LineStart : 0,
+                isFile ? entry.LineEnd : 0,
+                isFile ? entry.FilePath : null));
             _composerPickedMentions.Sort(static (left, right) => left.Start.CompareTo(right.Start));
         }
 
@@ -563,41 +549,48 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 Title = "/" + skill.Name,
                 Detail = skill.Description,
                 Badge = Loc.Instance["settings.skills.title"],
-                SkillId = skill.Id,
-                SkillName = skill.Name,
-                SkillPath = skill.FilePath,
             });
         }
 
-        var ranked = new List<(ComposerSuggestionEntry Entry, int Rank)>(entries.Count);
-        for (var i = 0; i < entries.Count; i++)
+        entries.RemoveAll(entry => SlashRank(entry.Value, query) < 0);
+        entries.Sort(static (a, b) =>
         {
-            var rank = SlashRank(entries[i].Value, query);
-            if (rank >= 0)
-            {
-                ranked.Add((entries[i], rank));
-            }
-        }
-
-        ranked.Sort(static (a, b) =>
-        {
-            var cmp = a.Rank.CompareTo(b.Rank);
+            var cmp = SlashGroupOrder(a.Kind).CompareTo(SlashGroupOrder(b.Kind));
             if (cmp != 0)
             {
                 return cmp;
             }
 
-            var aSkill = a.Entry.Kind == ComposerSuggestionKind.SlashSkill;
-            var bSkill = b.Entry.Kind == ComposerSuggestionKind.SlashSkill;
-            cmp = aSkill.CompareTo(bSkill);
-            return cmp != 0 ? cmp : string.Compare(a.Entry.Value, b.Entry.Value, StringComparison.OrdinalIgnoreCase);
+            cmp = string.Compare(a.Value, b.Value, StringComparison.OrdinalIgnoreCase);
+            return cmp != 0 ? cmp : string.CompareOrdinal(a.Value, b.Value);
         });
-
-        for (var i = 0; i < ranked.Count; i++)
-        {
-            _composerSuggestionEntries.Add(ranked[i].Entry);
-        }
+        _composerSuggestionEntries.AddRange(entries);
     }
+
+    private static string ComposerSuggestionId(ComposerSuggestionEntry entry) => entry.Kind switch
+    {
+        ComposerSuggestionKind.Session => "composer_suggestion_session:" + (entry.SessionId ?? entry.Value),
+        ComposerSuggestionKind.File => "composer_suggestion_file:" + (entry.FilePath ?? entry.Value),
+        _ => "composer_suggestion_slash:" + entry.Value,
+    };
+
+    private static int SlashGroupOrder(ComposerSuggestionKind kind) => kind switch
+    {
+        ComposerSuggestionKind.SlashCommand => 0,
+        ComposerSuggestionKind.SlashAgent => 1,
+        ComposerSuggestionKind.SlashSkill => 2,
+        _ => 3,
+    };
+
+    private static string ComposerSuggestionGroupLabel(ComposerSuggestionKind kind) => kind switch
+    {
+        ComposerSuggestionKind.SlashCommand => Loc.Instance["prompts.group.commands"],
+        ComposerSuggestionKind.SlashAgent => Loc.Instance["prompts.group.agents"],
+        ComposerSuggestionKind.SlashSkill => Loc.Instance["settings.skills.title"],
+        ComposerSuggestionKind.Session => Loc.Instance["palette.source.sessions"],
+        ComposerSuggestionKind.File => Loc.Instance["palette.source.files"],
+        _ => string.Empty,
+    };
 
     private static int SlashRank(string name, string query)
     {
@@ -616,8 +609,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private void PopulateComposerMentionSuggestions(string query)
     {
-        // Sessions group first (old composer ordering): only other Active sessions of the same workspace.
-        List<(string Id, string Name, int Rank)>? sessionTargets = null;
+        // Sessions group: only other Active sessions of the same workspace.
+        List<(string Id, string Name)>? sessionTargets = null;
         var sessionIds = new HashSet<string>(StringComparer.Ordinal);
         var activeWorkspace = _activeLiveSession?.WorkspacePath ?? GetComposerActiveWorkspaceDirectory();
         for (var i = 0; i < _liveSessions.Count; i++)
@@ -632,10 +625,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             }
 
             var name = session.Title;
-            var rank = MentionNameRank(name, query);
-            if (rank >= 0)
+            if (MentionNameRank(name, query) >= 0)
             {
-                (sessionTargets ??= []).Add((session.Id, name, rank));
+                (sessionTargets ??= []).Add((session.Id, name));
             }
         }
 
@@ -651,10 +643,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             }
 
             var name = session.Title;
-            var rank = MentionNameRank(name, query);
-            if (rank >= 0)
+            if (MentionNameRank(name, query) >= 0)
             {
-                (sessionTargets ??= []).Add((session.Id, name, rank));
+                (sessionTargets ??= []).Add((session.Id, name));
             }
         }
 
@@ -662,8 +653,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             sessionTargets.Sort(static (a, b) =>
             {
-                var cmp = a.Rank.CompareTo(b.Rank);
-                return cmp != 0 ? cmp : string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+                var cmp = string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+                if (cmp != 0)
+                {
+                    return cmp;
+                }
+
+                cmp = string.CompareOrdinal(a.Name, b.Name);
+                return cmp != 0 ? cmp : string.CompareOrdinal(a.Id, b.Id);
             });
             for (var i = 0; i < sessionTargets.Count; i++)
             {
@@ -686,11 +683,30 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         if (_composerWorkspaceFiles.Length > 0 || _composerWorkspaceDirectories.Length > 0)
         {
             var matches = FilterComposerMentionPaths(fileQuery);
+            matches.Sort(static (a, b) =>
+            {
+                var aName = MentionPathName(a.Path);
+                var bName = MentionPathName(b.Path);
+                var cmp = string.Compare(aName, bName, StringComparison.OrdinalIgnoreCase);
+                if (cmp != 0)
+                {
+                    return cmp;
+                }
+
+                cmp = string.CompareOrdinal(aName, bName);
+                if (cmp != 0)
+                {
+                    return cmp;
+                }
+
+                cmp = string.Compare(a.Path, b.Path, StringComparison.OrdinalIgnoreCase);
+                return cmp != 0 ? cmp : string.CompareOrdinal(a.Path, b.Path);
+            });
             for (var i = 0; i < matches.Count; i++)
             {
                 var (path, isDirectory) = matches[i];
+                var name = MentionPathName(path);
                 var slash = path.LastIndexOf('/');
-                var name = slash < 0 ? path : path[(slash + 1)..];
                 var directory = slash < 0 ? string.Empty : path[..slash];
                 _composerSuggestionEntries.Add(new ComposerSuggestionEntry
                 {
@@ -706,82 +722,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 });
             }
         }
+    }
 
-        List<(ForgeDiscoveredSkill Skill, int Rank)>? rankedSkills = null;
-        for (var i = 0; i < _discoveredSkills.Count; i++)
-        {
-            var skill = _discoveredSkills[i];
-            var skillRank = SkillRank(skill.Id, skill.Name, query);
-            if (skillRank >= 0)
-            {
-                (rankedSkills ??= []).Add((skill, skillRank));
-            }
-        }
-
-        if (rankedSkills is { Count: > 0 })
-        {
-            rankedSkills.Sort(static (a, b) =>
-            {
-                var cmp = a.Rank.CompareTo(b.Rank);
-                return cmp != 0 ? cmp : string.Compare(a.Skill.Name, b.Skill.Name, StringComparison.OrdinalIgnoreCase);
-            });
-            for (var i = 0; i < rankedSkills.Count; i++)
-            {
-                var skill = rankedSkills[i].Skill;
-                _composerSuggestionEntries.Add(new ComposerSuggestionEntry
-                {
-                    Kind = ComposerSuggestionKind.Skill,
-                    Value = skill.Id,
-                    Title = skill.Name,
-                    Detail = skill.Description,
-                    Badge = Loc.Instance["settings.skills.title"],
-                    MentionKind = ForgePickedMentionKind.Skill,
-                    SkillId = skill.Id,
-                    SkillName = skill.Name,
-                    SkillPath = skill.FilePath,
-                });
-            }
-        }
-
-        var templates = ResolveComposerTemplates();
-        List<(AgentDefinition Agent, int Rank)>? rankedAgents = null;
-        for (var i = 0; i < templates.Agents.Count; i++)
-        {
-            var agent = templates.Agents[i];
-            if (string.Equals(agent.Name, "main", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            var agentRank = MentionNameRank(agent.Name, query);
-            if (agentRank >= 0)
-            {
-                (rankedAgents ??= []).Add((agent, agentRank));
-            }
-        }
-
-        if (rankedAgents is { Count: > 0 })
-        {
-            rankedAgents.Sort(static (a, b) =>
-            {
-                var cmp = a.Rank.CompareTo(b.Rank);
-                return cmp != 0 ? cmp : string.Compare(a.Agent.Name, b.Agent.Name, StringComparison.OrdinalIgnoreCase);
-            });
-            for (var i = 0; i < rankedAgents.Count; i++)
-            {
-                var agent = rankedAgents[i].Agent;
-                _composerSuggestionEntries.Add(new ComposerSuggestionEntry
-                {
-                    Kind = ComposerSuggestionKind.Agent,
-                    Value = agent.Name,
-                    Title = agent.Name,
-                    Detail = agent.Description,
-                    Badge = Loc.Instance["prompts.group.agents"],
-                    MentionKind = ForgePickedMentionKind.Agent,
-                    AgentName = agent.Name,
-                });
-            }
-        }
+    private static string MentionPathName(string path)
+    {
+        var slash = path.LastIndexOf('/');
+        return slash < 0 ? path : path[(slash + 1)..];
     }
 
     private static int MentionNameRank(string name, string query)
@@ -797,31 +743,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         return name.Contains(query, StringComparison.OrdinalIgnoreCase) ? 1 : -1;
-    }
-
-    private static int SkillRank(string id, string name, string query)
-    {
-        if (query.Length == 0)
-        {
-            return 0;
-        }
-
-        if (id.StartsWith(query, StringComparison.OrdinalIgnoreCase))
-        {
-            return 0;
-        }
-
-        if (id.Contains(query, StringComparison.OrdinalIgnoreCase))
-        {
-            return 1;
-        }
-
-        if (name.StartsWith(query, StringComparison.OrdinalIgnoreCase))
-        {
-            return 2;
-        }
-
-        return name.Contains(query, StringComparison.OrdinalIgnoreCase) ? 3 : -1;
     }
 
     private void EnsureComposerFileIndexForQuery()
