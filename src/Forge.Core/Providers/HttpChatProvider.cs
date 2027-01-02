@@ -84,6 +84,9 @@ public abstract class HttpChatProvider : IChatProvider, IMediaMaterializingChatP
     /// <summary>The wire switches this provider was created with, including where usage records go.</summary>
     protected ProviderOptions Options => _options;
 
+    /// <summary>Per-endpoint HTTP/2 → HTTP/1.1 automatic fallback tracker; replaceable in tests.</summary>
+    internal HttpProtocolFallback ProtocolFallback { get; init; } = HttpProtocolFallback.Shared;
+
     public string Id => _config.Id;
 
     /// <summary>
@@ -113,77 +116,61 @@ public abstract class HttpChatProvider : IChatProvider, IMediaMaterializingChatP
     /// its own non-iterator frame so the serialized request buffers and the request message are released before the
     /// caller starts streaming the SSE response instead of staying pinned in the async iterator state machine.
     /// </summary>
-    private async Task<(HttpResponseMessage Response, int Degrades)> SendWithDegradeAsync(ChatRequest request, CancellationToken ct)
+    private async Task<(HttpResponseMessage Response, int Degrades, Uri RequestUri, HttpProtocolFallback.ProtocolAttempt Protocol)> SendWithDegradeAsync(ChatRequest request, CancellationToken ct)
     {
         // Validate the bounded external media references here, after the request has been shaped. The body writer streams
         // the stored bytes straight into the wire format, so no per-request copy of the base64 payload is retained.
         request = ProviderRequestShaper.PrepareProviderMediaRequest(request, ct);
+        var targetUri = BuildUri(request);
         var body = BuildBody(request);
         var degrades = 0;
-        try
+        for (var attemptNumber = 1; ; attemptNumber++)
         {
-            for (var attemptNumber = 1; ; attemptNumber++)
+            // Non-pooled ChunkedBuffer is never disposed here: under HTTP/2 the transport may still be streaming
+            // the request body after ResponseHeadersRead returns, and Dispose clears its chunk list.
+            var (encodedBody, gzip) = await EncodeBodyAsync(body, ct).ConfigureAwait(false);
+            var protocol = ProtocolFallback.Acquire(targetUri, allowProbe: true);
+            try
             {
-                ChunkedBuffer encodedBody;
-                bool gzip;
+                using var message = CreateRequest(encodedBody, request, uri: targetUri, gzip: gzip, version: protocol.Version);
+#if DEBUG
+                // Debug builds always keep this attempt's bytes. Nothing of this survives into Release: the
+                // type and every call below are compiled out, so a shipped binary has no capture call to skip.
+                using var wire = WireDump.Start(message, body, Config.Id, degrades + 1, degrades > 0);
+#endif
                 try
                 {
-                    (encodedBody, gzip) = await EncodeBodyAsync(body, ct).ConfigureAwait(false);
+                    var response = await SendAsync(message, ct).ConfigureAwait(false);
+#if DEBUG
+                    wire?.Response(response);
+#endif
+                    return (response, degrades, targetUri, protocol);
                 }
-                catch
+                catch (ProviderException failure) when (degrades < MaxDegrades && CanDegrade(failure))
                 {
-                    body.Dispose();
+                    // The server refused part of the shape rather than the request: drop it and send once more, then remember for the
+                    // rest of the process that this provider does not accept it.
+                    ProtocolFallback.ReleaseProbe(targetUri, protocol);
+#if DEBUG
+                    wire?.Failed(failure);
+#endif
+                    degrades++;
+                    Degrade();
+                    body = BuildBody(request);
+                }
+#if DEBUG
+                catch (Exception exception)
+                {
+                    wire?.Failed(exception);
                     throw;
                 }
-
-                try
-                {
-                    using var message = CreateRequest(encodedBody, request, gzip: gzip);
-#if DEBUG
-                    // Debug builds always keep this attempt's bytes. Nothing of this survives into Release: the
-                    // type and every call below are compiled out, so a shipped binary has no capture call to skip.
-                    using var wire = WireDump.Start(message, body, Config.Id, degrades + 1, degrades > 0);
 #endif
-                    try
-                    {
-                        var response = await SendAsync(message, ct).ConfigureAwait(false);
-#if DEBUG
-                        wire?.Response(response);
-#endif
-                        return (response, degrades);
-                    }
-                    catch (ProviderException failure) when (degrades < MaxDegrades && CanDegrade(failure))
-                    {
-                        // The server refused part of the shape rather than the request: drop it and send once more, then remember for the
-                        // rest of the process that this provider does not accept it.
-#if DEBUG
-                        wire?.Failed(failure);
-#endif
-                        degrades++;
-                        Degrade();
-                        body.Dispose();
-                        body = BuildBody(request);
-                    }
-#if DEBUG
-                    catch (Exception exception)
-                    {
-                        wire?.Failed(exception);
-                        throw;
-                    }
-#endif
-                }
-                finally
-                {
-                    if (!ReferenceEquals(encodedBody, body))
-                    {
-                        encodedBody.Dispose();
-                    }
-                }
             }
-        }
-        finally
-        {
-            body.Dispose();
+            catch
+            {
+                ProtocolFallback.ReleaseProbe(targetUri, protocol);
+                throw;
+            }
         }
     }
 
@@ -232,21 +219,59 @@ public abstract class HttpChatProvider : IChatProvider, IMediaMaterializingChatP
         ArgumentNullException.ThrowIfNull(request);
         ct.ThrowIfCancellationRequested();
 
-        var (response, degrades) = await SendWithDegradeAsync(request, ct).ConfigureAwait(false);
+        var (response, degrades, requestUri, protocol) = await SendWithDegradeAsync(request, ct).ConfigureAwait(false);
 
         using var lease = response;
+        var responseVersion = response.Version;
         var rateLimit = ReadRateLimit(response);
         var notice = degrades > 0 ? DegradationNotice : null;
-        var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        var idle = new IdleTimeoutStream(stream, _idleTimeout, Time);
-        await using (idle.ConfigureAwait(false))
+        var protocolSettled = false;
+        try
         {
-            var reader = new SseReader(idle);
-            await foreach (var evt in ParseAsync(reader, ct).WithCancellation(ct).ConfigureAwait(false))
+            var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            var idle = new IdleTimeoutStream(stream, _idleTimeout, Time, responseVersion);
+            await using (idle.ConfigureAwait(false))
             {
-                yield return evt is MessageCompleted completed && (rateLimit is not null || notice is not null)
-                    ? completed with { RateLimit = rateLimit ?? completed.RateLimit, Notice = notice }
-                    : evt;
+                var reader = new SseReader(idle);
+                await using var enumerator = ParseAsync(reader, ct).GetAsyncEnumerator(ct);
+                while (true)
+                {
+                    bool moved;
+                    try
+                    {
+                        moved = await enumerator.MoveNextAsync().ConfigureAwait(false);
+                    }
+                    catch (ProviderException ex)
+                    {
+                        if (ProviderErrors.TransportError(ex.InnerException) is { } err and (HttpRequestError.ResponseEnded or HttpRequestError.HttpProtocolError))
+                        {
+                            ProtocolFallback.ReportStreamTransportFailure(requestUri, responseVersion, protocol, err);
+                            protocolSettled = true;
+                        }
+
+                        throw;
+                    }
+
+                    if (!moved)
+                    {
+                        break;
+                    }
+
+                    var evt = enumerator.Current;
+                    yield return evt is MessageCompleted completed && (rateLimit is not null || notice is not null)
+                        ? completed with { RateLimit = rateLimit ?? completed.RateLimit, Notice = notice }
+                        : evt;
+                }
+            }
+
+            ProtocolFallback.ReportStreamCompleted(requestUri, responseVersion, protocol);
+            protocolSettled = true;
+        }
+        finally
+        {
+            if (!protocolSettled)
+            {
+                ProtocolFallback.ReleaseProbe(requestUri, protocol);
             }
         }
     }
@@ -324,34 +349,33 @@ public abstract class HttpChatProvider : IChatProvider, IMediaMaterializingChatP
             return string.Empty;
         }
 
+        var isHttp2 = stats.ResponseVersion?.Major >= 2;
         var elapsed = stats.Elapsed.TotalSeconds;
         if (stats.BytesRead == 0)
         {
-            return string.Create(CultureInfo.InvariantCulture, $"after {elapsed:0.0}s, 0 bytes");
+            return isHttp2
+                ? string.Create(CultureInfo.InvariantCulture, $"after {elapsed:0.0}s, 0 bytes, HTTP/2")
+                : string.Create(CultureInfo.InvariantCulture, $"after {elapsed:0.0}s, 0 bytes");
         }
 
         var sinceLast = stats.SinceLastRead.TotalSeconds;
-        return string.Create(
-            CultureInfo.InvariantCulture,
-            $"after {elapsed:0.0}s, {sinceLast:0.0}s since last chunk, {stats.BytesRead} bytes");
+        return isHttp2
+            ? string.Create(
+                CultureInfo.InvariantCulture,
+                $"after {elapsed:0.0}s, {sinceLast:0.0}s since last chunk, {stats.BytesRead} bytes, HTTP/2")
+            : string.Create(
+                CultureInfo.InvariantCulture,
+                $"after {elapsed:0.0}s, {sinceLast:0.0}s since last chunk, {stats.BytesRead} bytes");
     }
-
-    /// <summary>The framework's own classification of a transport failure, or null when it carries none.</summary>
-    private static HttpRequestError? TransportError(Exception? ex) => ex switch
-    {
-        HttpIOException io => io.HttpRequestError,
-        HttpRequestException request => request.HttpRequestError,
-        _ => null,
-    };
 
     /// <summary>
     /// A transport failure in words that say what happened, because the framework's own message is a resource key in a
     /// release build (<c>UseSystemResourceKeys</c> strips the texts) and names a resource rather than the cause even
-    /// when it is readable. The framework's code stays on the line so the failure can still be looked up.
+    /// when it is readable. The framework's code (and any underlying socket or HTTP/2 protocol error code) stays on the line.
     /// </summary>
-    private static string DescribeTransportFailure(Exception ex)
+    private protected static string DescribeTransportFailure(Exception ex)
     {
-        var error = TransportError(ex) ?? HttpRequestError.Unknown;
+        var error = ProviderErrors.TransportError(ex) ?? HttpRequestError.Unknown;
         var words = error switch
         {
             HttpRequestError.ResponseEnded => "the endpoint closed the connection before the response was complete",
@@ -367,7 +391,25 @@ public abstract class HttpChatProvider : IChatProvider, IMediaMaterializingChatP
             HttpRequestError.ExtendedConnectNotSupported => "the endpoint does not support extended CONNECT",
             _ => null,
         };
-        return words is null ? ex.Message : $"{words} ({error})";
+        if (words is null)
+        {
+            return ex.Message;
+        }
+
+        for (var current = ex.InnerException; current is not null; current = current.InnerException)
+        {
+            if (current is System.Net.Sockets.SocketException socket)
+            {
+                return $"{words} ({error}, {socket.SocketErrorCode})";
+            }
+
+            if (current is HttpProtocolException protocol)
+            {
+                return $"{words} ({error}, HTTP/2 0x{protocol.ErrorCode:x})";
+            }
+        }
+
+        return $"{words} ({error})";
     }
 
     private static TimeSpan ValidateIdleTimeout(TimeSpan value)
@@ -395,12 +437,14 @@ public abstract class HttpChatProvider : IChatProvider, IMediaMaterializingChatP
         new($"{Id}: malformed stream payload: {payload}", retryable: false, inner: inner);
 
     private protected HttpRequestMessage CreateRequest(
-        ChunkedBuffer body, ChatRequest request, Uri? uri = null, bool gzip = false)
+        ChunkedBuffer body, ChatRequest request, Uri? uri = null, bool gzip = false, Version? version = null)
     {
-        var message = new HttpRequestMessage(HttpMethod.Post, uri ?? BuildUri(request))
+        var targetUri = uri ?? BuildUri(request);
+        var chosenVersion = version ?? ProtocolFallback.Acquire(targetUri, allowProbe: false).Version;
+        var message = new HttpRequestMessage(HttpMethod.Post, targetUri)
         {
             Content = body.ToContent(),
-            Version = HttpVersion.Version20,
+            Version = chosenVersion,
             VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
         };
         message.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
@@ -426,19 +470,7 @@ public abstract class HttpChatProvider : IChatProvider, IMediaMaterializingChatP
         ChunkedBuffer body, ChatRequest request, Uri? uri, CancellationToken ct)
     {
         var encoded = await EncodeBodyAsync(body, ct).ConfigureAwait(false);
-        try
-        {
-            return CreateRequest(encoded.Body, request, uri, encoded.Gzip);
-        }
-        catch
-        {
-            if (!ReferenceEquals(encoded.Body, body))
-            {
-                encoded.Body.Dispose();
-            }
-
-            throw;
-        }
+        return CreateRequest(encoded.Body, request, uri, encoded.Gzip);
     }
 
     /// <summary>
@@ -516,7 +548,10 @@ public abstract class HttpChatProvider : IChatProvider, IMediaMaterializingChatP
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException)
         {
-            throw new ProviderException($"{Id}: request failed: {DescribeTransportFailure(ex)}", retryable: true, inner: ex);
+            throw new ProviderException(
+                $"{Id}: request failed: {DescribeTransportFailure(ex)}",
+                retryable: ProviderErrors.IsRetryableTransportFailure(ex),
+                inner: ex);
         }
         finally
         {

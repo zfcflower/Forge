@@ -386,8 +386,17 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                                 sink.Emit(new AgentBudgetWait(instance.Id, provider.Id, wait.Wait));
                                 break;
                             case RetryWait retry:
+                                if (retry.ResetPartial)
+                                {
+                                    instance.DiscardStreamingText();
+                                    received = false;
+                                }
+
                                 sink.Emit(new AgentRetryWait(
-                                    instance.Id, provider.Id, retry.Delay, retry.Attempt, retry.Total, retry.Reason));
+                                    instance.Id, provider.Id, retry.Delay, retry.Attempt, retry.Total, retry.Reason)
+                                {
+                                    ResetPartial = retry.ResetPartial,
+                                });
                                 break;
                             case TextDelta text:
                                 instance.AppendText(text.Text);

@@ -332,15 +332,21 @@ internal sealed class ChatGptAuthentication
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(refreshToken);
 
-        using var message = ProviderDeviceCode.FormRequest(
-            AuthHost + TokenPath,
-            [
-                new KeyValuePair<string, string>("grant_type", "refresh_token"),
-                new KeyValuePair<string, string>("client_id", ClientId),
-                new KeyValuePair<string, string>("refresh_token", refreshToken),
-            ]);
-        var (status, root, body) = await ProviderDeviceCode.SendForJsonAsync(http, message, "ChatGPT", "token refresh", ct)
-            .ConfigureAwait(false);
+        var (status, root, body) = await ProviderSignInHttp.SendForJsonWithRetryAsync(
+            http,
+            () => ProviderDeviceCode.FormRequest(
+                AuthHost + TokenPath,
+                [
+                    new KeyValuePair<string, string>("grant_type", "refresh_token"),
+                    new KeyValuePair<string, string>("client_id", ClientId),
+                    new KeyValuePair<string, string>("refresh_token", refreshToken),
+                ]),
+            ProviderRetry.AuthRefresh,
+            time,
+            "ChatGPT",
+            "authorization",
+            "token refresh",
+            ct).ConfigureAwait(false);
         using var document = root;
 
         if (status is 400 or 401 or 403)

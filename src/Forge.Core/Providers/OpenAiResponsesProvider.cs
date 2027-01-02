@@ -226,7 +226,23 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
         try
         {
             await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-            document = await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
+            await using var idle = new IdleTimeoutStream(stream, IdleTimeout, Time, response.Version);
+            document = await JsonDocument.ParseAsync(idle, cancellationToken: ct).ConfigureAwait(false);
+        }
+        catch (TimeoutException exception)
+        {
+            throw new ProviderException($"{Id}: compaction response timed out.", retryable: true, inner: exception);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new ProviderException($"{Id}: compaction response timed out.", retryable: true);
+        }
+        catch (Exception exception) when (exception is IOException or HttpRequestException)
+        {
+            throw new ProviderException(
+                $"{Id}: compaction response failed: {DescribeTransportFailure(exception)}",
+                retryable: ProviderErrors.IsRetryableTransportFailure(exception),
+                inner: exception);
         }
         catch (JsonException exception)
         {
@@ -443,7 +459,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
         var degrades = 0;
         while (true)
         {
-            using var body = trigger
+            var body = trigger
                 ? ProviderJson.Write(writer => WriteCreateBody(writer, request, compactionTrigger: true))
                 : ProviderJson.Write(writer => WriteCompactBody(writer, request));
             using var attemptRequest = await CreateRequestAsync(body, request, uri, ct).ConfigureAwait(false);

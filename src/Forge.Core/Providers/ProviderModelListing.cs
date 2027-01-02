@@ -126,7 +126,8 @@ public static class ProviderModelListing
         HttpClient http,
         CancellationToken ct,
         string? query = null,
-        ModelListingShape shape = ModelListingShape.OpenAi)
+        ModelListingShape shape = ModelListingShape.OpenAi,
+        TimeProvider? time = null)
     {
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(baseUrl);
@@ -153,21 +154,28 @@ public static class ProviderModelListing
                 target += (query is null ? "?" : "&") + "pageToken=" + Uri.EscapeDataString(token);
             }
 
-            using var message = new HttpRequestMessage(HttpMethod.Get, new Uri(target, UriKind.Absolute))
-            {
-                Version = HttpVersion.Version20,
-                VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
-            };
-            if (headers is { Count: > 0 })
-            {
-                ProviderHeaders.Apply(message, headers, sessionId: null);
-            }
-
+            var targetUri = new Uri(target, UriKind.Absolute);
             try
             {
-                using var response = await http
-                    .SendAsync(message, HttpCompletionOption.ResponseHeadersRead, timeout.Token)
-                    .ConfigureAwait(false);
+                using var response = await ProviderRetry.SendHttpAsync(
+                    http,
+                    () =>
+                    {
+                        var message = new HttpRequestMessage(HttpMethod.Get, targetUri)
+                        {
+                            Version = HttpVersion.Version20,
+                            VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
+                        };
+                        if (headers is { Count: > 0 })
+                        {
+                            ProviderHeaders.Apply(message, headers, sessionId: null);
+                        }
+
+                        return message;
+                    },
+                    ProviderRetry.HttpMetadata,
+                    timeout.Token,
+                    time).ConfigureAwait(false);
                 response.EnsureSuccessStatusCode();
 
                 await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);

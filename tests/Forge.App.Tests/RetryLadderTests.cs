@@ -219,6 +219,76 @@ public sealed class RetryLadderTests
         Assert.Equal(4, harness.Waits.Count);
     }
 
+    [Fact]
+    public async Task A_mid_stream_drop_retries_with_reset_partial_and_succeeds()
+    {
+        var inner = new MidStreamDropThenSucceedProvider(dropsBeforeSuccess: 1);
+        var harness = new Harness(inner);
+
+        var events = await harness.CollectAllAsync();
+
+        Assert.Equal(2, inner.Calls);
+        var wait = Assert.Single(harness.Waits);
+        Assert.True(wait.ResetPartial);
+        Assert.Equal(2, wait.Attempt);
+        Assert.Equal(5, wait.Total);
+        Assert.Equal(RetryReason.Transport, wait.Reason);
+        Assert.Contains(events, static e => e is MessageCompleted);
+    }
+
+    [Fact]
+    public async Task Mid_stream_retries_stop_after_two_retries()
+    {
+        var inner = new MidStreamDropThenSucceedProvider(dropsBeforeSuccess: 5);
+        var harness = new Harness(inner);
+
+        await Assert.ThrowsAsync<ProviderException>(() => harness.DrainAsync());
+
+        // 1 initial attempt + 2 mid-stream retries = 3 total attempts.
+        Assert.Equal(3, inner.Calls);
+        Assert.Equal(2, harness.Waits.Count);
+        Assert.All(harness.Waits, static w => Assert.True(w.ResetPartial));
+    }
+
+    [Fact]
+    public async Task A_stream_that_already_completed_is_never_retried_on_trailing_error()
+    {
+        var inner = new ErrorAfterCompleteProvider();
+        var harness = new Harness(inner);
+
+        await Assert.ThrowsAsync<ProviderException>(() => harness.DrainAsync());
+
+        Assert.Equal(1, inner.Calls);
+        Assert.Empty(harness.Waits);
+    }
+
+    [Fact]
+    public async Task Permanent_transport_failures_fail_immediately_without_retrying()
+    {
+        var failures = new Exception[]
+        {
+            new HttpRequestException(HttpRequestError.UserAuthenticationError, "proxy auth rejected"),
+            new HttpRequestException(HttpRequestError.SecureConnectionError, "tls", new System.Security.Authentication.AuthenticationException("bad cert")),
+            new HttpRequestException("blocked", new Forge.Core.Net.NetworkAddressRefusedException("internal.local", System.Net.IPAddress.Loopback)),
+        };
+
+        foreach (var ex in failures)
+        {
+            var handler = new FakeSse.Handler(_ => throw ex);
+            using var http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+            var inner = new OpenAiCompatibleProvider(
+                new ProviderConfig("gw", "openai-compatible", "https://api.example/v1", "k"),
+                http);
+            var harness = new Harness(inner);
+
+            var thrown = await Assert.ThrowsAsync<ProviderException>(() => harness.DrainAsync());
+
+            Assert.False(thrown.Retryable);
+            Assert.Equal(1, handler.Attempts);
+            Assert.Empty(harness.Waits);
+        }
+    }
+
     /// <summary>One request, an always-refusing endpoint, and a delay that records instead of sleeping.</summary>
     private sealed class Harness(IChatProvider inner)
     {
@@ -226,8 +296,11 @@ public sealed class RetryLadderTests
 
         public List<RetryWait> Waits { get; } = [];
 
-        public async Task DrainAsync()
+        public async Task DrainAsync() => _ = await CollectAllAsync();
+
+        public async Task<List<ChatStreamEvent>> CollectAllAsync()
         {
+            var events = new List<ChatStreamEvent>();
             var provider = new RetryingChatProvider(
                 inner,
                 rateLimiter: null,
@@ -240,11 +313,59 @@ public sealed class RetryLadderTests
 
             await foreach (var chunk in provider.StreamAsync(Request, CancellationToken.None))
             {
+                events.Add(chunk);
                 if (chunk is RetryWait wait)
                 {
                     Waits.Add(wait);
                 }
             }
+
+            return events;
+        }
+    }
+
+    private sealed class MidStreamDropThenSucceedProvider(int dropsBeforeSuccess) : IChatProvider
+    {
+        public int Calls { get; private set; }
+
+        public string Id => "gw";
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.Yield();
+            var attempt = ++Calls;
+            yield return new TextDelta($"partial-{attempt}");
+            if (attempt <= dropsBeforeSuccess)
+            {
+                throw new ProviderException("gw: response stream failed (after 1.0s, 0.0s since last chunk, 42 bytes, HTTP/2): dropped", retryable: true);
+            }
+
+            yield return new MessageCompleted(
+                new ChatMessage(MessageRole.Assistant, [new TextBlock($"partial-{attempt}")]),
+                TokenUsage.Empty,
+                StopReason.EndTurn);
+        }
+    }
+
+    private sealed class ErrorAfterCompleteProvider : IChatProvider
+    {
+        public int Calls { get; private set; }
+
+        public string Id => "gw";
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.Yield();
+            Calls++;
+            yield return new MessageCompleted(
+                new ChatMessage(MessageRole.Assistant, [new TextBlock("done")]),
+                TokenUsage.Empty,
+                StopReason.EndTurn);
+            throw new ProviderException("gw: trailing stream error", retryable: true);
         }
     }
 

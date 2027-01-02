@@ -349,16 +349,6 @@ internal sealed class ChunkedBuffer : IBufferWriter<byte>, IDisposable
 
     private sealed class Content(ChunkedBuffer body) : HttpContent
     {
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing)
-            {
-                body.Dispose();
-            }
-
-            base.Dispose(disposing);
-        }
-
         protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
             body.CopyToAsync(stream, CancellationToken.None);
 

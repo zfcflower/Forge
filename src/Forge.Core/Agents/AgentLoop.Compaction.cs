@@ -1,9 +1,6 @@
 using System.Globalization;
-using System.Net.Sockets;
-using System.Security.Authentication;
 using System.Text;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using Forge.Abstractions;
 using Forge.Logging;
 using Forge.Core.Providers;
@@ -2123,7 +2120,10 @@ public sealed partial class AgentLoop
                 sink.Emit(new AgentBudgetWait(agentId, providerId, wait.Wait));
                 break;
             case RetryWait retry:
-                sink.Emit(new AgentRetryWait(agentId, providerId, retry.Delay, retry.Attempt, retry.Total, retry.Reason));
+                sink.Emit(new AgentRetryWait(agentId, providerId, retry.Delay, retry.Attempt, retry.Total, retry.Reason)
+                {
+                    ResetPartial = retry.ResetPartial,
+                });
                 break;
         }
     }
@@ -2309,7 +2309,7 @@ public sealed partial class AgentLoop
         return settled.Compactions;
     }
 
-    private sealed partial class CompactionRetryState(
+    private sealed class CompactionRetryState(
         AgentInstance instance,
         CompactionPolicy policy,
         ModelSettings model,
@@ -2318,7 +2318,6 @@ public sealed partial class AgentLoop
     {
         private const int MaxRetries = 10;
         private const int MaxTimeoutRetries = 3;
-        private const double RetryAfterMaxMs = 15 * 60_000;
         private const double UnreachableWindowMs = 60 * 60_000;
         private const double UnreachableGapMaxMs = 30_000;
         private int attempt = 1;
@@ -2329,15 +2328,15 @@ public sealed partial class AgentLoop
 
         public async Task<bool> DecideAsync(Exception exception, CancellationToken ct)
         {
-            if (IsCertificateFailure(exception))
+            if (ProviderErrors.IsCertificateFailure(exception))
             {
                 return false;
             }
 
             var now = policy.Clock.GetUtcNow();
-            var unreachable = IsUnreachable(exception);
-            var quota = IsQuota(exception, now);
-            var retryable = IsRetryable(exception) && !quota;
+            var unreachable = ProviderErrors.IsUnreachable(exception);
+            var quota = ProviderErrors.IsQuota(exception, model, now);
+            var retryable = ProviderErrors.IsRetryable(exception, ct) && !quota;
             TimeSpan proposed;
             bool defaultRetry;
             if (unreachable)
@@ -2349,9 +2348,12 @@ public sealed partial class AgentLoop
                     return false;
                 }
 
-                var ceiling = Math.Min(2_000d * Math.Pow(2, unreachableRetries), UnreachableGapMaxMs);
-                var delayMs = Math.Min(Math.Ceiling(Jitter(ceiling)), UnreachableGapMaxMs);
-                proposed = TimeSpan.FromMilliseconds(delayMs);
+                proposed = ProviderRetry.ComputeExponentialDelay(
+                    TimeSpan.FromSeconds(2),
+                    unreachableRetries,
+                    TimeSpan.FromMilliseconds(UnreachableGapMaxMs),
+                    ProviderRetry.Compaction.JitterMinFactor,
+                    ProviderRetry.Compaction.JitterMaxFactor);
                 unreachableRetries++;
                 defaultRetry = retryable;
             }
@@ -2362,25 +2364,9 @@ public sealed partial class AgentLoop
                     return false;
                 }
 
-                var ceiling = retries switch
-                {
-                    0 => 2_000d,
-                    1 => 4_000d,
-                    2 => 8_000d,
-                    _ => 10_000d,
-                };
-                var delayMs = Jitter(ceiling);
-                if (!quota
-                    && exception is ProviderException provider
-                    && ProviderErrors.TryGetRetryAfter(provider, out var retryAfter)
-                    && retryAfter > TimeSpan.Zero)
-                {
-                    delayMs = Math.Max(delayMs, Math.Min(retryAfter.TotalMilliseconds, RetryAfterMaxMs));
-                }
-
-                proposed = TimeSpan.FromMilliseconds(Math.Ceiling(delayMs));
+                proposed = ProviderRetry.ComputeFloorDelay(ProviderRetry.Compaction, retries, exception, quota);
                 retries++;
-                if (IsTimeout(exception))
+                if (ProviderErrors.IsTimeout(exception))
                 {
                     timeouts++;
                 }
@@ -2430,102 +2416,5 @@ public sealed partial class AgentLoop
 
             return true;
         }
-
-        private static double Jitter(double ceiling) =>
-            ceiling * (0.8 + Random.Shared.NextDouble() * 0.4);
-
-        private bool IsQuota(Exception exception, DateTimeOffset now)
-        {
-            for (var current = exception; current is not null; current = current.InnerException)
-            {
-                if (current is ProviderException provider && ProviderQuota.Classify(provider, model, now) is not null)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        private static bool IsRetryable(Exception failure) => failure switch
-        {
-            ProviderException provider when ProviderErrors.TryGetShouldRetry(provider, out var shouldRetry) => shouldRetry,
-            ProviderException provider => provider.Retryable,
-            OperationCanceledException => false,
-            HttpRequestException or IOException or TimeoutException => true,
-            _ => false,
-        };
-
-        private static bool IsTimeout(Exception exception)
-        {
-            for (var current = exception; current is not null; current = current.InnerException)
-            {
-                if (current is TimeoutException)
-                {
-                    return true;
-                }
-
-                if (current is ProviderException provider
-                    && (provider.HeaderTimeout
-                        || (provider.StatusCode is null
-                            && (provider.Message.Contains("timed out", StringComparison.OrdinalIgnoreCase)
-                                || provider.Message.Contains("timeout", StringComparison.OrdinalIgnoreCase)))))
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        private static bool IsUnreachable(Exception exception)
-        {
-            for (var current = exception; current is not null; current = current.InnerException)
-            {
-                if (current is SocketException socket
-                    && socket.SocketErrorCode is SocketError.HostNotFound
-                        or SocketError.TryAgain
-                        or SocketError.NetworkUnreachable
-                        or SocketError.HostUnreachable
-                        or SocketError.NetworkDown)
-                {
-                    return true;
-                }
-
-                if (current is HttpRequestException http && http.HttpRequestError == HttpRequestError.NameResolutionError)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        private static bool IsCertificateFailure(Exception exception)
-        {
-            for (var current = exception; current is not null; current = current.InnerException)
-            {
-                if (current is AuthenticationException)
-                {
-                    return true;
-                }
-
-                if (current is HttpRequestException or ProviderException or IOException
-                    && CertificateFailurePattern().IsMatch(current.Message))
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        [GeneratedRegex(
-            "ERR_CERT_|ERR_TLS_CERT_|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_VERIFY_LEAF_SIGNATURE|"
-            + "UNABLE_TO_GET_ISSUER_CERT|CERT_HAS_EXPIRED|CERT_NOT_YET_VALID|CERT_SIGNATURE_FAILURE|CERT_REVOKED|"
-            + "HOSTNAME_MISMATCH|UNKNOWN_CA|certificate verify failed|self[ -]signed certificate|remote certificate|"
-            + "SSL certificate|certificate (?:has )?(?:expired|invalid)|certificate is not valid",
-            RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
-        private static partial Regex CertificateFailurePattern();
     }
 }

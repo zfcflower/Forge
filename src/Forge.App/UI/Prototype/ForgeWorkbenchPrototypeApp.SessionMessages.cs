@@ -568,6 +568,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp : ISessionMessageEndpoint
                 case AgentTextDelta { AgentId: "root" } delta:
                     current.Append(delta.Text);
                     break;
+                case AgentRetryWait { AgentId: "root", ResetPartial: true }:
+                    current.Clear();
+                    break;
                 case AgentAssistantPersisted { AgentId: "root" }:
                     last = current.ToString();
                     current.Clear();

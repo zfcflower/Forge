@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Forge.Abstractions;
+using Forge.Core.Providers;
 
 namespace Forge.App.Backend.Providers;
 
@@ -57,16 +58,81 @@ internal static class ProviderSignInHttp
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            throw new ProviderException($"{provider}: the {request} request timed out.", retryable: true);
+            throw new ProviderException($"{provider}: the {request} request timed out.", retryable: true)
+            {
+                HeaderTimeout = true,
+            };
         }
         catch (Exception exception) when (exception is HttpRequestException or IOException)
         {
             throw new ProviderException(
                 $"{provider}: the {request} request failed: {exception.Message}",
-                retryable: true,
+                retryable: ProviderErrors.IsRetryableTransportFailure(exception),
                 inner: exception);
         }
 
+        return await ReadJsonResponseAsync(response, provider, operation, ct, timeout.Token).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Sends one sign-in/refresh request using <see cref="ProviderRetry.SendHttpAsync"/> (honouring <c>x-should-retry</c>,
+    /// <c>Retry-After</c>, and retryable transport errors) bounded by a single <see cref="RequestTimeout"/> deadline so a
+    /// silent hang fails once instead of multiplying the timeout across attempts.
+    /// </summary>
+    public static async Task<(int Status, JsonDocument? Root, string Body)> SendForJsonWithRetryAsync(
+        HttpClient http,
+        Func<HttpRequestMessage> createRequest,
+        RetryProfile profile,
+        TimeProvider time,
+        string provider,
+        string request,
+        string operation,
+        CancellationToken ct)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(RequestTimeout);
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await ProviderRetry.SendHttpAsync(
+                http,
+                () =>
+                {
+                    var message = createRequest();
+                    message.Version = HttpVersion.Version20;
+                    message.VersionPolicy = HttpVersionPolicy.RequestVersionOrLower;
+                    return message;
+                },
+                profile,
+                timeout.Token,
+                time).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new ProviderException($"{provider}: the {request} request timed out.", retryable: true)
+            {
+                HeaderTimeout = true,
+            };
+        }
+        catch (Exception exception) when (exception is HttpRequestException or IOException)
+        {
+            throw new ProviderException(
+                $"{provider}: the {request} request failed: {exception.Message}",
+                retryable: ProviderErrors.IsRetryableTransportFailure(exception),
+                inner: exception);
+        }
+
+        return await ReadJsonResponseAsync(response, provider, operation, ct, timeout.Token).ConfigureAwait(false);
+    }
+
+    private static async Task<(int Status, JsonDocument? Root, string Body)> ReadJsonResponseAsync(
+        HttpResponseMessage response,
+        string provider,
+        string operation,
+        CancellationToken ct,
+        CancellationToken timeoutToken)
+    {
         using (response)
         {
             var status = (int)response.StatusCode;
@@ -74,9 +140,9 @@ internal static class ProviderSignInHttp
             {
                 try
                 {
-                    await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
+                    await using var stream = await response.Content.ReadAsStreamAsync(timeoutToken).ConfigureAwait(false);
                     var document = await JsonDocument
-                        .ParseAsync(stream, cancellationToken: timeout.Token)
+                        .ParseAsync(stream, cancellationToken: timeoutToken)
                         .ConfigureAwait(false);
                     return (status, document, string.Empty);
                 }
@@ -88,7 +154,7 @@ internal static class ProviderSignInHttp
                 {
                     throw new ProviderException(
                         $"{provider}: the {operation} response could not be read.",
-                        retryable: true,
+                        retryable: ProviderErrors.IsRetryableTransportFailure(exception),
                         status,
                         exception);
                 }
@@ -105,7 +171,7 @@ internal static class ProviderSignInHttp
             string body;
             try
             {
-                body = await ReadBoundedTextAsync(response, timeout.Token).ConfigureAwait(false);
+                body = await ReadBoundedTextAsync(response, timeoutToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
@@ -115,7 +181,7 @@ internal static class ProviderSignInHttp
             {
                 throw new ProviderException(
                     $"{provider}: the {operation} response could not be read.",
-                    retryable: true,
+                    retryable: ProviderErrors.IsRetryableTransportFailure(exception),
                     status,
                     exception);
             }

@@ -514,6 +514,10 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                 case AgentThinkingDelta thinking when isRoot:
                     entry.PartialThinking.Append(thinking.Text);
                     break;
+                case AgentRetryWait { ResetPartial: true } when isRoot:
+                    ClearPartialBuffer(entry.PartialText);
+                    ClearPartialBuffer(entry.PartialThinking);
+                    break;
                 case AgentAssistantPersisted when isRoot:
                     // The answer is in the store now: a reopened transcript reads it there and must not draw it twice.
                     ClearPartialBuffer(entry.PartialText);

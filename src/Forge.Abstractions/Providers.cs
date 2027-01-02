@@ -108,14 +108,21 @@ public enum RetryReason
 }
 
 /// <summary>
-/// An attempt failed before it produced anything and is about to be sent again after <see cref="Delay"/>.
+/// An attempt failed and is about to be sent again after <see cref="Delay"/>.
 /// <para>
 /// Yielded before the sleep it describes, and for every retry — a retry is the slowest thing that can happen to a turn
 /// without anything appearing on screen, so the caller gets <see cref="Attempt"/> of <see cref="Total"/> and the reason
 /// to say out loud. Not an error, and not content: a consumer must not count it as output the provider produced.
 /// </para>
 /// </summary>
-public sealed record RetryWait(TimeSpan Delay, int Attempt, int Total, RetryReason Reason) : ChatStreamEvent;
+public sealed record RetryWait(TimeSpan Delay, int Attempt, int Total, RetryReason Reason) : ChatStreamEvent
+{
+    /// <summary>
+    /// True when the failed attempt had already streamed uncommitted events before <see cref="MessageCompleted"/>.
+    /// Consumers must discard any partial output buffered from that attempt before the retry begins.
+    /// </summary>
+    public bool ResetPartial { get; init; }
+}
 
 /// <summary>
 /// The turn's last stream event. <see cref="RateLimit"/> is the provider's own rate-limit reading, when the response

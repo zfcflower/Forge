@@ -14,20 +14,24 @@ internal sealed class IdleTimeoutStream : Stream
     private readonly long startedAt;
     private long lastReadAt;
     private long bytesRead;
+    private readonly Version? responseVersion;
     private CancellationTokenSource? cts;
     private CancellationToken registeredToken;
     private CancellationTokenRegistration registration;
 
-    public IdleTimeoutStream(Stream inner, TimeSpan idleTimeout, TimeProvider? time = null)
+    public IdleTimeoutStream(Stream inner, TimeSpan idleTimeout, TimeProvider? time = null, Version? responseVersion = null)
     {
         this.inner = inner;
         this.idleTimeout = idleTimeout;
         this.time = time ?? TimeProvider.System;
+        this.responseVersion = responseVersion;
         startedAt = this.time.GetTimestamp();
         lastReadAt = startedAt;
     }
 
     internal long BytesRead => bytesRead;
+
+    internal Version? ResponseVersion => responseVersion;
 
     internal TimeSpan Elapsed => time.GetElapsedTime(startedAt);
 

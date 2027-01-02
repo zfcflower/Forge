@@ -59,6 +59,44 @@ public sealed class ProviderTransportMessageTests
         Assert.True(failure.Retryable);
     }
 
+    [Fact]
+    public async Task An_http2_mid_stream_response_ended_with_socket_reset_reports_protocol_and_socket_code()
+    {
+        var failureEx = new HttpIOException(
+            HttpRequestError.ResponseEnded,
+            "net_http_invalid_response_missing_frame",
+            new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionReset));
+        var handler = new FakeSse.Handler(_ =>
+        {
+            var response = FakeSse.Ok(new BreakingStream(failureEx));
+            response.Version = System.Net.HttpVersion.Version20;
+            return response;
+        });
+        var provider = Provider(handler);
+
+        var failure = await Assert.ThrowsAsync<ProviderException>(() => DrainAsync(provider));
+
+        Assert.Equal(
+            "opencode: response stream failed (after 0.0s, 0 bytes, HTTP/2): the endpoint closed the connection before the response was complete (ResponseEnded, ConnectionReset)",
+            failure.Message);
+        Assert.True(failure.Retryable);
+    }
+
+    [Fact]
+    public async Task A_wrapped_io_exception_resolves_inner_http_request_error()
+    {
+        var wrapped = new IOException("outer wrapper", MissingFrame);
+        var handler = new FakeSse.Handler(_ => FakeSse.Ok(new BreakingStream(wrapped)));
+        var provider = Provider(handler);
+
+        var failure = await Assert.ThrowsAsync<ProviderException>(() => DrainAsync(provider));
+
+        Assert.Equal(
+            "opencode: response stream failed (after 0.0s, 0 bytes): the endpoint closed the connection before the response was complete (ResponseEnded)",
+            failure.Message);
+        Assert.True(failure.Retryable);
+    }
+
     private static OpenAiCompatibleProvider Provider(HttpMessageHandler handler) => new(
         new ProviderConfig("opencode", "openai-compatible", "https://opencode.ai/inference/go/openai/v1", "k"),
         new HttpClient(handler),
@@ -72,7 +110,7 @@ public sealed class ProviderTransportMessageTests
     }
 
     /// <summary>A response body whose first read dies the way a dropped HTTP/2 connection does.</summary>
-    private sealed class BreakingStream(HttpIOException failure) : Stream
+    private sealed class BreakingStream(Exception failure) : Stream
     {
         public override bool CanRead => true;
 

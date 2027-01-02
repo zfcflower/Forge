@@ -113,6 +113,39 @@ public sealed class SessionLiveStateTests
     }
 
     [Fact]
+    public void TurnStepTracker_ResetPartial_discards_closed_uncommitted_thinking_but_keeps_committed_thinking()
+    {
+        var origin = new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var tracker = new ForgeTurnStepTracker(origin);
+
+        // Attempt 1: thinking -> text (closes _openThinking) -> mid-stream drop with ResetPartial.
+        tracker.Observe(new AgentThinkingDelta("root", "discarded thought"));
+        tracker.Observe(new AgentTextDelta("root", "partial answer"));
+        tracker.Observe(new AgentRetryWait("root", "gw", TimeSpan.FromSeconds(1), 2, 5, RetryReason.Transport) { ResetPartial = true });
+
+        Assert.Equal(0, tracker.StepCount);
+        Assert.Equal(0, tracker.StageCount);
+
+        // Attempt 2: thinking -> text -> persisted (committed).
+        tracker.Observe(new AgentThinkingDelta("root", "kept thought"));
+        tracker.Observe(new AgentTextDelta("root", "committed answer"));
+        tracker.Observe(new AgentAssistantPersisted("root", 10, 1));
+        Assert.Equal(1, tracker.StepCount);
+        Assert.Equal(1, tracker.StageCount);
+
+        // Subsequent uncommitted attempt in same turn drops only its own thinking, preserving the committed one.
+        tracker.Observe(new AgentThinkingDelta("root", "second discarded thought"));
+        tracker.Observe(new AgentTextDelta("root", "second partial"));
+        tracker.Observe(new AgentRetryWait("root", "gw", TimeSpan.FromSeconds(1), 2, 5, RetryReason.Transport) { ResetPartial = true });
+
+        var snapshot = tracker.Snapshot();
+        var kept = Assert.Single(snapshot);
+        Assert.Equal(TurnStepKind.Thinking, kept.Kind);
+        Assert.Equal(1, kept.Stage);
+        Assert.Equal(1, tracker.StageCount);
+    }
+
+    [Fact]
     public void Running_mark_changes_are_announced_when_a_turn_starts_and_when_it_ends()
     {
         var tempRoot = TempDirectories.Create("forge-live-work-");

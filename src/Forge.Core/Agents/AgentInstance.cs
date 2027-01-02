@@ -665,6 +665,17 @@ public sealed class AgentInstance
     /// <summary>A model request starts: its first delta replaces <see cref="RunText"/>, a request without text leaves it be.</summary>
     internal void BeginRunRequest() => runRequestSpoke = false;
 
+    /// <summary>Discards uncommitted text buffered from a stream attempt that is about to be retried.</summary>
+    internal void DiscardStreamingText()
+    {
+        ClearAndTrim(streaming);
+        if (runRequestSpoke)
+        {
+            ClearAndTrim(runText);
+            runRequestSpoke = false;
+        }
+    }
+
     internal void AppendRunText(string text)
     {
         if (!runRequestSpoke)

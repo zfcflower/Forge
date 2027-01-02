@@ -21,15 +21,17 @@ internal static class ProviderMediaHandling
 }
 
 /// <summary>
-/// Retries only failures that happen before the first event reaches the caller, so a consumer never observes duplicated
-/// output. Every attempt also spends the provider's local budget first (<see cref="ProviderRateLimiter"/>), which is the one
+/// Retries failures that happen before <see cref="MessageCompleted"/> reaches the caller, so a consumer never observes
+/// committed duplicate output or re-runs tools. Mid-stream failures (after partial deltas have been yielded) are bounded by
+/// <see cref="MaxMidStreamRetries"/> and emit <see cref="RetryWait.ResetPartial"/> so callers discard uncommitted partial output.
+/// Every attempt also spends the provider's local budget first (<see cref="ProviderRateLimiter"/>), which is the one
 /// place in the request path where the budget can be charged exactly once per attempt — a retry is another request.
 /// <para>
-/// Every retryable failure walks the same ladder (<see cref="LadderDelays"/>): five attempts, about half a minute of
-/// waiting. One ladder, not one per cause, because what the endpoint is doing looks the same from here — shedding load
-/// behind a 429, answering 5xx while a worker restarts, or dropping the connection before answering — and a short
+/// Every retryable failure walks the same ladder (<see cref="ProviderRetry.Interactive"/>): five attempts, about half a
+/// minute of waiting. One ladder, not one per cause, because what the endpoint is doing looks the same from here — shedding
+/// load behind a 429, answering 5xx while a worker restarts, or dropping the connection before answering — and a short
 /// backoff only burns the attempts it was given. One cap bounds the total wait a request may spend between attempts
-/// (<see cref="MaxRetryBudget"/>) so the retry path is never frozen longer than that. Every wait is announced as a
+/// (<see cref="RetryProfile.MaxTotalWait"/>) so the retry path is never frozen longer than that. Every wait is announced as a
 /// <see cref="RetryWait"/> before it is slept; the caller gives up loudly instead of sleeping past the cap. (A wait on
 /// our own budget is a different delay with its own, longer ceiling — <c>_maxRetryAfter</c>: a refilling bucket is not
 /// the endpoint refusing us.)
@@ -37,29 +39,13 @@ internal static class ProviderMediaHandling
 /// </summary>
 public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvider
 {
-    private static readonly TimeSpan DefaultMaxRetryAfter = TimeSpan.FromMinutes(5);
+    private static readonly ModelSettings QuotaModel = new(string.Empty);
 
     /// <summary>
-    /// The wait before each further attempt, in order: 1s, 3s, 8s, 20s. Chosen against what the endpoint actually does —
-    /// a gateway shedding load recovers in seconds to tens of seconds, and one that dropped an HTTP/2 connection is
-    /// often the same gateway a few seconds later — so the ladder has to outlast the first few seconds instead of
-    /// spending every attempt inside them, and its last step still has to fit under <see cref="MaxRetryBudget"/>
-    /// together with the ones before it.
+    /// Maximum number of retries allowed after a stream has already yielded uncommitted partial events (before
+    /// <see cref="MessageCompleted"/>). Bounds wasted token cost on unstable streams while recovering from transient drops.
     /// </summary>
-    private static readonly TimeSpan[] LadderDelays =
-    [
-        TimeSpan.FromSeconds(1),
-        TimeSpan.FromSeconds(3),
-        TimeSpan.FromSeconds(8),
-        TimeSpan.FromSeconds(20),
-    ];
-
-    /// <summary>
-    /// How long one request may spend asleep between attempts. Past it the wait stops being jitter and becomes a spent
-    /// window: the turn is handed back with the failure (and the server's own delay) instead of being frozen, which is also
-    /// what keeps the automation flow's quota handling on the one path it already knows.
-    /// </summary>
-    private static readonly TimeSpan MaxRetryBudget = TimeSpan.FromSeconds(60);
+    private const int MaxMidStreamRetries = 2;
 
     /// <summary>
     /// A wait shorter than this is not reported as a <see cref="BudgetWait"/> event: sub-second hiccups explain nothing
@@ -71,7 +57,7 @@ public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvi
     private readonly IChatProvider _inner;
     private readonly TimeSpan _maxRetryAfter;
     private readonly Func<TimeSpan, CancellationToken, ValueTask> _delay;
-    private readonly Func<TimeSpan, TimeSpan> _jitter;
+    private readonly Func<TimeSpan, TimeSpan>? _jitter;
     private readonly TimeProvider _time;
     private readonly ProviderRateLimiter? _rateLimiter;
     private readonly ITokenCounter _tokens;
@@ -98,12 +84,12 @@ public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvi
         ArgumentNullException.ThrowIfNull(inner);
 
         _inner = inner;
-        _maxRetryAfter = maxRetryAfter ?? DefaultMaxRetryAfter;
+        _maxRetryAfter = maxRetryAfter ?? ProviderRetry.Interactive.MaxRetryAfter;
         _time = timeProvider ?? TimeProvider.System;
         _rateLimiter = rateLimiter;
         _tokens = tokenCounter ?? new ApproximateTokenCounter();
         _delay = delayAsync ?? DefaultDelayAsync;
-        _jitter = jitter ?? FullJitter;
+        _jitter = jitter;
     }
 
     internal IChatProvider Inner => _inner;
@@ -186,7 +172,10 @@ public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvi
                 }
 
                 var attempts = request.CallerHandlesRetries ? 1 : Attempts();
-                if (attempt >= attempts || !IsRetryable(failure, ct) || IsQuota(failure))
+                if (attempt >= attempts
+                    || !IsRetryable(failure, ct)
+                    || IsQuota(failure)
+                    || failure is ProviderException { HeaderTimeout: true })
                 {
                     throw Rethrow(GiveUp(failure));
                 }
@@ -223,6 +212,7 @@ public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvi
         var estimated = 0;
         var charged = 0;
         var slept = TimeSpan.Zero;
+        var midStreamRetries = 0;
 
         for (var attempt = 1; ; attempt++)
         {
@@ -296,6 +286,7 @@ public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvi
 
             var enumerator = _inner.StreamAsync(request, ct).GetAsyncEnumerator(ct);
             var yielded = false;
+            var completed = false;
             Exception? failure = null;
             try
             {
@@ -323,9 +314,10 @@ public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvi
                     }
 
                     yielded = true;
-                    if (enumerator.Current is MessageCompleted completed)
+                    if (enumerator.Current is MessageCompleted messageCompleted)
                     {
-                        Settle(charged, completed.Usage, completed.RateLimit);
+                        completed = true;
+                        Settle(charged, messageCompleted.Usage, messageCompleted.RateLimit);
                     }
 
                     yield return enumerator.Current;
@@ -349,11 +341,12 @@ public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvi
 
             // Silence is the one outcome that answers nothing - no status, no stream, not a byte - so it is the one failure
             // this layer does not pay for twice: the provider's idle window is the whole request's allowance for it, not
-            // each attempt's, and an endpoint that thinks past it costs that window once and the turn says so at once
-            // instead of every attempt buying its own window and ending with a turn that learnt nothing. Every other
-            // failure answered something - a refused status, a dropped stream - and keeps its normal ladder.
+            // each attempt's. A stream that already emitted MessageCompleted is committed and never retried. A stream that
+            // dropped after emitting partial deltas may retry up to MaxMidStreamRetries times with ResetPartial so callers
+            // discard uncommitted output.
             if (failure is null
-                || yielded
+                || completed
+                || (yielded && midStreamRetries >= MaxMidStreamRetries)
                 || attempt >= attempts
                 || !IsRetryable(failure, ct)
                 || IsQuota(failure)
@@ -370,7 +363,15 @@ public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvi
                 throw Rethrow(GiveUp(failure));
             }
 
-            yield return new RetryWait(delay, attempt + 1, attempts, ReasonOf(failure));
+            if (yielded)
+            {
+                midStreamRetries++;
+            }
+
+            yield return new RetryWait(delay, attempt + 1, attempts, ReasonOf(failure))
+            {
+                ResetPartial = yielded,
+            };
             await _delay(delay, ct).ConfigureAwait(false);
             slept += delay;
         }
@@ -378,26 +379,13 @@ public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvi
 
     /// <summary>A spent quota (not a short rate limit) never comes back within a retry; the automation flow waits for it instead.</summary>
     private bool IsQuota(Exception failure) =>
-        failure is ProviderException provider
-        && ProviderQuota.Classify(provider, new ModelSettings(string.Empty), _time.GetUtcNow()) is not null;
+        ProviderErrors.IsQuota(failure, QuotaModel, _time.GetUtcNow());
 
-    /// <summary>
-    /// Whether this failure is worth another attempt. The server's own verdict (<c>x-should-retry</c>) outranks the status it
-    /// came with: a 500 it tells us not to repeat is final, and a 400 it tells us to repeat is not (a gateway that answers early
-    /// looks exactly like that). A spent quota still ends the attempt list whatever the header says — the automation flow waits
-    /// for the window, and hammering it here would only burn the same refusal.
-    /// </summary>
-    private static bool IsRetryable(Exception failure, CancellationToken ct) => failure switch
-    {
-        ProviderException provider when ProviderErrors.TryGetShouldRetry(provider, out var shouldRetry) => shouldRetry,
-        ProviderException provider => provider.Retryable,
-        OperationCanceledException => false,
-        HttpRequestException or IOException or TimeoutException => !ct.IsCancellationRequested,
-        _ => false,
-    };
+    private static bool IsRetryable(Exception failure, CancellationToken ct) =>
+        ProviderErrors.IsRetryable(failure, ct);
 
     /// <summary>How many attempts one request gets: the ladder's waits plus the first try.</summary>
-    private static int Attempts() => LadderDelays.Length + 1;
+    private static int Attempts() => ProviderRetry.Interactive.MaxAttempts;
 
     /// <summary>
     /// Reads a failure into the four words the caller shows. The 429 split is the provider's own wording (`ProviderQuota`
@@ -485,28 +473,15 @@ public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvi
     /// in the same instant do not come back in the same instant.
     /// </para>
     /// </summary>
-    private bool TryDelay(int attempt, Exception failure, TimeSpan slept, out TimeSpan delay)
-    {
-        if (failure is ProviderException provider
-            && ProviderErrors.TryGetRetryAfter(provider, out var retryAfter)
-            && retryAfter > TimeSpan.Zero)
-        {
-            delay = retryAfter > _maxRetryAfter ? _maxRetryAfter : retryAfter;
-            return delay <= MaxRetryBudget - slept;
-        }
-
-        var ceiling = LadderDelays[Math.Min(attempt - 1, LadderDelays.Length - 1)];
-        delay = _jitter(ceiling);
-        return delay <= MaxRetryBudget - slept;
-    }
-
-    /// <summary>
-    /// The default jitter: <c>[0, ceiling]</c> uniformly ("full jitter"). Bounded-by-half spread would keep every client of a
-    /// refused window arriving inside a window that is still half the ceiling long, which is exactly the pile-up a jittered
-    /// retry exists to avoid.
-    /// </summary>
-    private static TimeSpan FullJitter(TimeSpan ceiling) =>
-        ceiling <= TimeSpan.Zero ? TimeSpan.Zero : ceiling * Random.Shared.NextDouble();
+    private bool TryDelay(int attempt, Exception failure, TimeSpan slept, out TimeSpan delay) =>
+        ProviderRetry.TryComputeBudgetedDelay(
+            ProviderRetry.Interactive,
+            attempt - 1,
+            failure,
+            slept,
+            _jitter,
+            _maxRetryAfter,
+            out delay);
 
     /// <summary>The default wait: on the injected clock, so a caller that moved the clock is not left sleeping in real time.</summary>
     private ValueTask DefaultDelayAsync(TimeSpan delay, CancellationToken ct) =>

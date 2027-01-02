@@ -16,9 +16,6 @@ internal static class ProviderDeviceCode
     /// <summary>Polling faster than this would hammer the token endpoint; every reference client adds it to the waited interval.</summary>
     internal const int SlowDownIntervalIncrementSeconds = 5;
 
-    /// <summary>A transient refresh answer (429 or a 5xx) is retried three times before the sign-in gives up.</summary>
-    private const int MaxRefreshRetries = 3;
-
     /// <summary>The tail of a failed request's error message: what the server said, if it said anything.</summary>
     internal static string Describe(string body) => body.Length == 0 ? string.Empty : ": " + body;
 
@@ -193,53 +190,37 @@ internal static class ProviderDeviceCode
         Func<JsonElement, string, TimeProvider, TBundle> parseBundle,
         CancellationToken ct)
     {
-        for (var attempt = 0; attempt <= MaxRefreshRetries; attempt++)
+        var (status, root, body) = await ProviderSignInHttp.SendForJsonWithRetryAsync(
+            http,
+            () => FormRequest(url, fields),
+            ProviderRetry.AuthRefresh,
+            time,
+            provider,
+            "authorization",
+            "token refresh",
+            ct).ConfigureAwait(false);
+        using var document = root;
+
+        if (status is >= 200 and < 300)
         {
-            if (attempt > 0)
-            {
-                await Task.Delay(TimeSpan.FromSeconds(1 << (attempt - 1)), time, ct).ConfigureAwait(false);
-            }
-
-            ct.ThrowIfCancellationRequested();
-            using var message = FormRequest(url, fields);
-            var (status, root, body) = await SendForJsonAsync(http, message, provider, "token refresh", ct).ConfigureAwait(false);
-            using var document = root;
-
-            if (status is >= 200 and < 300)
-            {
-                return parseBundle(document!.RootElement, refreshToken, time);
-            }
-
-            var element = document?.RootElement ?? default;
-
-            // A refused refresh token is reported as 401 whatever the server called it, so the caller has one rule.
-            if (status is 401 or 403 || ProviderSignInJson.Text(element, "error") == "invalid_grant")
-            {
-                throw new ProviderException(
-                    provider + ": the token refresh was rejected (HTTP " + status + "). Please sign in again.",
-                    retryable: false,
-                    status is 401 or 403 ? status : 401);
-            }
-
-            if (status != 429 && status < 500)
-            {
-                throw new ProviderException(
-                    provider + ": the token refresh failed with HTTP " + status + Describe(body),
-                    retryable: false,
-                    status);
-            }
-
-            if (attempt == MaxRefreshRetries)
-            {
-                throw new ProviderException(
-                    provider + ": the token refresh failed with HTTP " + status + Describe(body),
-                    retryable: true,
-                    status);
-            }
+            return parseBundle(document!.RootElement, refreshToken, time);
         }
 
-        // Unreachable: the last attempt either returned a bundle or threw.
-        throw new ProviderException(provider + ": the token refresh failed.", retryable: false);
+        var element = document?.RootElement ?? default;
+
+        // A refused refresh token is reported as 401 whatever the server called it, so the caller has one rule.
+        if (status is 401 or 403 || ProviderSignInJson.Text(element, "error") == "invalid_grant")
+        {
+            throw new ProviderException(
+                provider + ": the token refresh was rejected (HTTP " + status + "). Please sign in again.",
+                retryable: false,
+                status is 401 or 403 ? status : 401);
+        }
+
+        throw new ProviderException(
+            provider + ": the token refresh failed with HTTP " + status + Describe(body),
+            ProviderErrors.IsRetryableStatus(status),
+            status);
     }
 }
 

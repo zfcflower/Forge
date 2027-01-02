@@ -32,6 +32,7 @@ internal sealed class ForgeTurnStepTracker
     private readonly Lock _gate = new();
     private readonly DateTimeOffset _origin;
     private readonly List<TrackedStep> _steps = [];
+    private readonly List<TrackedStep> _unboundThinking = [];
     private readonly Dictionary<string, TrackedStep> _toolSteps = new(StringComparer.Ordinal);
     private readonly HashSet<string> _questionCalls = new(StringComparer.Ordinal);
     private readonly HashSet<string> _backgroundCalls = new(StringComparer.Ordinal);
@@ -168,8 +169,12 @@ internal sealed class ForgeTurnStepTracker
                         };
                         AddStep(step);
                         _openThinking = step;
+                        _unboundThinking.Add(step);
                     }
 
+                    break;
+                case AgentAssistantPersisted:
+                    _unboundThinking.Clear();
                     break;
                 case AgentToolStarted started:
                     HandleToolStarted(started, now);
@@ -192,10 +197,34 @@ internal sealed class ForgeTurnStepTracker
                     CloseThinking(TurnStepStatus.Ok, now);
                     SealStage();
                     break;
+                case AgentRetryWait retry:
+                    if (retry.ResetPartial)
+                    {
+                        for (var i = 0; i < _unboundThinking.Count; i++)
+                        {
+                            _steps.Remove(_unboundThinking[i]);
+                        }
+
+                        if (_openThinking is { } openThinking)
+                        {
+                            _steps.Remove(openThinking);
+                        }
+
+                        _unboundThinking.Clear();
+                        _openThinking = null;
+                        _textSinceStep = false;
+                        if (_stage > 0 && !_steps.Any(s => s.Stage == _stage))
+                        {
+                            _stage = _steps.Count > 0 ? _steps[^1].Stage : 0;
+                            _stageOpen = false;
+                        }
+                    }
+
+                    SealForNotice();
+                    break;
                 case AgentInterjected:
                 case AgentNotice:
                 case AgentBudgetWait:
-                case AgentRetryWait:
                 case AgentQuotaExhausted:
                 case AgentSubAgentSteered:
                 case AgentSubAgentFollowUpQueued:
@@ -273,6 +302,7 @@ internal sealed class ForgeTurnStepTracker
         }
 
         CloseThinking(TurnStepStatus.Ok, now);
+        _unboundThinking.Clear();
         if (IsQuestionCall(call))
         {
             // An ask_user_question call is a question card in the transcript, not a step of the timing bar: it ends the

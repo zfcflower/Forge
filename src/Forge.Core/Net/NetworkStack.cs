@@ -57,7 +57,7 @@ public sealed class NetworkStack : INetworkStack, IDisposable
 {
     private static readonly TimeSpan HappyEyeballsDelay = TimeSpan.FromMilliseconds(250);
     private static readonly TimeSpan Http2KeepAlivePingDelay = TimeSpan.FromSeconds(30);
-    private static readonly TimeSpan Http2KeepAlivePingTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan Http2KeepAlivePingTimeout = TimeSpan.FromSeconds(30);
 
     private readonly Func<NetworkSettings, IDnsResolver>? resolverFactory;
     private readonly TimeProvider time;
@@ -94,6 +94,7 @@ public sealed class NetworkStack : INetworkStack, IDisposable
         if (!SameSettings(previous.Settings, settings))
         {
             Interlocked.Increment(ref routeVersion);
+            Providers.HttpProtocolFallback.Shared.Clear();
         }
 
         SettingsChanged?.Invoke(this, EventArgs.Empty);
@@ -119,11 +120,9 @@ public sealed class NetworkStack : INetworkStack, IDisposable
             EnableMultipleHttp2Connections = true,
             KeepAlivePingDelay = Http2KeepAlivePingDelay,
             KeepAlivePingTimeout = Http2KeepAlivePingTimeout,
-            // Pings continue while the connection sits idle in the pool, so a peer or middlebox that dropped it silently
-            // is found out here rather than by the next request (which otherwise fails with ResponseEnded and spends a
-            // retry on a connection that was already dead). Idle connections are still scavenged by the pool's idle
-            // timeout: a ping does not refresh it.
-            KeepAlivePingPolicy = HttpKeepAlivePingPolicy.Always,
+            // With a 50s idle pool timeout, idle connections are scavenged before typical 60-75s proxy/CDN cutoffs without
+            // sending idle HTTP/2 PING frames that trigger strict ping-flood disconnects; active requests keep 30s/30s pings.
+            KeepAlivePingPolicy = HttpKeepAlivePingPolicy.WithActiveRequests,
             UseCookies = false,
             UseProxy = true,
             Proxy = proxy,
@@ -211,7 +210,7 @@ public sealed class NetworkStack : INetworkStack, IDisposable
             Proxy = proxy,
             ConnectTimeout = TimeSpan.FromSeconds(10),
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-            PooledConnectionIdleTimeout = TimeSpan.FromMinutes(3),
+            PooledConnectionIdleTimeout = TimeSpan.FromSeconds(50),
             EnableMultipleHttp2Connections = true,
             KeepAlivePingDelay = Http2KeepAlivePingDelay,
             KeepAlivePingTimeout = Http2KeepAlivePingTimeout,

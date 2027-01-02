@@ -1,7 +1,10 @@
 ﻿using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Text.RegularExpressions;
 using Forge.Abstractions;
+using Forge.Core.Net;
 
 namespace Forge.Core.Providers;
 
@@ -76,6 +79,158 @@ public static partial class ProviderErrors
 
     public static bool IsRetryableStatus(int statusCode) =>
         statusCode is 408 or 429 || statusCode is >= 500 and <= 599;
+
+    /// <summary>The framework's own classification of a transport failure, walking the inner chain, or null when none carries one.</summary>
+    public static HttpRequestError? TransportError(Exception? exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            switch (current)
+            {
+                case HttpIOException io when io.HttpRequestError != HttpRequestError.Unknown:
+                    return io.HttpRequestError;
+                case HttpRequestException request when request.HttpRequestError != HttpRequestError.Unknown:
+                    return request.HttpRequestError;
+            }
+        }
+
+        return exception switch
+        {
+            HttpIOException io => io.HttpRequestError,
+            HttpRequestException request => request.HttpRequestError,
+            _ => null,
+        };
+    }
+
+    /// <summary>True when the failure chain indicates a TLS certificate verification or authentication error.</summary>
+    public static bool IsCertificateFailure(Exception? exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is AuthenticationException)
+            {
+                return true;
+            }
+
+            if (current is HttpRequestException or ProviderException or IOException
+                && CertificateFailurePattern().IsMatch(current.Message))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>True when the failure chain indicates DNS or network-level unreachability.</summary>
+    public static bool IsUnreachable(Exception? exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is SocketException socket
+                && socket.SocketErrorCode is SocketError.HostNotFound
+                    or SocketError.TryAgain
+                    or SocketError.NetworkUnreachable
+                    or SocketError.HostUnreachable
+                    or SocketError.NetworkDown)
+            {
+                return true;
+            }
+
+            if (current is HttpRequestException http && http.HttpRequestError == HttpRequestError.NameResolutionError)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>True when the failure chain indicates a timeout (explicit <see cref="TimeoutException"/>, header silence, or stateless timeout wording).</summary>
+    public static bool IsTimeout(Exception? exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is TimeoutException)
+            {
+                return true;
+            }
+
+            if (current is ProviderException provider
+                && (provider.HeaderTimeout
+                    || (provider.StatusCode is null
+                        && (provider.Message.Contains("timed out", StringComparison.OrdinalIgnoreCase)
+                            || provider.Message.Contains("timeout", StringComparison.OrdinalIgnoreCase)))))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Whether a send-phase transport failure is worth retrying. Permanent configuration, TLS authentication/certificate,
+    /// proxy auth, and address-filter refusals fail immediately instead of spending the retry ladder.
+    /// </summary>
+    public static bool IsRetryableTransportFailure(Exception exception)
+    {
+        if (NetworkAddressRefusedException.Find(exception) is not null)
+        {
+            return false;
+        }
+
+        if (TransportError(exception) is HttpRequestError.UserAuthenticationError or HttpRequestError.ExtendedConnectNotSupported)
+        {
+            return false;
+        }
+
+        return !IsCertificateFailure(exception);
+    }
+
+    /// <summary>
+    /// Canonical retryability decision shared by chat streaming, compaction, and HTTP helpers.
+    /// Certificate failures always veto retry; otherwise the server's own <c>x-should-retry</c> verdict outranks the status.
+    /// </summary>
+    public static bool IsRetryable(Exception failure, CancellationToken ct = default)
+    {
+        if (IsCertificateFailure(failure))
+        {
+            return false;
+        }
+
+        return failure switch
+        {
+            ProviderException provider when TryGetShouldRetry(provider, out var shouldRetry) => shouldRetry,
+            ProviderException provider => provider.Retryable,
+            OperationCanceledException => false,
+            HttpRequestException or IOException => !ct.IsCancellationRequested && IsRetryableTransportFailure(failure),
+            TimeoutException => !ct.IsCancellationRequested,
+            _ => false,
+        };
+    }
+
+    /// <summary>True when any <see cref="ProviderException"/> in the chain classifies as an exhausted quota or balance.</summary>
+    public static bool IsQuota(Exception failure, ModelSettings model, DateTimeOffset now)
+    {
+        for (var current = failure; current is not null; current = current.InnerException)
+        {
+            if (current is ProviderException provider && ProviderQuota.Classify(provider, model, now) is not null)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    [GeneratedRegex(
+        "ERR_CERT_|ERR_TLS_CERT_|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_VERIFY_LEAF_SIGNATURE|"
+        + "UNABLE_TO_GET_ISSUER_CERT|CERT_HAS_EXPIRED|CERT_NOT_YET_VALID|CERT_SIGNATURE_FAILURE|CERT_REVOKED|"
+        + "HOSTNAME_MISMATCH|UNKNOWN_CA|certificate verify failed|self[ -]signed certificate|remote certificate|"
+        + "SSL certificate|certificate (?:has )?(?:expired|invalid)|certificate is not valid",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex CertificateFailurePattern();
 
     private static readonly string[] MediaLimitPhrases =
     [

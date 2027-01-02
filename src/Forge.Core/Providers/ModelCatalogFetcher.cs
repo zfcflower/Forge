@@ -70,6 +70,7 @@ public static class ModelCatalogFetcher
         DateTimeOffset now,
         TimeSpan? timeout = null,
         long maxBytes = ModelCatalogParser.MaxBytes,
+        TimeProvider? time = null,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(http);
@@ -80,26 +81,34 @@ public static class ModelCatalogFetcher
             return ModelCatalogFetchResult.Failed("The catalog address must be an absolute http or https URL.");
         }
 
-        using var message = new HttpRequestMessage(HttpMethod.Get, uri)
-        {
-            Version = HttpVersion.Version20,
-            VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
-        };
-        message.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        if (!string.IsNullOrWhiteSpace(etag))
-        {
-            // TryAddWithoutValidation: a proxy may hand back a weak or oddly quoted validator, and echoing it verbatim is
-            // what makes the 304 possible.
-            message.Headers.TryAddWithoutValidation("If-None-Match", etag);
-        }
-
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(timeout ?? DefaultTimeout);
 
         HttpResponseMessage response;
         try
         {
-            response = await http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
+            response = await ProviderRetry.SendHttpAsync(
+                http,
+                () =>
+                {
+                    var message = new HttpRequestMessage(HttpMethod.Get, uri)
+                    {
+                        Version = HttpVersion.Version20,
+                        VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
+                    };
+                    message.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+                    if (!string.IsNullOrWhiteSpace(etag))
+                    {
+                        // TryAddWithoutValidation: a proxy may hand back a weak or oddly quoted validator, and echoing it verbatim is
+                        // what makes the 304 possible.
+                        message.Headers.TryAddWithoutValidation("If-None-Match", etag);
+                    }
+
+                    return message;
+                },
+                ProviderRetry.HttpMetadata,
+                deadline.Token,
+                time).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {

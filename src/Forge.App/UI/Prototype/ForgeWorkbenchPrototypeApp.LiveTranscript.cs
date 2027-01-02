@@ -1847,6 +1847,241 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
     }
 
+    private void RemoveTurnRow(ForgeLiveTurnState turn, ForgeTranscriptItem row)
+    {
+        var index = FindRowIndex(turn, row);
+        if (index < 0)
+        {
+            return;
+        }
+
+        if (turn.Owner is { } owner)
+        {
+            owner.Items.RemoveAt(index);
+            owner.Rows.Remove(index, 1);
+            ShiftSubAgentRowIndicesForRemove(owner, index, 1);
+            return;
+        }
+
+        _transcriptItems.RemoveAt(index);
+        _transcriptRows.Remove(index, 1);
+        ShiftMainRowIndicesForRemove(index, 1);
+    }
+
+    private void DiscardLiveAttemptOutput(ForgeLiveTurnState turn)
+    {
+        if (turn.OpenResponse is { } openRow)
+        {
+            RemoveTurnRow(turn, openRow);
+            if (ReferenceEquals(turn.LastResponseRow, openRow))
+            {
+                turn.LastResponseRow = null;
+            }
+
+            turn.OpenResponse = null;
+            turn.OpenResponseIndex = -1;
+            turn.TextBuffer.Clear();
+            turn.PendingTextPrefix.Clear();
+            turn.DeferredMarkdownDirty = false;
+            turn.HasMathDelimiters = false;
+        }
+        else
+        {
+            turn.PendingTextPrefix.Clear();
+        }
+
+        if (turn.UnboundThinking.Count > 0 || turn.OpenThinking is not null)
+        {
+            var removedItems = new HashSet<ForgeStepItem>();
+            for (var i = 0; i < turn.UnboundThinking.Count; i++)
+            {
+                var state = turn.UnboundThinking[i];
+                removedItems.Add(state.Item);
+                if (turn.AllSteps.Remove(state))
+                {
+                    turn.StepCount = Math.Max(0, turn.StepCount - 1);
+                }
+            }
+
+            if (turn.OpenThinking is { } openThinking && removedItems.Add(openThinking.Item))
+            {
+                if (turn.AllSteps.Remove(openThinking))
+                {
+                    turn.StepCount = Math.Max(0, turn.StepCount - 1);
+                }
+            }
+
+            for (var s = turn.StageRows.Count - 1; s >= 0; s--)
+            {
+                var stageRow = turn.StageRows[s];
+                if (ReferenceEquals(stageRow, turn.ProcessRow))
+                {
+                    turn.StageSteps.RemoveAll(step => removedItems.Contains(step.Item));
+                    turn.StageStepItems.RemoveAll(removedItems.Contains);
+                    if (turn.StageSteps.Count == 0)
+                    {
+                        RemoveTurnRow(turn, stageRow);
+                        turn.StageRows.RemoveAt(s);
+                        turn.StageCount = Math.Max(0, turn.StageCount - 1);
+                        turn.ProcessRow = null;
+                        turn.ProcessRowIndex = -1;
+                        turn.ProcessRowReopened = false;
+                        turn.StageSteps = [];
+                        turn.StageStepItems = [];
+                        turn.StageSegments = [];
+                        turn.BarSegments = [];
+                    }
+                    else
+                    {
+                        RefreshLiveStage(turn, force: true);
+                    }
+
+                    continue;
+                }
+
+                var aliasesCurrentStage = ReferenceEquals(stageRow.Steps, turn.StageStepItems);
+                var existing = stageRow.Steps;
+                var removedAny = false;
+                var remainingCount = existing?.Count ?? 0;
+
+                if (existing is List<ForgeStepItem> list)
+                {
+                    removedAny = list.RemoveAll(removedItems.Contains) > 0;
+                    remainingCount = list.Count;
+                }
+                else if (existing is { Count: > 0 })
+                {
+                    List<ForgeStepItem>? kept = null;
+                    for (var i = 0; i < existing.Count; i++)
+                    {
+                        var item = existing[i];
+                        if (removedItems.Contains(item))
+                        {
+                            removedAny = true;
+                            if (kept is null)
+                            {
+                                kept = new List<ForgeStepItem>(existing.Count - 1);
+                                for (var j = 0; j < i; j++)
+                                {
+                                    kept.Add(existing[j]);
+                                }
+                            }
+                        }
+                        else
+                        {
+                            kept?.Add(item);
+                        }
+                    }
+
+                    if (kept is not null)
+                    {
+                        stageRow.Steps = kept;
+                        remainingCount = kept.Count;
+                    }
+                }
+
+                if (aliasesCurrentStage)
+                {
+                    turn.StageSteps.RemoveAll(step => removedItems.Contains(step.Item));
+                }
+
+                if (!removedAny)
+                {
+                    continue;
+                }
+
+                if (remainingCount == 0)
+                {
+                    RemoveTurnRow(turn, stageRow);
+                    turn.StageRows.RemoveAt(s);
+                    turn.StageCount = Math.Max(0, turn.StageCount - 1);
+                    if (aliasesCurrentStage)
+                    {
+                        turn.StageSteps = [];
+                        turn.StageStepItems = [];
+                        turn.StageSegments = [];
+                        turn.BarSegments = [];
+                    }
+                }
+                else
+                {
+                    RebuildSealedStageRow(stageRow, s + 1);
+                }
+            }
+
+            turn.OpenThinking = null;
+            turn.ThinkingBuffer.Clear();
+            turn.UnboundThinking.Clear();
+        }
+
+        RefreshLiveTurnMeta(turn, force: true);
+    }
+
+    private static void RebuildSealedStageRow(ForgeTranscriptItem stageRow, int stageNumber)
+    {
+        var steps = stageRow.Steps;
+        if (steps is null)
+        {
+            return;
+        }
+
+        var segments = new List<ForgeDurationSegment>(steps.Count);
+        var stageMs = 0.0;
+        var toolCount = 0;
+        var hasError = false;
+
+        for (var i = 0; i < steps.Count; i++)
+        {
+            var item = steps[i];
+            var durMs = Math.Max(0.0, item.DurationMs);
+            stageMs += durMs;
+            if (item.Family != ForgeStepFamily.Thinking)
+            {
+                toolCount++;
+            }
+
+            if (item.HasError)
+            {
+                hasError = true;
+            }
+
+            if (item.BackgroundJob is not null)
+            {
+                continue;
+            }
+
+            var durText = ForgeTranscriptMapper.FormatElapsed(durMs / 1000.0);
+            var label = item.Family == ForgeStepFamily.Thinking
+                ? ForgeTranscriptLocalization.ThinkingName
+                : ForgeTranscriptMapper.CompactSegmentLabel(item.Title);
+            var preview = ForgeTranscriptMapper.BuildStepTooltip(item, i + 1, durMs);
+            segments.Add(new ForgeDurationSegment(
+                Family: item.Family,
+                Label: label,
+                Weight: (float)Math.Max(0.04, Math.Sqrt(Math.Max(0.04, durMs / 1000.0))),
+                DurationText: durText,
+                HasError: item.HasError,
+                DurationMs: durMs,
+                IsActive: false,
+                StepIndex: i,
+                HoverPreview: preview));
+        }
+
+        var stageElapsedSec = Math.Max(0.0, stageMs / 1000.0);
+        var dominant = ForgeTranscriptLocalization.DominantStageName(steps);
+        stageRow.StepSummaryText = ForgeTranscriptLocalization.StageHeaderText(
+            stageNumber,
+            dominant,
+            steps.Count,
+            toolCount,
+            stageElapsedSec);
+        stageRow.StageElapsedSeconds = stageElapsedSec;
+        stageRow.ElapsedText = ForgeTranscriptMapper.FormatElapsed(stageElapsedSec);
+        stageRow.TurnStatus = hasError ? ForgeTurnStatus.Failed : ForgeTurnStatus.Completed;
+        stageRow.Segments = segments;
+        stageRow.BarLayoutVersion++;
+    }
+
     private static void CloseLiveThinking(ForgeLiveTurnState turn, DateTimeOffset now)
     {
         if (turn.OpenThinking is not { } step)
@@ -2295,6 +2530,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 }
             case AgentRetryWait retry:
                 {
+                    if (retry.ResetPartial)
+                    {
+                        DiscardLiveAttemptOutput(turn);
+                    }
+
                     turn.RetryCount++;
                     turn.RetryWaitMs += Math.Max(0L, (long)retry.Delay.TotalMilliseconds);
                     var attempt = retry.Attempt.ToString(CultureInfo.InvariantCulture);

@@ -108,7 +108,7 @@ public sealed record NetworkHandlerOptions
 
     public TimeSpan PooledConnectionLifetime { get; init; } = TimeSpan.FromMinutes(5);
 
-    public TimeSpan PooledConnectionIdleTimeout { get; init; } = TimeSpan.FromMinutes(3);
+    public TimeSpan PooledConnectionIdleTimeout { get; init; } = TimeSpan.FromSeconds(50);
 
     /// <summary>
     /// Consulted on every direct connection with the address about to be dialled (after resolution, so a host that

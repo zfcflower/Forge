@@ -333,7 +333,11 @@ public sealed record AgentRetryWait(
     TimeSpan Delay,
     int Attempt,
     int Total,
-    RetryReason Reason) : AgentEvent(AgentId);
+    RetryReason Reason) : AgentEvent(AgentId)
+{
+    /// <summary>True when uncommitted partial output from the interrupted attempt must be discarded before retrying.</summary>
+    public bool ResetPartial { get; init; }
+}
 
 public sealed record AgentFailed(string AgentId, string Error) : AgentEvent(AgentId);
 
